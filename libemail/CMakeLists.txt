@@ -25,6 +25,7 @@ add_library(libemail STATIC
     src/core/key_table.c
     src/core/view_doc.c
     src/core/status_line.c
+    src/core/notice_log.c
     src/core/tui_frame.c
     src/core/body_editor.c
     src/core/compose_draft.c

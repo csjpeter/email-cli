@@ -280,6 +280,7 @@ Header `Email Accounts (N)`; with no account the table says
 | `i` | `i IMAP` | IMAP wizard of the account; done: `IMAP settings saved.`, Ctrl-D: `Cancelled - nothing was changed.` | nothing | `test_tui_accounts_imap_edit_key`, `test_accounts_keys_one_account` |
 | `e` | `e SMTP` | SMTP wizard of the account; same messages with SMTP | nothing | `test_accounts_screen_wizards_can_be_abandoned`, `test_accounts_keys_one_account` |
 | `-` | `- actions` (Gmail) | Gmail: menu with renewal of the authorization; IMAP: notice `No actions for an IMAP account here` | nothing | `test_tui_accounts_colon_on_imap_account`, `test_accounts_keys_no_account` |
+| `L` | `L log` (with the counts) | The Log view (EMAIL-325, "Messages and the status line"); also in the folder and label browsers and the message lists | works | `test_statusline_message_replaces_hints`, `test_notice_header_grid` |
 | `?` | `? help` | Help overlay `Accounts shortcuts`; Esc closes it, other keys change nothing; the `-` row only on a Gmail account | works | `test_tui_accounts_help_panel`, `test_accounts_keys_one_account`, `test_accounts_keys_no_account` |
 | Esc, `q` | `ESC quit` | Quit with status 0 (EMAIL-285: `q` too, as the TUI policy says) | works | `test_tui_accounts_esc_quit`, `test_tui_accounts_q_quit`, `test_accounts_keys_cursor` |
 | Backspace | - | Ignored (top level) | ignored | `test_tui_accounts_backspace_ignored` |
@@ -812,11 +813,36 @@ Owner's TUI policy of 2026-11-08 (`policies/tui-interface-model.md`):
 - **A message never replaces the key hints.** `status_line_draw()` keeps the
   hints and the position on the last row; a message goes to the **notice
   area of the header** (row 1, right aligned, at most three quarters of the
-  width): bold letters on the header's own blue band, red for a failure
-  (`status_line_notice_is_error`), green otherwise; it clears on the next key.
-  A line with no hints (a prompt, the send screen's progress) is the text itself.
+  width). A line with no hints (a prompt, the send screen's progress) is the
+  text itself.
   Tests: `test_email_service` (status_line, notice), `test_pty_rules_keys`
   (rules pty: the refusal is on row 1, `? help` stays).
+- **The header shows only a severe error** (owner, 2026-11-29; EMAIL-325).
+  Every message a view hands to the notice area is written to the program's
+  **log** (`core/notice_log.c`, in memory, the session's last 500 entries) at
+  one of three levels (`notice_level_of`): a **warning** when the text says so
+  (`Warning`, `queued`, as `Moved to Trash (queued, no connection)`), an
+  **error** when it names a failure (`status_line_notice_is_error`: `Could not`,
+  `failed`, `cannot`, `Error`, `refused`, `invalid`, `✗`), an **info** otherwise
+  (`Starred`, `Archived`, `Folder X created`, `No more matches`, the editor's
+  `saved`). Only an error is drawn in the header: bold bright red letters on the
+  header's blue band; it clears with the next frame that has no message (the
+  next key). An info and a warning are never drawn in the header. A message
+  redrawn on every frame is written to the log once.
+- **The Log view (`L`)** in the accounts list, the folder browser, the label
+  browser and the message lists: every entry of the log, newest first, as
+  `HH:MM:SS  level  text`, scrolled with the movement keys, left with Esc, q
+  or Backspace. Its hint on the status line is `L log`, followed by the count
+  of the warnings not yet acknowledged, in **orange** (256-colour 208), and the
+  count of the errors of the session, in **red**, both bold letters on the bar;
+  a zero is not shown (`L log`, `L log 2`, `L log 2 1`). Opening the Log view
+  acknowledges the warnings: the orange count goes to zero.
+  Tests: `test_notice_log` (levels, counts, label, the place of the counts),
+  `test_notice_header_grid` (the header and the status line as a grid with
+  colours, through libptytest's emulator: none, an info, a warning, a severe
+  error, the error gone, the warnings acknowledged), `test_pty_views`
+  (`test_statusline_message_replaces_hints`: an info is not in the header and
+  is in the Log view).
 - **Top level**: Esc and `q` quit, Backspace never, ctrl-c at once.
 
 Not done yet, waiting for libtuikit `tui_header` (TUI-109) and `tui_menu`

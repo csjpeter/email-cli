@@ -66,6 +66,7 @@
     H(V, 'U', "Refresh", "after a sync"),                                           \
     H(V, 'l', "Rules", "the rules editor"),                                         \
     H(V, 'H', "History", "recent changes, with Revert"),                            \
+    H(V, 'L', "Log", "notices, warnings and errors of the session"),                \
     R(V, '*', TUI_VERB_STAR, "Star", "toggle the star (flag)", EA_STAR),            \
     R(V, '+', TUI_VERB_READ, "Read / unread", "toggle read and unread", EA_READ),   \
     R(V, '!', TUI_VERB_JUNK, "Junk", "toggle junk", EA_JUNK),                       \
@@ -137,6 +138,7 @@
     H(V, TUI_KEY_ENTER, "Open", "the messages of the label"),                       \
     H(V, '/', "Search", "cross-folder content search"),                             \
     H(V, '?', "Help", NULL),                                                        \
+    H(V, 'L', "Log", "notices, warnings and errors of the session"),                \
     H(V, '-', "Actions", "the menu of everything that changes state"),              \
     H(V, 'q', "Back", "to the accounts (also h, Left, Backspace)"),                         \
     H(V, TUI_KEY_ESC, "Back", "to the accounts"),                                   \
@@ -231,6 +233,7 @@ static const tui_keyentry g_entries[] = {
     H(EKV_FOLDERS, '/', "Search", "cross-folder content search"),
     H(EKV_FOLDERS, 'c', "Compose", "a new message"),
     H(EKV_FOLDERS, '?', "Help", NULL),
+    H(EKV_FOLDERS, 'L', "Log", "notices, warnings and errors of the session"),
     H(EKV_FOLDERS, '-', "Actions", "the menu of everything that changes state"),
     H(EKV_FOLDERS, 'q', "Back", "up one level; the accounts at the top (also Backspace)"),
     H(EKV_FOLDERS, TUI_KEY_ESC, "Back", "up one level; the accounts at the top"),
@@ -266,6 +269,7 @@ static const tui_keyentry g_entries[] = {
     H(EKV_ACCOUNTS_GMAIL, TUI_KEY_END, "Last account", NULL),
     H(EKV_ACCOUNTS_GMAIL, TUI_KEY_ENTER, "Open", "the labels of the account"),
     H(EKV_ACCOUNTS_GMAIL, '?', "Help", NULL),
+    H(EKV_ACCOUNTS_GMAIL, 'L', "Log", "notices, warnings and errors of the session"),
     H(EKV_ACCOUNTS_GMAIL, '-', "Actions", "the menu of everything that changes state"),
     H(EKV_ACCOUNTS_GMAIL, TUI_KEY_ESC, "Quit", NULL),
     /* rare, and it replaces the saved token: a dialog names the account (EMAIL-225) */

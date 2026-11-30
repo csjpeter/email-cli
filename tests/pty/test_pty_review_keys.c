@@ -19,6 +19,7 @@
 #include "wait_scale.h"
 #include "menu_keys.h"
 #include "test_scratch.h"
+#include "notice_wait.h"
 #include "pty_editor.h"
 
 #include <signal.h>
@@ -250,7 +251,7 @@ static void test_ed_cursor_and_delete_keys(void) {
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_str(s, ">");
     pty_send_str(s, CTRL_S);
-    ASSERT_WAIT_FOR(s, "saved", WAIT_MS);
+    ASSERT_NOTICE(s, "saved", WAIT_MS);
     ASSERT(draft_has("AhelZ!\n>two"), "ed cursor: Home End Left Right Up Down Delete Backspace Enter");
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
@@ -288,9 +289,11 @@ static void test_ed_ctrl_s_note(void) {
     ASSERT(s != NULL, "ed ctrl-s: opens");
     pty_send_str(s, "one");
     pty_send_str(s, CTRL_S);
-    ASSERT_WAIT_FOR(s, "saved", WAIT_MS);
-    ASSERT(pty_row_contains(s, 0, "saved") && pty_row_contains(s, ROWS - 1, "Ctrl-S save"), "ed ctrl-s: the note is in the header, the hints stay");
+    ASSERT_NOTICE(s, "saved", WAIT_MS);
     ASSERT(draft_has("one"), "ed ctrl-s: written");
+    /* "saved" is an info: it goes to the log, never to the header (EMAIL-325) */
+    ASSERT(!pty_row_contains(s, 0, "saved") && pty_row_contains(s, ROWS - 1, "Ctrl-S save"),
+           "ed ctrl-s: no note in the header, the hints stay");
     pty_send_str(s, "x");                       /* the note goes with the next redraw */
     pty_settle(s, SETTLE_MS);
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc save and continue");
@@ -660,6 +663,7 @@ int main(int argc, char *argv[]) {
     if (mkdir(g_home, 0700) != 0) { perror("mkdir home"); return 1; }
     if (getenv("HOME")) snprintf(g_old_home, sizeof(g_old_home), "%s", getenv("HOME"));
     setenv("HOME", g_home, 1);
+    notice_begin();                 /* the program's log on a file (EMAIL-325) */
     unsetenv("XDG_CONFIG_HOME"); unsetenv("XDG_DATA_HOME"); unsetenv("XDG_CACHE_HOME");
     start(g_imap_bin, "MOCK_IMAP", &g_imap_pid, &g_imap_port);
     start(g_smtp_bin, "MOCK_SMTP", &g_smtp_pid, &g_smtp_port);

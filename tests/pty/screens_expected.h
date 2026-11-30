@@ -33,7 +33,7 @@ static const char *const exp_accounts[] = {
     "",
     "",
     "",
-    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  ? help                    [1/1]",
+    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  L log  ? help             [1/1]",
     NULL
 };
 static const char *const sty_accounts[] = {
@@ -89,7 +89,7 @@ static const char *const exp_folders[] = {
     "",
     "",
     "",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  ? help         [2/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  L log  ? help  [2/9]",
     NULL
 };
 static const char *const sty_folders[] = {
@@ -310,9 +310,9 @@ static const char *const exp_accounts_help[] = {
     "             │ e            Edit SMTP for account                                     │",
     "             │ Esc / q      Quit (Backspace does nothing here)                        │",
     "             │ ?            Show this help                                            │",
+    "             │ L            The log: notices, warnings, errors                        │",
     "             │ Every view                                                             │",
     "             │ d            On this page: what the view is and what each column means │",
-    "             └────────────────────────────────────────────────────────────────────────┘",
     NULL
 };
 static const char *const sty_accounts_help[] = {
@@ -333,16 +333,16 @@ static const char *const sty_accounts_help[] = {
     "             T b                                                                      T             ",
     "             T bbbbbbb                                                                T             ",
     "             T b                                                                      T             ",
+    "             T b                                                                      T             ",
     "             T bbbbbbbbbb                                                             T             ",
     "             T b                                                                      T             ",
     "             TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT             ",
     "                                                                                                    ",
     "                                                                                                    ",
     "                                                                                                    ",
-    "                                                                                                    ",
     NULL
 };
-static const int cur_accounts_help[3] = { 19, 87, 0 };
+static const int cur_accounts_help[3] = { 20, 87, 0 };
 
 static const char *const exp_folders_help[] = {
     "  Folders — testuser  (9)",
@@ -362,13 +362,13 @@ static const char *const exp_folders_help[] = {
     "    │ /                  Search - cross-folder content search                                █│",
     "    │ c                  Compose - a new message                                             █│",
     "    │ ?                  Help                                                                █│",
-    "    │ -                  Actions - the menu of everything that changes state                 █│",
+    "    │ L                  Log - notices, warnings and errors of the session                   ││",
+    "    │ -                  Actions - the menu of everything that changes state                 ││",
     "    │ Esc, q, Backspace  Back - up one level; the accounts at the top (also Backspace)       ││",
     "    │ Esc                Back - up one level; the accounts at the top                        ││",
     "    │ :c                 Create a folder... - on the server, name asked for                  ││",
-    "    │ :d                 Delete the folder - on the server                                   ││",
     "    └─────────────────────────────────────────────────────────────────────────────────────────┘",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  ? help         [2/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  L log  ? help  [2/9]",
     NULL
 };
 static const char *const sty_folders_help[] = {
@@ -389,10 +389,10 @@ static const char *const sty_folders_help[] = {
     "    T b                                                                                       T     ",
     "    T b                                                                                       T     ",
     "    T b                                                                                       T     ",
-    "    T b                                                                                       T     ",
+    "    T b                                                                                      dT     ",
+    "    T b                                                                                      dT     ",
     "    T bbbbbbbbbbbbbbbbb                                                                      dT     ",
     "    T bbb                                                                                    dT     ",
-    "    T bb                                                                                     dT     ",
     "    T bb                                                                                     dT     ",
     "    TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT     ",
     "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
@@ -814,7 +814,7 @@ static const char *const exp_list_empty[] = {
     "",
     "",
     "",
-    " Esc/q/BS folders  - actions  c compose  U refresh  l rules  ? help",
+    " Esc/q/BS folders  - actions  c compose  U refresh  l rules  L log  ? help",
     NULL
 };
 static const char *const sty_list_empty[] = {
@@ -870,7 +870,7 @@ static const char *const exp_folders_flat[] = {
     "",
     "",
     "",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t tree  Esc/q/BS back  ? help         [9/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t tree  Esc/q/BS back  L log  ? help  [9/9]",
     NULL
 };
 static const char *const sty_folders_flat[] = {
@@ -2522,7 +2522,7 @@ static const char *const exp_gmail_labels[] = {
     "",
     "",
     "",
-    " j/k select  PgDn/PgUp page  Enter open  / search  - actions  Esc/q/BS accounts  ? help      [2/10]",
+    " j/k select  Enter open  / search  - actions  Esc/q/BS accounts  L log  ? help               [2/10]",
     NULL
 };
 static const char *const sty_gmail_labels[] = {
@@ -2634,7 +2634,7 @@ static const char *const exp_gmail_flagged[] = {
     "",
     "",
     "",
-    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  ? help",
+    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  L log  ? help",
     NULL
 };
 static const char *const sty_gmail_flagged[] = {
@@ -2779,7 +2779,7 @@ static const char *const sty_gmail_inbox_second[] = {
 static const int cur_gmail_inbox_second[3] = { 23, 99, 0 };
 
 static const char *const exp_gmail_inbox_d[] = {
-    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].                Label removed: INBOX",
+    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -2806,7 +2806,7 @@ static const char *const exp_gmail_inbox_d[] = {
     NULL
 };
 static const char *const sty_gmail_inbox_d[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNNNNNNNNNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -2835,7 +2835,7 @@ static const char *const sty_gmail_inbox_d[] = {
 static const int cur_gmail_inbox_d[3] = { 23, 99, 0 };
 
 static const char *const exp_gmail_inbox_trash_mark[] = {
-    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].                      Moved to Trash",
+    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -2862,7 +2862,7 @@ static const char *const exp_gmail_inbox_trash_mark[] = {
     NULL
 };
 static const char *const sty_gmail_inbox_trash_mark[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNNNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -2891,7 +2891,7 @@ static const char *const sty_gmail_inbox_trash_mark[] = {
 static const int cur_gmail_inbox_trash_mark[3] = { 23, 99, 0 };
 
 static const char *const exp_gmail_inbox_archive_mark[] = {
-    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].                            Archived",
+    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -2918,7 +2918,7 @@ static const char *const exp_gmail_inbox_archive_mark[] = {
     NULL
 };
 static const char *const sty_gmail_inbox_archive_mark[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -3026,7 +3026,7 @@ static const char *const exp_gmail_archive[] = {
     "",
     "",
     "",
-    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  ? help",
+    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  L log  ? help",
     NULL
 };
 static const char *const sty_gmail_archive[] = {
@@ -3418,7 +3418,7 @@ static const char *const exp_gmail_label_user[] = {
     "",
     "",
     "",
-    " j/k select  PgDn/PgUp page  Enter open  / search  - actions  Esc/q/BS accounts  ? help      [6/11]",
+    " j/k select  Enter open  / search  - actions  Esc/q/BS accounts  L log  ? help               [6/11]",
     NULL
 };
 static const char *const sty_gmail_label_user[] = {
@@ -3530,7 +3530,7 @@ static const char *const exp_gmail_trash[] = {
     "",
     "",
     "",
-    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  ? help",
+    " Esc/q/BS labels  - actions  c compose  U refresh  l rules  L log  ? help",
     NULL
 };
 static const char *const sty_gmail_trash[] = {
@@ -3898,7 +3898,7 @@ static const char *const sty_list_delete_ask[] = {
 static const int cur_list_delete_ask[3] = { 12, 81, 0 };
 
 static const char *const exp_list_bulk_done[] = {
-    "  1-3 of 3 message(s) in INBOX (3 unread) [testuser].                                        Starred",
+    "  1-3 of 3 message(s) in INBOX (3 unread) [testuser].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -3925,7 +3925,7 @@ static const char *const exp_list_bulk_done[] = {
     NULL
 };
 static const char *const sty_list_bulk_done[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -4122,7 +4122,7 @@ static const char *const sty_gmail_picker_toggled[] = {
 static const int cur_gmail_picker_toggled[3] = { 14, 60, 0 };
 
 static const char *const exp_gmail_picker_done[] = {
-    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].                Label removed: INBOX",
+    "  1-5 of 5 message(s) in INBOX (5 unread) [screens@example.org].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -4149,7 +4149,7 @@ static const char *const exp_gmail_picker_done[] = {
     NULL
 };
 static const char *const sty_gmail_picker_done[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNNNNNNNNNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -4199,7 +4199,7 @@ static const char *const exp_att_reader[] = {
     "1. First",
     "2. Second",
     "--------------------------------------------------------------------------------",
-    "Code sample here",
+    "",
     " j/k scroll  Esc/q/BS list  - actions  r reply  * star  d del  a save(2)  / search  ? help    [1/2]",
     NULL
 };
@@ -4366,7 +4366,7 @@ static const char *const exp_att_saved[] = {
     "1. First",
     "2. Second",
     "--------------------------------------------------------------------------------",
-    "%  Saved: ",
+    "",
     " j/k scroll  Esc/q/BS list  - actions  r reply  * star  d del  a save(2)  / search  ? help    [1/2]",
     NULL
 };
@@ -5349,7 +5349,7 @@ static const char *const sty_list_new_mail[] = {
 static const int cur_list_new_mail[3] = { 23, 99, 0 };
 
 static const char *const exp_list_star_feedback[] = {
-    "  1-3 of 3 message(s) in INBOX (3 unread) [testuser].                                        Starred",
+    "  1-3 of 3 message(s) in INBOX (3 unread) [testuser].",
     "",
     "  Date             Sts    Subject                                   From",
     "  ════════════════ ══════ ═════════════════════════════════════════ ════════════════════════════════",
@@ -5376,7 +5376,7 @@ static const char *const exp_list_star_feedback[] = {
     NULL
 };
 static const char *const sty_list_star_feedback[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -5887,7 +5887,7 @@ static const char *const exp_wiz_imap_done[] = {
     "",
     "",
     "",
-    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  ? help                    [1/2]",
+    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  L log  ? help             [1/2]",
     NULL
 };
 static const char *const sty_wiz_imap_done[] = {
@@ -6322,7 +6322,7 @@ static const char *const sty_rules_delete_ask[] = {
 static const int cur_rules_delete_ask[3] = { 12, 72, 0 };
 
 static const char *const exp_rules_deleted[] = {
-    "Rules for testuser (1 rule)                                                 Rule deleted: SpamFilter",
+    "Rules for testuser (1 rule)",
     "",
     "    # Rule           What it does                                       On  Matches Last change",
     "  ═══ ══════════════ ══════════════════════════════════════════════════ ═══ ═══════ ════════════════",
@@ -6349,7 +6349,7 @@ static const char *const exp_rules_deleted[] = {
     NULL
 };
 static const char *const sty_rules_deleted[] = {
-    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHNNNNNNNNNNNNNNNNNNNNNNNN",
+    "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
     "                                                                                                    ",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "                                                                                                    ",
@@ -6401,7 +6401,7 @@ static const char *const exp_w80_accounts[] = {
     "",
     "",
     "",
-    " j/k select  Enter open  n add  d delete  i IMAP  ESC quit  ? help        [1/1]",
+    " j/k select  Enter open  n add  d delete  i IMAP  ESC quit  L log  ? help [1/1]",
     NULL
 };
 static const char *const sty_w80_accounts[] = {
@@ -6876,7 +6876,7 @@ static const char *const exp_w140_accounts[] = {
     "",
     "",
     "",
-    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  ? help                                                            [1/1]",
+    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  L log  ? help                                                     [1/1]",
     NULL
 };
 static const char *const sty_w140_accounts[] = {
@@ -6932,7 +6932,7 @@ static const char *const exp_w140_folders[] = {
     "",
     "",
     "",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  ? help                                                 [2/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  L log  ? help                                          [2/9]",
     NULL
 };
 static const char *const sty_w140_folders[] = {
@@ -6988,7 +6988,7 @@ static const char *const exp_w140_list[] = {
     "",
     "",
     "",
-    " j/k step  PgDn/PgUp page  Enter open  Esc/q/BS folders  - actions  c compose  r reply  * star  + read  ! junk  d trash  ? help       [1/3]",
+    " j/k step  Enter open  Esc/q/BS folders  - actions  c compose  r reply  * star  + read  ! junk  d trash  L log  ? help                [1/3]",
     NULL
 };
 static const char *const sty_w140_list[] = {
@@ -7433,7 +7433,7 @@ static const char *const exp_folders_second_row[] = {
     "",
     "",
     "",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  ? help         [3/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  L log  ? help  [3/9]",
     NULL
 };
 static const char *const sty_folders_second_row[] = {
@@ -7543,7 +7543,7 @@ static const char *const exp_reader_wide_subject[] = {
     "1. First",
     "2. Second",
     "--------------------------------------------------------------------------------",
-    "Code sample here",
+    "",
     " j/k scroll  Esc/q/BS list  - actions  r reply  * star  d del  a save(2)  / search  ? help    [1/2]",
     NULL
 };
@@ -7655,7 +7655,7 @@ static const char *const exp_accounts_8colour[] = {
     "",
     "",
     "",
-    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  ? help                    [1/1]",
+    " j/k select  Enter open  n add  d delete  i IMAP  e SMTP  ESC quit  L log  ? help             [1/1]",
     NULL
 };
 static const char *const sty_accounts_8colour[] = {
@@ -7711,7 +7711,7 @@ static const char *const exp_folders_8colour[] = {
     "",
     "",
     "",
-    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  ? help         [2/9]",
+    " ↑↓ step  PgDn/PgUp page  Enter open/select  - actions  t flat  Esc/q/BS back  L log  ? help  [2/9]",
     NULL
 };
 static const char *const sty_folders_8colour[] = {

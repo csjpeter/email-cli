@@ -63,7 +63,7 @@ set(PTY_LIBS ${EMAIL_PTYTEST_LIB} util)
 set(PTY_INCLUDES ${CMAKE_SOURCE_DIR}/tests/common)
 set(SCRATCH ${CMAKE_SOURCE_DIR}/tests/common/test_scratch.c)
 
-project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} NEEDS test-tls-certs
+project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs
     DEFINES TEST_CERT_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.crt" TEST_KEY_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.key")
 # The failing allocator hook (tests/common/fault_alloc.c) replaces the allocators of everything
 # linked into the runner, to test the out-of-memory branches (EMAIL-139).

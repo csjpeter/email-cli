@@ -24,6 +24,7 @@
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
+#include "notice_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,8 +222,9 @@ static void press(PtySession *s, const char *k) {
 
 #define CHECK(s, cond, ...) do { \
     char _w[200]; snprintf(_w, sizeof(_w), __VA_ARGS__); \
-    if (!(cond)) pty_screen_dump((s), stdout); \
-    ASSERT((cond), _w); \
+    int _ok = (cond);                   /* once: a condition may consume (notice_wait) */ \
+    if (!_ok) pty_screen_dump((s), stdout); \
+    ASSERT(_ok, _w); \
 } while (0)
 
 
@@ -500,7 +502,7 @@ static void test_rk_toggle_reorder_copy(void) {
     press(s, " ");
     CHECK(s, strstr(row_text(s, "R02"), " off ") != NULL && file_has("enabled = no"),
           "Space switches the rule off and writes 'enabled = no': [%s]", row_text(s, "R02"));
-    CHECK(s, pty_screen_contains(s, "Rule switched off: R02"), "the bottom line says so");
+    CHECK(s, notice_wait("Rule switched off: R02", WAIT_MS), "the bottom line says so");
     press(s, " ");
     CHECK(s, strstr(row_text(s, "R02"), " on ") != NULL && !file_has("enabled"),
           "Space again switches it on and the file has no 'enabled' line");
@@ -567,7 +569,7 @@ static void test_rk_preview_apply_undo(void) {
           "the report names the rule, its label and the count");
     CHECK(s, pty_screen_contains(s, "Rule \"R01\": 3 message(s)"), "the report has the per-rule count");
     press(s, "Esc");
-    CHECK(s, pty_wait_for(s, "(3 rules)", WAIT_MS) == 0 && pty_screen_contains(s, "nothing was changed")
+    CHECK(s, pty_wait_for(s, "(3 rules)", WAIT_MS) == 0 && notice_wait("nothing was changed", WAIT_MS)
              && !labels_file_has("Tagged"), "Esc leaves the preview and nothing was changed");
 
     press(s, "A");
@@ -590,7 +592,7 @@ static void test_rk_preview_apply_undo(void) {
           "the undo is offered with the count of changes");
     press(s, "n");
     CHECK(s, pty_wait_for(s, "(3 rules)", WAIT_MS) == 0 && labels_file_has("Tagged")
-             && pty_screen_contains(s, "Applied: 3 messages changed"), "No keeps the apply");
+             && notice_wait("Applied: 3 messages changed", WAIT_MS), "No keeps the apply");
     CHECK(s, strstr(row_text(s, "R01"), "never") == NULL, "the last change of the rule is shown now: [%s]", row_text(s, "R01"));
 
     press(s, "u");
@@ -599,7 +601,7 @@ static void test_rk_preview_apply_undo(void) {
     CHECK(s, pty_wait_for(s, "3 message(s) restored", WAIT_MS) == 0 && !labels_file_has("Tagged"),
           "y takes the apply back");
     press(s, "Esc");
-    CHECK(s, pty_wait_for(s, "Apply undone", WAIT_MS) == 0, "the bottom line says it was undone");
+    CHECK(s, notice_wait("Apply undone", WAIT_MS), "the bottom line says it was undone");
     pty_close(s);
 
     /* the offer right after an apply: Yes undoes at once */
@@ -731,7 +733,7 @@ static void test_rk_form_new_rule(void) {
     CHECK(s, pty_wait_for(s, "Four", WAIT_MS) == 0 && pty_screen_contains(s, "Clients") && pty_screen_contains(s, "Urgent")
              && pty_screen_contains(s, "add label"), "more than three labels are kept: [Work Clients Urgent Four]");
     press(s, "s");
-    CHECK(s, pty_wait_for(s, "Rule added: Acme mails", WAIT_MS) == 0 && pty_screen_contains(s, "(1 rule)"),
+    CHECK(s, notice_wait("Rule added: Acme mails", WAIT_MS) && pty_wait_for(s, "(1 rule)", WAIT_MS) == 0,
           "s saves and the overview shows the new rule");
     CHECK(s, file_has("[rule \"Acme mails\"]") && file_has("when = from:*example.com* and !subject:*zzz*")
              && file_has("= _flagged") && file_has("= Work") && file_has("= Clients") && file_has("= Urgent") && file_has("= Four"),
@@ -784,7 +786,7 @@ static void test_rk_form_text_view(void) {
              , "a on such a condition refuses and says why");
     press(s, "Enter");
     press(s, "s");
-    CHECK(s, pty_wait_for(s, "Rule saved: R01", WAIT_MS) == 0 && file_has("when = from:a and (subject:b or to:c)"),
+    CHECK(s, notice_wait("Rule saved: R01", WAIT_MS) && file_has("when = from:a and (subject:b or to:c)"),
           "the grouped condition is saved as it was typed");
     pty_close(s);
 }
@@ -818,7 +820,7 @@ static void test_rk_form_edit_existing(void) {
     pty_settle(s, 200);
     press(s, "Enter");
     press(s, "s");
-    CHECK(s, pty_wait_for(s, "Rule saved: R01", WAIT_MS) == 0 && file_has("= Renamed")
+    CHECK(s, notice_wait("Rule saved: R01", WAIT_MS) && pty_settle(s, 200) >= 0 && file_has("= Renamed")
              && !file_has("= L01") && rules_in_file() == 3 && cursor_no(s) == 1,
           "s saves the edited rule in its place");
     pty_close(s);
@@ -879,7 +881,7 @@ static void test_rk_form_long_term(void) {
     pty_send_str(s, "2");
     press(s, "Enter");
     press(s, "s");
-    CHECK(s, pty_wait_for(s, "Rule saved: Long2", WAIT_MS) == 0, "the rule saved");
+    CHECK(s, notice_wait("Rule saved: Long2", WAIT_MS), "the rule saved");
     FILE *rf = fopen(path, "r");
     char line[4096] = "";
     int found = 0;
@@ -968,6 +970,7 @@ int main(int argc, char *argv[]) {
     snprintf(g_home, sizeof(g_home), "%s", TP("home"));
     test_set_home(g_home);
     mkdir(g_home, 0700);
+    notice_begin();                 /* the program's log on a file (EMAIL-325) */
     setenv("TZ", "UTC", 1);
     setenv("MOCK_IMAP_COUNT", "3", 1);
     restart_mock();

@@ -66,15 +66,45 @@ void status_line_set_header_width(int cols);
  *         default 2, the blank row under the header); valid for one status_line_draw(). */
 void status_line_set_notice_row(int row);
 
-/** @brief 1 when @p text names a failure (shown red), else 0 (shown green). */
+/** @brief 1 when @p text names a failure (a severe error, shown red), else 0. */
 int status_line_notice_is_error(const char *text);
 
 /**
- * @brief Writes @p message into the notice area of the header (row 1, right
- *        aligned) as bold letters on the header band's blue; red for a
- *        failure, green otherwise.  status_line_draw() calls it when a view
- *        with hints passes a message: the hints stay.
+ * @brief Hands @p message to the header's notice area (row 1, right aligned):
+ *        it is recorded in the program's log (notice_log.h) and drawn only
+ *        when it is a severe error, as bold red letters on the header band's
+ *        blue; an info or a warning is never drawn in the header (EMAIL-325).
+ *        status_line_draw() calls it when a view with hints passes a message:
+ *        the hints stay.
  */
 void status_line_notice_draw(int tcols, const char *message);
+
+/**
+ * @brief Records @p message in the program's log once: the same text handed
+ *        again on the next frames is not recorded again until a frame
+ *        without a notice (status_line_notice_forget()).
+ * @return The NoticeLevel of the message, -1 for none.
+ */
+int status_line_notice_record(const char *message);
+
+/** @brief A frame without a notice: the next notice is recorded even when it
+ *         repeats the last one. */
+void status_line_notice_forget(void);
+
+/**
+ * @brief Appends the hint of the Log view ("L log", with the counts of the
+ *        new warnings and of the errors, EMAIL-325) to @p h at index @p nh.
+ * @return The new number of hints.
+ */
+int status_line_log_hint(tui_statusline_hint *h, int nh, int priority);
+
+/**
+ * @brief Where the counts of the L hint stand in the laid-out @p line:
+ *        the 0-based column and length of the warnings count (@p wcol,
+ *        @p wlen) and of the errors count (@p ecol, @p elen), -1 when not shown.
+ * @return 1 when the hint with a count is on the line, else 0.
+ */
+int status_line_log_counts(const char *line, int warnings, int errors,
+                           int *wcol, int *wlen, int *ecol, int *elen);
 
 #endif /* CORE_STATUS_LINE_H */

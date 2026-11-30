@@ -23,6 +23,7 @@
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
+#include "notice_wait.h"
 #include "pty_editor.h"
 
 #include <dirent.h>
@@ -583,7 +584,7 @@ static void test_body_editor_autosave_while_typing(void) {
     PtySession *s = open_body_editor("Autosave");
     ASSERT(s != NULL, "autosave: opens");
     pty_send_str(s, "typed, never left with Esc");
-    ASSERT_WAIT_FOR(s, "autosaved", 8000);
+    ASSERT_NOTICE(s, "autosaved", 8000);
     ASSERT(draft_contains("typed, never left with Esc"), "autosave: the idle edit is on disk");
     pty_close(s);                       /* killed: the text survives */
     ASSERT(draft_contains("typed, never left with Esc"), "autosave: it survives a kill");
@@ -701,7 +702,7 @@ static void test_body_editor_ctrl_s_saves_and_stays(void) {
     ASSERT(s != NULL, "ctrl-s: opens");
     pty_send_str(s, "text one");
     pty_send_str(s, "\x13");
-    ASSERT_WAIT_FOR(s, "saved", WAIT_MS);
+    ASSERT_NOTICE(s, "saved", WAIT_MS);
     ASSERT(draft_contains("text one"), "ctrl-s: written");
     ASSERT_SCREEN_CONTAINS(s, "Message body");      /* the editor's title bar: still in the editor */
     pty_send_key(s, PTY_KEY_ESC);
@@ -2369,6 +2370,7 @@ int main(int argc, char *argv[]) {
     if (getenv("HOME"))
         snprintf(g_old_home, sizeof(g_old_home), "%s", getenv("HOME"));
     setenv("HOME", g_test_home, 1);
+    notice_begin();                 /* the program's log on a file (EMAIL-325) */
     /* XDG_*_HOME wins over $HOME in the binaries; if the caller's environment
      * sets them (GitHub runners do) the test home is bypassed and the setup
      * wizard opens instead of the configured account. */

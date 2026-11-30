@@ -7,6 +7,7 @@
 #include "config_store.h"
 #include "history_service.h"
 #include "history_view.h"
+#include "notice_log.h"
 #include "input_line.h"
 #include "tui_frame.h"
 #include "key_table.h"
@@ -405,6 +406,7 @@ static void list_status_line(int trows, int tcols, int is_gmail, int in_trash,
     if (items) {
         HINT("Space", "mark", 35);
     }
+    nh = status_line_log_hint(h, nh, 45);      /* the log and its counts (EMAIL-325) */
 #undef HINT
     status_line_draw(trows, tcols, h, nh, "?", cur, total, msg);
 }
@@ -715,6 +717,17 @@ static char *show_addr_header(const char *raw, const char *name) {
     free(h);
     if (d && !d[0]) { free(d); d = NULL; }
     return d;
+}
+
+/** Rows a header line printed whole takes ("Label:   " and @p text) on a
+ *  terminal of @p cols columns; 0 when the line is not printed. */
+static int show_line_rows(const char *text, int cols) {
+    if (!text || !text[0]) return 0;
+    int n = 9;                                      /* the label */
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++)
+        if ((*p & 0xC0) != 0x80) n++;               /* one column per character */
+    if (cols <= 0) return 1;
+    return (n + cols - 1) / cols;
 }
 
 static void print_show_headers(const char *from, const char *to,
@@ -1095,10 +1108,12 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
     if (show_to    && show_to[0])    hdr_rows++;
     if (show_cc)                     hdr_rows++;
     if (show_bcc)                    hdr_rows++;
-    if (show_labels && show_labels[0]) hdr_rows++;
-    if (show_path  && show_path[0])  hdr_rows++;
     if (show_dmarc && show_dmarc[0]) hdr_rows++;
     if (att_count > 0)               hdr_rows++;
+    /* The Labels and File lines are printed whole: a long one wraps */
+    int hdr_fixed = hdr_rows;
+    hdr_rows = hdr_fixed + show_line_rows(show_labels, term_cols)
+                         + show_line_rows(show_path, term_cols);
     int rows_avail  = (term_rows > hdr_rows + 2) ? term_rows - hdr_rows - 2 : 1;
     int view_raw    = 0; /* 0=rendered, 1=raw source */
     int body_vrows  = count_visual_rows(body_text, term_cols);
@@ -1122,6 +1137,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 term_cols = nc;
                 term_rows = nr;
                 wrap_cols = term_cols > SHOW_WIDTH ? SHOW_WIDTH : term_cols;
+                hdr_rows = hdr_fixed + show_line_rows(show_labels, term_cols)
+                                     + show_line_rows(show_path, term_cols);
                 rows_avail = (term_rows > hdr_rows + 2) ? term_rows - hdr_rows - 2 : 1;
                 if (wrap_cols != old_wrap) {
                     char *nb = NULL;
@@ -2556,6 +2573,7 @@ static int list_empty_screen(const Config *cfg, const char *folder,
         if (ch == 'U') return 4; /* refresh */
         if (ch == 'l') return 7; /* rules editor */
         if (ch == 'H' && history_view_run(cfg, NULL) < 0) return 0;   /* recent changes */
+        if (ch == 'L') notice_log_view_run();                         /* the log */
     }
 }
 
@@ -4551,6 +4569,10 @@ read_key_again: ;
                 if (history_view_run(cfg, NULL) < 0) { list_result = 0; goto list_done; }
                 break;
             }
+            if (ch == 'L') {
+                notice_log_view_run();             /* the log (EMAIL-325) */
+                break;
+            }
             if (ch == '?') {
                 ekeys_help(list_view, is_gmail ? "Message list shortcuts (Gmail)"
                                                : "Message list shortcuts");
@@ -5001,7 +5023,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
             int trows_f = terminal_rows();
             if (trows_f <= 0) trows_f = limit + 4;
             int tcols_f = terminal_cols();
-            tui_statusline_hint h[6];
+            tui_statusline_hint h[8];
             int nh = 0;
             #define HINT(k, l, p) do { h[nh].key = (k); h[nh].label = (l); h[nh].priority = (p); nh++; } while (0)
             int up = !tree_mode && current_prefix[0];
@@ -5011,6 +5033,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
             HINT("-", "actions", 80);
             HINT("t", up ? "tree" : (tree_mode ? "flat" : "tree"), 50);
             HINT("Esc/q/BS", up ? "up" : "back", SL_PRIO_KEEP);
+            nh = status_line_log_hint(h, nh, 45);  /* the log and its counts (EMAIL-325) */
 #undef HINT
             status_line_draw(trows_f, tcols_f, h, nh, "?",
                              display_count > 0 ? cursor + 1 : 0, display_count,
@@ -5279,6 +5302,8 @@ char *email_service_list_folders_interactive(const Config *cfg,
                 goto folders_int_done;
             } else if (ch == '?') {
                 ekeys_help(EKV_FOLDERS, "Folder browser shortcuts");
+            } else if (ch == 'L') {
+                notice_log_view_run();             /* the log (EMAIL-325) */
             }
             if (do_toggle) {
                 tree_mode = !tree_mode;
@@ -5876,6 +5901,7 @@ char *email_service_list_labels_interactive(const Config *cfg,
             HINT("/", "search", 50);
             HINT("-", "actions", 80);
             HINT("Esc/q/BS", "accounts", SL_PRIO_KEEP);
+            nh = status_line_log_hint(h, nh, 45);  /* the log and its counts (EMAIL-325) */
 #undef HINT
             status_line_draw(trows, tcols, h, nh, "?", cursor + 1, lbl_count,
                              lbl_flash[0] ? lbl_flash : NULL);
@@ -6002,6 +6028,8 @@ char *email_service_list_labels_interactive(const Config *cfg,
             if (lbl_deferred) { ch = 0; lact = lbl_deferred; }
             if (ch == '?')
                 ekeys_help(EKV_LABELS, "Label browser shortcuts");
+            if (ch == 'L')
+                notice_log_view_run();             /* the log (EMAIL-325) */
             if (ch == '-') {
                 /* Creating and deleting a label are in the menu (EMAIL-175);
                  * deleting names the label and asks, No being the default. */
@@ -6221,6 +6249,9 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
 
     int cursor = (cursor_inout && *cursor_inout > 0) ? *cursor_inout : 0;
     char flash_note[600] = "";
+    /* The message handed in is the result of an action just done (a wizard,
+     * a dialog): a new notice, even when it repeats the last one. */
+    if (flash_msg && *flash_msg) status_line_notice_forget();
 
     for (;;) {
         /* Reload account list on every iteration (list may change after add/delete) */
@@ -6254,7 +6285,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
         tui_frame_draw_table(cl, &tbl, trows, tcols, 0, NULL, NULL);
 
         {
-            tui_statusline_hint h[8];
+            tui_statusline_hint h[10];
             int nh = 0;
             #define HINT(k, l, p) do { h[nh].key = (k); h[nh].label = (l); h[nh].priority = (p); nh++; } while (0)
             HINT("j/k", "select", 60);
@@ -6266,6 +6297,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
             if (count > 0 && accounts[cursor].cfg->gmail_mode)
                 HINT("-", "actions", 40);
             HINT("ESC", "quit", SL_PRIO_KEEP);
+            nh = status_line_log_hint(h, nh, 45);  /* the log and its counts (EMAIL-325) */
 #undef HINT
             status_line_draw(trows, tcols, h, nh, "?", count > 0 ? cursor + 1 : 0,
                              count, flash_msg);
@@ -6341,11 +6373,16 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                 { "e",               "Edit SMTP for account"       },
                 { "Esc / q",         "Quit (Backspace does nothing here)" },
                 { "?",               "Show this help"              },
+                { "L",               "The log: notices, warnings, errors" },
                 { "-",               "Actions of a Gmail account"  },
             };
             int nhelp = (int)(sizeof(help)/sizeof(help[0]));
             if (!(count > 0 && accounts[cursor].cfg->gmail_mode)) nhelp--;
             show_help_popup(EKV_ACCOUNTS, "Accounts shortcuts", help, nhelp);
+            ACC_FREE(); continue;
+        }
+        if (ch == 'L') {
+            notice_log_view_run();                 /* the log (EMAIL-325) */
             ACC_FREE(); continue;
         }
         if (ch == 'i' && count > 0) {
@@ -6365,6 +6402,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                 snprintf(flash_note, sizeof(flash_note),
                          "  No actions for an IMAP account here (i, e edit its settings).");
                 flash_msg = flash_note;
+                status_line_notice_forget();   /* a new action: a new notice */
                 ACC_FREE(); continue;
             }
             const char *tt[EA_COUNT] = { NULL };
@@ -6397,6 +6435,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                     snprintf(flash_note, sizeof(flash_note),
                              "  Account %s kept.", name ? name : "?");
                     flash_msg = flash_note;
+                    status_line_notice_forget();   /* a new action: a new notice */
                     ACC_FREE();
                     continue;
                 }
@@ -6414,6 +6453,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                          "  Could not remove account %.60s: %.300s", name,
                          config_last_error()[0] ? config_last_error() : "unknown cause");
                 flash_msg = flash_note;
+                status_line_notice_forget();   /* a new action: a new notice */
                 ACC_FREE();
                 continue;
             }
@@ -6426,6 +6466,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                 snprintf(flash_note, sizeof(flash_note),
                          "  Account removed. Local messages preserved: %.500s", data_path);
                 flash_msg = flash_note;
+                status_line_notice_forget();   /* a new action: a new notice */
             }
             continue;  /* re-render */
         }

@@ -29,6 +29,9 @@ typedef struct {
     size_t             body_len;
     int                timeout_s;   /**< per read/write/connect; 0 = 30 */
     size_t             max_response;/**< 0 = 16 MiB */
+    int                total_timeout_s; /**< limit of the whole request, checked between
+                                         *   reads (one read may overrun it by its own
+                                         *   limit); 0 = none */
 } HttpRequest;
 
 /**

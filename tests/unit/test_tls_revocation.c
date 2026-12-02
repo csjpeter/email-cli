@@ -10,6 +10,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <openssl/ec.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -414,6 +415,37 @@ static void test_rev_issuer_missing(void)
     pki_free(&p);
 }
 
+/* EMAIL-327: a responder that drips forever does not hold the handshake. */
+static void test_rev_fetch_has_a_total_time_limit(void)
+{
+    fresh();
+    int op = 0; int ol = listen_any(&op);
+    Pki p; pki_for_ports(&p, op, 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        alarm(20);
+        int c = accept(ol, NULL, NULL);
+        char req[4096];
+        ssize_t got = read(c, req, sizeof(req)); (void)got;
+        const char *head = "HTTP/1.1 200 OK\r\n\r\n";
+        ssize_t w = write(c, head, strlen(head)); (void)w;
+        /* a byte a second, for longer than the client may stay */
+        struct pollfd pf = { .fd = c, .events = POLLIN };
+        while (poll(&pf, 1, 1000) >= 0 && send(c, "x", 1, MSG_NOSIGNAL) == 1) {
+            if (pf.revents) poll(NULL, 0, 1000);
+        }
+        _exit(0);
+    }
+    close(ol);
+    char why[256];
+    time_t t0 = time(NULL);
+    ASSERT(run_check(&p, why, sizeof(why)) == TLS_REV_UNKNOWN, "the endless answer decides nothing");
+    ASSERT(time(NULL) - t0 < 12, "and the fetch is given up after its total limit");
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    pki_free(&p);
+}
+
 /* ── Through real TLS connections ───────────────────────────────────── */
 
 typedef enum { TLS_IMAP, TLS_HTTP } TlsKind;
@@ -652,6 +684,7 @@ void test_tls_revocation(void)
     RUN_TEST(test_rev_nothing_reachable);
     RUN_TEST(test_rev_certificate_names_no_source);
     RUN_TEST(test_rev_issuer_missing);
+    RUN_TEST(test_rev_fetch_has_a_total_time_limit);
     RUN_TEST(test_rev_imap_refuses_a_revoked_certificate);
     RUN_TEST(test_rev_imap_accepts_a_good_certificate);
     RUN_TEST(test_rev_unavailable_check_lets_the_connection_go_on_with_one_signal);

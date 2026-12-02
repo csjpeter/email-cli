@@ -95,6 +95,11 @@ All names start with `emc_`; everything else in the object is hidden.
   library's own TLS contexts), in `tls_revocation.c`.  A certificate that names no responder and
   no CRL gives the same signal.  `SSL_CERT_FILE` names the trusted CA file for
   both stacks (as OpenSSL does).
+- **HTTP responses are bounded** (EMAIL-327).  A response body larger than the
+  limit of its request (8 MiB for OCSP and CRL, 16 MiB otherwise) is refused,
+  whatever its framing; a chunk size that does not fit is refused before its
+  data is read.  An OCSP or CRL fetch is also given up after 5 s in all (one
+  read in progress may add its own limit of 5 s).
 - **A failed copy to the sent folder is not a failed send**: `saved_copy` is 0.
 - **Gmail** accounts send through the REST API; `host`/SMTP fields are unused.
 - **Signals do not fail an operation.** A signal that interrupts a blocking

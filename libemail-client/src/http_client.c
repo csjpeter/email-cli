@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 /**
  * @file http_client.c
@@ -116,10 +117,31 @@ char *http_url_escape(const char *s)
 /* ── Response reading ───────────────────────────────────────────────── */
 
 /** Read a line (without CRLF) from the stream buffer; 1 line, 0 end, -1 error. */
-typedef struct { NetConn *c; unsigned char buf[8192]; size_t pos, len; } Reader;
+typedef struct {
+    NetConn      *c;
+    unsigned char buf[8192];
+    size_t        pos, len;
+    long long     deadline_ms;   /* CLOCK_MONOTONIC; 0 = no total limit */
+    char          why[400];      /* why the response was given up; "" = see c */
+    const char   *host;
+    int           port, total_s;
+} Reader;
+
+static long long now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static int rd_fill(Reader *r)
 {
+    if (r->deadline_ms && now_ms() >= r->deadline_ms) {
+        snprintf(r->why, sizeof(r->why),
+                 "read from %s:%d failed: the request took longer than %d s",
+                 r->host, r->port, r->total_s);
+        return -1;
+    }
     ssize_t n = net_conn_read(r->c, r->buf, sizeof(r->buf));
     if (n <= 0) return (int)n;
     r->pos = 0;
@@ -151,11 +173,28 @@ static int rd_line(Reader *r, char *line, size_t cap)
     return 1;
 }
 
+/** @p msg with the reason the reader or else the connection knows. */
+static void set_err_read(char *err, size_t n, const Reader *r, const char *msg)
+{
+    if (r->why[0]) { if (err && n) snprintf(err, n, "%s: %s", msg, r->why); }
+    else set_err_net(err, n, r->c, msg);
+}
+
+/** 0 when @p want more bytes fit into @p max (no sum that could wrap). */
+static int body_fits(Reader *r, const Buf *b, size_t want, size_t max)
+{
+    if (b->len <= max && want <= max - b->len) return 0;
+    snprintf(r->why, sizeof(r->why),
+             "the response of %s:%d is larger than the limit of %zu bytes",
+             r->host, r->port, max);
+    return -1;
+}
+
 /** Read exactly @p want bytes into @p b (stops early at end of stream when @p allow_eof). */
 static int rd_body_n(Reader *r, Buf *b, size_t want, size_t max)
 {
+    if (body_fits(r, b, want, max) != 0) return -1;     /* before any read */
     while (want > 0) {
-        if (b->len + want > max) return -1;
         if (r->pos >= r->len) {
             int f = rd_fill(r);
             if (f <= 0) return -1;
@@ -178,7 +217,7 @@ static int rd_until_close(Reader *r, Buf *b, size_t max)
             if (f == 0) return 0;
         }
         size_t take = r->len - r->pos;
-        if (b->len + take > max) return -1;
+        if (body_fits(r, b, take, max) != 0) return -1;
         if (buf_add(b, r->buf + r->pos, take) != 0) return -1;
         r->pos += take;
     }
@@ -193,7 +232,9 @@ static int rd_chunked(Reader *r, Buf *b, size_t max)
         if (semi) *semi = '\0';
         char *e = NULL;
         unsigned long sz = strtoul(line, &e, 16);
-        if (e == line) return -1;
+        /* strtoul would take a sign or spaces; an out-of-range size becomes
+         * ULONG_MAX, which no limit holds */
+        if (e == line || !isxdigit((unsigned char)line[0])) return -1;
         if (sz == 0) {
             while (rd_line(r, line, sizeof(line)) > 0 && line[0]) { /* trailers */ }
             return 0;
@@ -229,6 +270,9 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     }
     size_t max = req->max_response ? req->max_response : HTTP_DEFAULT_MAX;
     int timeout = req->timeout_s > 0 ? req->timeout_s : 30;
+    int total = req->total_timeout_s > 0 ? req->total_timeout_s : 0;
+    if (total && total < timeout) timeout = total;
+    long long deadline = total ? now_ms() + (long long)total * 1000 : 0;
 
     NetConn *c = net_connect(u.host, u.port, u.tls, u.tls /* verify https */,
                              timeout, err, err_len);
@@ -274,6 +318,10 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     Reader *r = calloc(1, sizeof(*r));
     if (!r) { set_err(err, err_len, "Out of memory"); net_close(c); free(head.p); return -1; }
     r->c = c;
+    r->deadline_ms = deadline;
+    r->total_s = total;
+    r->host = u.host;
+    r->port = u.port;
     /* head and body go out in one write: a server that answers from the
      * headers alone then closes on no unread bytes (which would reset the
      * connection under the response). */
@@ -293,7 +341,7 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     }
 
     char line[8192];
-    if (rd_line(r, line, sizeof(line)) <= 0) { set_err_net(err, err_len, c, "No response from server"); goto done; }
+    if (rd_line(r, line, sizeof(line)) <= 0) { set_err_read(err, err_len, r, "No response from server"); goto done; }
     long code = 0;
     if (strncmp(line, "HTTP/1.", 7) != 0 || sscanf(line + 8, "%ld", &code) != 1) {
         set_err(err, err_len, "Bad HTTP response");
@@ -305,7 +353,7 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     size_t hbytes = 0;
     for (;;) {
         int rl = rd_line(r, line, sizeof(line));
-        if (rl <= 0) { set_err_net(err, err_len, c, "Truncated HTTP response"); goto done; }
+        if (rl <= 0) { set_err_read(err, err_len, r, "Truncated HTTP response"); goto done; }
         if (line[0] == '\0') break;
         hbytes += strlen(line);
         if (hbytes > HTTP_MAX_HEADERS) { set_err(err, err_len, "HTTP headers too large"); goto done; }
@@ -318,9 +366,9 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     int rc = 0;
     if (no_body) rc = 0;
     else if (chunked) rc = rd_chunked(r, &body, max);
-    else if (clen >= 0) rc = (size_t)clen > max ? -1 : rd_body_n(r, &body, (size_t)clen, max);
+    else if (clen >= 0) rc = rd_body_n(r, &body, (size_t)clen, max);
     else rc = rd_until_close(r, &body, max);
-    if (rc != 0) { set_err_net(err, err_len, c, "Truncated or oversized HTTP body"); goto done; }
+    if (rc != 0) { set_err_read(err, err_len, r, "Truncated or oversized HTTP body"); goto done; }
     if (!body.p && buf_add(&body, "", 0) != 0) {
         set_err(err, err_len, "Out of memory");
         goto done;

@@ -144,12 +144,55 @@ int test_unused_port(void);
 /** @brief How deep in RUN_TEST calls the process is (run_test.h). */
 extern int g_test_depth;
 
+/** @brief The ceiling of one test of RUN_TEST in seconds, before the wait scale. */
+extern int g_test_alarm_s;
+
+/**
+ * @brief Arms the ceiling of a test: after @p seconds the process is ended by
+ *        SIGRTMIN.
+ *
+ * A POSIX timer of its own, not alarm(): a test that uses alarm() for itself
+ * cannot replace or cancel the ceiling.  A forked child does not inherit it.
+ */
+void test_ceiling_start(int seconds);
+
+/** @brief Disarms the ceiling armed by test_ceiling_start(). */
+void test_ceiling_stop(void);
+
+/** @brief Whether the inner test @p name is selected by $TEST_SUBFILTER (SUITE:TEST). */
+int test_sub_selected(const char *name);
+
+/** @brief How many inner tests $TEST_SUBFILTER has selected so far. */
+extern int g_sub_selected;
+
+/** @brief The ceiling of one test of RUN_TEST in seconds, before the wait scale. */
+extern int g_test_alarm_s;
+
+/**
+ * @brief Arms the ceiling of a test: after @p seconds the process is ended by
+ *        SIGRTMIN.
+ *
+ * A POSIX timer of its own, not alarm(): a test that uses alarm() for itself
+ * cannot replace or cancel the ceiling.  A forked child does not inherit it.
+ */
+void test_ceiling_start(int seconds);
+
+/** @brief Disarms the ceiling armed by test_ceiling_start(). */
+void test_ceiling_stop(void);
+
+/** @brief Whether the inner test @p name is selected by $TEST_SUBFILTER (SUITE:TEST). */
+int test_sub_selected(const char *name);
+
+/** @brief How many inner tests $TEST_SUBFILTER has selected so far. */
+extern int g_sub_selected;
+
 /** @brief The factor of EMAIL_TEST_WAIT_SCALE, 1 when unset or not positive. */
 int test_wait_scale(void);
 
 /**
  * @brief Start of a section that measures a time: waits until the machine is
- *        quiet (1-minute load per core at most 0.5), at most @p max_ms, and
+ *        quiet (1-minute load per core at most 0.5; the load is read from
+ *        $EMAIL_TEST_LOADAVG, else /proc/loadavg), at most @p max_ms, and
  *        logs two lines on stderr: why it waits and how it went on.
  * @return 0 when the machine is quiet, -1 when it stayed busy.
  */

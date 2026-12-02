@@ -381,6 +381,44 @@ int test_unused_port(void)
 }
 
 int g_test_depth;
+int g_test_alarm_s = 900;
+int g_sub_selected;
+
+static timer_t g_ceiling;
+static pid_t g_ceiling_owner;
+
+void test_ceiling_stop(void)
+{
+    if (g_ceiling_owner == getpid()) timer_delete(g_ceiling);
+    g_ceiling_owner = 0;
+}
+
+void test_ceiling_start(int seconds)
+{
+    struct sigevent ev;
+    struct itimerspec its;
+    test_ceiling_stop();
+    memset(&ev, 0, sizeof ev);
+    memset(&its, 0, sizeof its);
+    ev.sigev_notify = SIGEV_SIGNAL;
+    ev.sigev_signo = SIGRTMIN;     /* default action: ends the process */
+    its.it_value.tv_sec = seconds;
+    if (timer_create(CLOCK_MONOTONIC, &ev, &g_ceiling) != 0 ||
+        timer_settime(g_ceiling, 0, &its, NULL) != 0) {
+        perror("test ceiling");
+        exit(1);
+    }
+    g_ceiling_owner = getpid();
+}
+
+int test_sub_selected(const char *name)
+{
+    const char *f = getenv("TEST_SUBFILTER");
+    if (!f || !f[0]) return 1;
+    if (fnmatch(f, name, 0) != 0) return 0;
+    g_sub_selected++;
+    return 1;
+}
 
 int test_wait_scale(void)
 {
@@ -392,7 +430,8 @@ int test_wait_scale(void)
 static int machine_is_quiet(void *arg)
 {
     double *load = arg;
-    FILE *f = fopen("/proc/loadavg", "r");
+    const char *path = getenv("EMAIL_TEST_LOADAVG");
+    FILE *f = fopen(path ? path : "/proc/loadavg", "r");
     if (!f || fscanf(f, "%lf", load) != 1) *load = 0;   /* unknown passes */
     if (f) fclose(f);
     long cores = sysconf(_SC_NPROCESSORS_ONLN);

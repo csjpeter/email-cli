@@ -766,9 +766,13 @@ run_integration_suites() {  # run_integration_suites [NAME...]
 run_unit_suites() {  # run_unit_suites [NAME...]
     local pattern name names="" dir
     dir="$(realpath "$BUILD_DIR")"
-    if [ -n "${DEVBOARD_ONLY:-}" ]; then set -- "$DEVBOARD_ONLY"; fi
+    # DEVBOARD_ONLY=FUNCTION: one test of the named suite; alone, a suite.
+    if [ -n "${DEVBOARD_ONLY:-}" ]; then
+        if [ $# -gt 0 ] && [ -n "$1" ]; then set -- "${1%%:*}:$DEVBOARD_ONLY"
+        else set -- "$DEVBOARD_ONLY"; fi
+    fi
     for pattern in "$@"; do names="$names $(match_names test "$pattern")"; done
-    [ -n "$names" ] || names=$(list_names test)
+    [ -n "$names" ] || names=$(list_names test | grep -v :)
     queue_begin
     for name in $names; do
         queue_add "$name" - "$dir" ./tests/unit/bin/test-runner "$name"
@@ -779,9 +783,15 @@ run_unit_suites() {  # run_unit_suites [NAME...]
 run_functional_names() {  # run_functional_names [NAME|PHASES...]
     local pattern name rc=0
     if [ $# -eq 0 ] || [ -z "$1" ]; then run_functional_suites "" 1; return; fi
+    # DEVBOARD_ONLY=N: one phase of run_functional.
+    if [ -n "${DEVBOARD_ONLY:-}" ]; then set -- "run_functional:$DEVBOARD_ONLY"; fi
     for pattern in "$@"; do
         if [[ "$pattern" =~ ^[0-9][0-9,-]*$ ]]; then
             run_functional_suites "$pattern" 0 || rc=1
+            continue
+        fi
+        if [[ "$pattern" == run_functional:* ]]; then
+            run_functional_suites "${pattern#*:}" 0 || rc=1
             continue
         fi
         cmake --build "$BUILD_DIR" --target tests-functional -- -j"$JOBS" || return 1
@@ -824,8 +834,20 @@ pty_labels() {
 list_names() {  # list_names VERB
     local label
     case "$1" in
-        test) sed -n 's/^ *RUN_TEST(\([A-Za-z0-9_]*\));.*/\1/p' tests/unit/test_runner.c ;;
-        functional) sed -n 's/^project_test(functional \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt ;;
+        test)
+            sed -n 's/^ *RUN_TEST(\([A-Za-z0-9_]*\));.*/\1/p' tests/unit/test_runner.c
+            # SUITE:TEST, the RUN_TEST calls inside each suite function.
+            awk 'NR == FNR { if (match($0, /^ *RUN_TEST\([A-Za-z0-9_]+\);/)) { n = $0
+                     sub(/^ *RUN_TEST\(/, "", n); sub(/\).*/, "", n); suite[n] = 1 } next }
+                 /^void [A-Za-z0-9_]+\(void\)/ { f = $2; sub(/\(.*/, "", f) }
+                 /^}/ { f = "" }
+                 f in suite && /^ *RUN_TEST\([A-Za-z0-9_]+\);/ { n = $0
+                     sub(/^ *RUN_TEST\(/, "", n); sub(/\).*/, "", n); print f ":" n }' \
+                tests/unit/test_runner.c <(find tests/unit -name 'test_*.c' ! -name test_runner.c -exec cat {} +) ;;
+        functional)
+            sed -n 's/^project_test(functional \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt
+            # run_functional:N, its phases.
+            ./tests/functional/run_functional.sh --list | sed -n 's/^\([0-9][0-9]*\) .*/run_functional:\1/p' ;;
         integration) sed -n 's/^project_test(integration \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt ;;
         pty)
             for label in $(pty_labels); do

@@ -20,6 +20,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -361,9 +362,9 @@ static void test_compose_esc_cancels(void) {
     pty_send_key(s, PTY_KEY_ESC);
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "~"));
     /* Must NOT have opened editor (vim is not running) */
     ASSERT_SCREEN_NOT_CONTAINS(s, "~"); /* vim empty-buffer tilde markers */
 
@@ -388,7 +389,9 @@ static void test_compose_esc_asks_before_discarding(void) {
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
     pty_send_key(s, PTY_KEY_ENTER);               /* Enter on the default: No */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Discard what was typed?")) &&
+                 (pty_screen_contains(s, "New Message")) &&
+                 (pty_screen_contains(s, "ann@example.org")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard what was typed?");
     ASSERT_SCREEN_CONTAINS(s, "New Message");     /* still in the dialog */
     ASSERT_SCREEN_CONTAINS(s, "ann@example.org"); /* nothing lost */
@@ -396,7 +399,7 @@ static void test_compose_esc_asks_before_discarding(void) {
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
     pty_send_key(s, PTY_KEY_ESC);                 /* Esc answers No, too */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "ann@example.org") && !pty_screen_contains(s, "Discard what was typed?"));
     ASSERT_SCREEN_CONTAINS(s, "ann@example.org");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -404,7 +407,7 @@ static void test_compose_esc_asks_before_discarding(void) {
     pty_send_str(s, "y");                         /* Yes discards */
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -425,7 +428,7 @@ static void test_compose_ctrl_c_does_not_ask(void) {
     /* The list is drawn again once the dialog is left; a slow program shows a
      * blank screen before that, and "absent" would mean nothing (EMAIL-224). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "Discard what was typed?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard what was typed?");
     pty_close(s);
 }
@@ -475,7 +478,7 @@ static void test_compose_empty_subject_warning(void) {
 
     /* 'n' → back to Subject */
     pty_send_str(s, "n");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "Subject:")) && (!pty_screen_contains(s, "y/n")));
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
     ASSERT_SCREEN_NOT_CONTAINS(s, "y/n");
 
@@ -563,7 +566,7 @@ static void test_body_editor_type_and_esc_saves(void) {
     ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "Editor basics");
     pty_send_str(s, "n");              /* declined: still in review, draft kept */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "actions (send)")) && (draft_contains("second line")));
     ASSERT_SCREEN_CONTAINS(s, "actions (send)");
     ASSERT(draft_contains("second line"), "body editor: declining keeps the draft");
     pty_send_str(s, "q");
@@ -715,7 +718,8 @@ static void test_body_editor_resize_and_too_small(void) {
     pty_send_str(s, "kept text");
     ASSERT_WAIT_FOR(s, "kept text", WAIT_MS);
     pty_resize(s, 140, 30);
-    pty_settle(s, SETTLE_MS * 2);
+    PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "kept text")) &&
+                 (pty_screen_contains(s, PTY_EDITOR_MARK)));
     ASSERT_SCREEN_CONTAINS(s, "kept text");
     ASSERT_SCREEN_CONTAINS(s, PTY_EDITOR_MARK);
     pty_resize(s, 60, 20);
@@ -744,7 +748,7 @@ static void test_send_removes_draft(void) {
     ASSERT(draft_contains("to be sent"), "send: the draft exists before sending");
     REVIEW_SEND(s);
     ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
-    pty_settle(s, 200);
+    PTY_AWAIT(s, !draft_contains("Subject:"));
     ASSERT(!draft_contains("Subject:"), "send: the draft is gone after sending");
     pty_close(s);
 }
@@ -902,7 +906,7 @@ static void test_compose_backspace_removes_address(void) {
 
     /* Token is empty now; Backspace should remove alice's address */
     pty_send_key(s, PTY_KEY_BACK);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "alice@example.com"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "alice@example.com");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -927,12 +931,12 @@ static void test_compose_caret_editing(void) {
     pty_send_str(s, "X");                       /* abXc */
     ASSERT_SCREEN_CONTAINS(s, "abXc");
     pty_send_key(s, PTY_KEY_BACK);              /* ab|c: removes X */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "abc")) && (!pty_screen_contains(s, "abXc")));
     ASSERT_SCREEN_CONTAINS(s, "abc");
     ASSERT_SCREEN_NOT_CONTAINS(s, "abXc");
     pty_send_key(s, PTY_KEY_LEFT);
     pty_send_key(s, PTY_KEY_DELETE);            /* a|c: removes b */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "Subject:")) && (!pty_screen_contains(s, "abc")));
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
     ASSERT_SCREEN_NOT_CONTAINS(s, "abc");
     pty_send_key(s, PTY_KEY_RIGHT);
@@ -1042,7 +1046,8 @@ static void test_autocomplete_filters_realtime(void) {
 
     /* Add 'hn.d' → only john.doe matches */
     pty_send_str(s, "hn.d");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "john.doe@example.com")) &&
+                 (!pty_screen_contains(s, "johnathan")));
     ASSERT_SCREEN_CONTAINS(s, "john.doe@example.com");
     ASSERT_SCREEN_NOT_CONTAINS(s, "johnathan");
 
@@ -1062,7 +1067,7 @@ static void test_autocomplete_no_match_no_dropdown(void) {
     pty_settle(s, SETTLE_MS);
 
     pty_send_str(s, "zzz");  /* no contact starts with zzz */
-    pty_settle(s, SETTLE_MS * 2);
+    PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "zzz@"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "zzz@");   /* no suggestion row */
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1081,7 +1086,7 @@ static void test_autocomplete_single_char_no_dropdown(void) {
     pty_settle(s, SETTLE_MS);
 
     pty_send_str(s, "a");  /* single char: should not open dropdown */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "alice@example.com"));
     /* Dropdown NOT visible (alice would appear but threshold not met) */
     ASSERT_SCREEN_NOT_CONTAINS(s, "alice@example.com");
 
@@ -1129,7 +1134,8 @@ static void test_autocomplete_enter_selects(void) {
     pty_settle(s, SETTLE_MS);
 
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "alice@example.com")) &&
+                 (!pty_screen_contains(s, "john.doe@example.com")));
 
     /* Address committed; dropdown closed; To field contains alice */
     ASSERT_SCREEN_CONTAINS(s, "alice@example.com");
@@ -1183,7 +1189,7 @@ static void test_autocomplete_esc_dismisses_keeps_text(void) {
 
     /* Esc: dismiss dropdown */
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "alice@example.com")) && (pty_screen_contains(s, "al")));
 
     /* Dropdown gone but the 'al' text must still be in the To field */
     ASSERT_SCREEN_NOT_CONTAINS(s, "alice@example.com"); /* dropdown row gone */
@@ -1273,7 +1279,7 @@ static void test_reply_to_prefilled(void) {
     /* Navigate to first message, then reply */
     pty_send_str(s, "r");
     ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "@"));
 
     /* To field must contain sender's address */
     ASSERT_SCREEN_CONTAINS(s, "@");  /* some email address in To */
@@ -1309,7 +1315,7 @@ static void test_reply_re_not_doubled(void) {
 
     pty_send_str(s, "r");
     ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "Re: Re:"));
 
     /* Must contain exactly one "Re:" — not "Re: Re:" */
     ASSERT_SCREEN_NOT_CONTAINS(s, "Re: Re:");
@@ -1334,7 +1340,7 @@ static void test_reply_esc_cancels(void) {
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1444,7 +1450,7 @@ static void test_reply_all_own_address_excluded_from_cc(void) {
 
     pty_send_str(s, "A");
     ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "testuser@example.com"));
 
     /* testuser@example.com must not appear in the Cc field */
     ASSERT_SCREEN_NOT_CONTAINS(s, "testuser@example.com");
@@ -1483,7 +1489,10 @@ static void test_reply_all_collects_recipients(void) {
 
     pty_send_str(s, "A");
     ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "dave@example.org")) &&
+                 (pty_screen_contains(s, "erin@example.net")) &&
+                 (pty_screen_contains(s, "frank@example.net")) &&
+                 (!pty_screen_contains(s, "testuser@example.com")));
     ASSERT_SCREEN_CONTAINS(s, "dave@example.org");
     ASSERT_SCREEN_CONTAINS(s, "erin@example.net");
     ASSERT_SCREEN_CONTAINS(s, "frank@example.net");
@@ -1522,7 +1531,7 @@ static void test_reader_shows_cc_bcc(void) {
     ASSERT(s != NULL, "reader no cc/bcc: reached inbox");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Subject:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Cc:")) && (!pty_screen_contains(s, "Bcc:")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Cc:");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Bcc:");
     pty_send_key(s, PTY_KEY_ESC);
@@ -1644,7 +1653,7 @@ static void test_reply_all_esc_cancels(void) {
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1844,7 +1853,7 @@ static void test_forward_esc_cancels(void) {
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -2140,7 +2149,7 @@ static void test_reader_reply_all_opens_compose(void) {
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -2172,7 +2181,7 @@ static void test_reader_reply_opens_compose(void) {
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -2254,7 +2263,7 @@ static void test_replied_message_shows_answered_marker(void) {
 
     /* Return to list and check for 'a' (answered) marker */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "a"));
     ASSERT_SCREEN_CONTAINS(s, "a");  /* answered marker in status column */
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -2283,7 +2292,7 @@ static void test_forwarded_message_shows_forwarded_marker(void) {
 
     /* Return to list and check for 'f' (forwarded) marker */
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "f"));
     ASSERT_SCREEN_CONTAINS(s, "f");  /* forwarded marker in status column */
 
     pty_send_key(s, PTY_KEY_ESC);

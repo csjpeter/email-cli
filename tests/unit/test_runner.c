@@ -14,6 +14,7 @@ int g_tests_failed = 0;
 
 // Forward declarations of test suites
 void test_fs_util(void);
+void test_run_test(void);
 void test_config_store(void);
 void test_logger(void);
 void test_logger_double_init(void);
@@ -114,6 +115,11 @@ int main(int argc, char **argv) {
             usage(argv[0]);
             return EXIT_FAILURE;
         } else {
+            char *colon = strchr(argv[i], ':');   /* SUITE:TEST */
+            if (colon) {
+                *colon = '\0';
+                setenv("TEST_SUBFILTER", colon + 1, 1);
+            }
             setenv("TEST_FILTER", argv[i], 1);
         }
     }
@@ -132,6 +138,7 @@ int main(int argc, char **argv) {
     logger_set_stderr(0);
 
     RUN_TEST(test_fs_util);
+    RUN_TEST(test_run_test);
     RUN_TEST(test_config_store);
     RUN_TEST(test_logger);
     RUN_TEST(test_logger_double_init);

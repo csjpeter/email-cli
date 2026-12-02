@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -421,7 +422,7 @@ static void test_rk_overview_columns_and_counts(void) {
     pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
     pty_send_str(s, "l");
     ASSERT(pty_wait_for(s, "Rules for", WAIT_MS) == 0, "overview: the rules screen opens");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "What it does") && pty_screen_contains(s, "Matches") && pty_screen_contains(s, "On"));
     CHECK(s, pty_screen_contains(s, "What it does") && pty_screen_contains(s, "Matches")
              && pty_screen_contains(s, "On"), "the column heads");
     CHECK(s, strstr(row_text(s, "R01"), "from contains example") != NULL,
@@ -941,13 +942,13 @@ static void test_rk_resize(void) {
     PtySession *s = at_rules(3);
     ASSERT(s != NULL, "resize: opens");
     pty_resize(s, 100, 30);
-    pty_settle(s, 600);
+    PTY_AWAIT(s, pty_screen_contains(s, "(3 rules)") && pty_row_contains(s, 29, "? help"));
     CHECK(s, pty_screen_contains(s, "(3 rules)") && pty_row_contains(s, 29, "? help"),
           "the list is redrawn with the status line on the new last row");
     press(s, "Enter");
     pty_wait_for(s, "Edit rule for testuser", WAIT_MS);
     pty_resize(s, 80, 24);
-    pty_settle(s, 600);
+    PTY_AWAIT(s, pty_screen_contains(s, "Edit rule for testuser") && pty_row_contains(s, STATUS_ROW, "s save"));
     CHECK(s, pty_screen_contains(s, "Edit rule for testuser") && pty_row_contains(s, STATUS_ROW, "s save"),
           "the form is redrawn after a resize");
     pty_close(s);

@@ -16,6 +16,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -126,7 +127,7 @@ static void test_resize_redraws_the_line(void)
     ASSERT_WAIT_FOR(s, "Path:", WAIT_MS);
 
     pty_send_str(s, "abcdefghij0123456789ABCDEFGHIJ0123456789klmnopqrstuvwxyz-END");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "abcdefghij0123456789ABCDEFGHIJ")));
     ASSERT_SCREEN_CONTAINS(s, "abcdefghij0123456789ABCDEFGHIJ");   /* whole, at 200 columns */
 
     ASSERT(pty_resize(s, 40, ROWS) == 0, "resize: narrower");
@@ -235,7 +236,7 @@ static void test_typing_appears_on_screen(void)
     ASSERT_WAIT_FOR(s, "Path:", WAIT_MS);
 
     pty_send_str(s, "hello");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "hello"));
     ASSERT_ROW_CONTAINS(s, 0, "hello");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -253,7 +254,7 @@ static void test_backspace_deletes_char(void)
     pty_send_str(s, "abc");
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_BACK);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_row_contains(s, 0, "ab")) && (pty_row_contains(s, 0, "abc") == 0));
 
     /* 'c' should be gone; 'ab' remains */
     ASSERT_ROW_CONTAINS(s, 0, "ab");
@@ -315,7 +316,7 @@ static void test_arrow_keys_move_cursor(void)
 
     /* Insert 'X' before last char: should produce 'aXbc' */
     pty_send_str(s, "X");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "aXbc"));
     ASSERT_ROW_CONTAINS(s, 0, "aXbc");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -333,13 +334,13 @@ static void test_home_end_keys(void)
     /* Home → insert at start */
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_str(s, "Z");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "Zfoo"));
     ASSERT_ROW_CONTAINS(s, 0, "Zfoo");
 
     /* End → append at end */
     pty_send_key(s, PTY_KEY_END);
     pty_send_str(s, "Y");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "ZfooY"));
     ASSERT_ROW_CONTAINS(s, 0, "ZfooY");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -362,7 +363,7 @@ static void test_tab_single_match(void)
     ASSERT_WAIT_FOR(s, prefix, WAIT_MS);
 
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "report.pdf"));
 
     /* Completion row (row 0) should contain the full filename */
     ASSERT_ROW_CONTAINS(s, 0, "report.pdf");
@@ -389,7 +390,9 @@ static void test_tab_shows_completion_bar(void)
     ASSERT_WAIT_FOR(s, prefix, WAIT_MS);
 
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_row_contains(s, 1, "aaa.txt")) &&
+                 (pty_row_contains(s, 1, "aab.txt")) &&
+                 (pty_row_contains(s, 1, "aac.txt")));
 
     /* Completion bar on row 1 must list all three names */
     ASSERT_ROW_CONTAINS(s, 1, "aaa.txt");
@@ -417,22 +420,22 @@ static void test_tab_cycles_forward(void)
 
     /* 1st Tab → zz_alpha */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "zz_alpha.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "zz_alpha.txt");
 
     /* 2nd Tab → zz_beta */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "zz_beta.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "zz_beta.txt");
 
     /* 3rd Tab → zz_gamma */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "zz_gamma.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "zz_gamma.txt");
 
     /* 4th Tab wraps back to alpha */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "zz_alpha.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "zz_alpha.txt");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -456,22 +459,22 @@ static void test_shift_tab_cycles_backward(void)
 
     /* First Tab → xx_one (idx 0) */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "xx_one.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "xx_one.txt");
 
     /* Shift+Tab backward-wraps to xx_two (last, idx 2) */
     pty_send(s, "\033[Z", 3);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "xx_two.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "xx_two.txt");
 
     /* Another Shift+Tab → xx_three */
     pty_send(s, "\033[Z", 3);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "xx_three.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "xx_three.txt");
 
     /* Another Shift+Tab → xx_one */
     pty_send(s, "\033[Z", 3);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "xx_one.txt"));
     ASSERT_ROW_CONTAINS(s, 0, "xx_one.txt");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -494,7 +497,7 @@ static void test_slash_enters_subdirectory(void)
 
     /* Tab completes to "docs" */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "docs"));
     ASSERT_ROW_CONTAINS(s, 0, "docs");
 
     /* Append '/' */
@@ -503,7 +506,7 @@ static void test_slash_enters_subdirectory(void)
 
     /* Next Tab scans inside docs/ → guide.pdf */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, "guide.pdf"));
     ASSERT_ROW_CONTAINS(s, 0, "guide.pdf");
 
     char expected[512];
@@ -539,7 +542,7 @@ static void test_suffix_preserved(void)
 
     /* Tab with empty prefix → first alphabetical match; suffix stays */
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, pty_row_contains(s, 0, "filename.pdf"));
 
     /* Suffix "filename.pdf" must still be visible on the input row */
     ASSERT_ROW_CONTAINS(s, 0, "filename.pdf");
@@ -566,7 +569,8 @@ static void test_hidden_files_excluded(void)
     ASSERT_WAIT_FOR(s, prefix, WAIT_MS);
 
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_row_contains(s, 0, "visible.cfg")) &&
+                 (pty_screen_contains(s, ".hidden_secret") == 0));
 
     /* Input row must show the visible file (first Tab selection) */
     ASSERT_ROW_CONTAINS(s, 0, "visible.cfg");
@@ -593,7 +597,7 @@ static void test_dot_prefix_shows_hidden(void)
     ASSERT_WAIT_FOR(s, prefix, WAIT_MS);
 
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_row_contains(s, 0, ".bashrc"));
 
     /* First alphabetical dot-file (.bashrc) should appear */
     ASSERT_ROW_CONTAINS(s, 0, ".bashrc");
@@ -620,7 +624,7 @@ static void test_no_match_leaves_buf_unchanged(void)
     ASSERT_WAIT_FOR(s, prefix, WAIT_MS);
 
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, prefix)) && (pty_row_contains(s, 1, "zzz") == 0));
 
     /* Input row must still show the unchanged prefix */
     ASSERT_ROW_CONTAINS(s, 0, prefix);

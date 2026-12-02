@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -359,7 +360,7 @@ static void test_attach_d_removes_last(void)
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_str(s, "d");
-    pty_settle(s, 200);
+    PTY_AWAIT(s, !pty_screen_contains(s, "report.pdf"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "report.pdf");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -449,7 +450,7 @@ static void test_attach_file_chooser_browse(void)
     pty_send_str(s, "report");                         /* typed after the directory */
     pty_send_key(s, PTY_KEY_TAB);                      /* completes to report.pdf */
     pty_send_key(s, PTY_KEY_ENTER);                    /* the file is chosen */
-    pty_settle(s, 300);
+    PTY_AWAIT(s, !pty_screen_contains(s, "Attach file"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Attach file");
     pty_send_key(s, PTY_KEY_ENTER);                    /* adds the path now in the field */
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
@@ -474,7 +475,7 @@ static void test_attach_file_chooser_typing(void)
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_str(s, "notes.txt");                      /* the whole name typed */
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
+    PTY_AWAIT(s, !pty_screen_contains(s, "Attach file"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Attach file");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
@@ -494,7 +495,8 @@ static void test_attach_file_chooser_cancel(void)
     pty_send_str(s, "\x0f");
     ASSERT_SCREEN_CONTAINS(s, "Attach file");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 300);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Attach file")) &&
+                 (pty_screen_contains(s, "New Message")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Attach file");
     ASSERT_SCREEN_CONTAINS(s, "New Message");
     pty_send_key(s, PTY_KEY_ESC);
@@ -622,7 +624,7 @@ static void test_review_send_asks_default_no(void)
     PtySession *s = compose_to_review("alice@example.com", "Ask before send");
     ASSERT(s != NULL, "send asks: review screen reached");
     pty_send_str(s, "s");
-    pty_settle(s, 500);
+    PTY_AWAIT_REDRAW(s, (!pty_screen_contains(s, "Sending")) && (!pty_screen_contains(s, "sent")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Sending");
     ASSERT_SCREEN_NOT_CONTAINS(s, "sent");
     pty_send_str(s, "-");
@@ -633,7 +635,9 @@ static void test_review_send_asks_default_no(void)
     pty_send_key(s, PTY_KEY_ENTER);                 /* Send */
     ASSERT_WAIT_FOR(s, "alice@example.com?", WAIT_MS);   /* names the recipient */
     pty_send_key(s, PTY_KEY_ENTER);                 /* Enter on the default: No */
-    pty_settle(s, 500);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "alice@example.com?")) &&
+                 (!pty_screen_contains(s, "sent")) &&
+                 (pty_screen_contains(s, "Review: Message")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "alice@example.com?");
     ASSERT_SCREEN_NOT_CONTAINS(s, "sent");
     ASSERT_SCREEN_CONTAINS(s, "Review: Message");
@@ -689,7 +693,7 @@ static void test_review_e_applies_changes(void)
 
     pty_send_str(s, "e");
     ASSERT_WAIT_FOR(s, "Edit Message", WAIT_MS);
-    pty_settle(s, 200);
+    PTY_AWAIT(s, pty_screen_contains(s, "notes.txt"));
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");     /* the dialog lists what is attached */
     pty_send_key(s, PTY_KEY_TAB);               /* starts on Cc: Cc -> Bcc */
     pty_send_str(s, "carol@example.com");
@@ -730,7 +734,7 @@ static void test_review_a_opens_attach_picker(void)
     PtySession *s = compose_to_review("alice@example.com", "Attach from review");
     ASSERT(s != NULL, "TC-PCR-10: review screen reached");
     pty_send_str(s, "a");
-    pty_settle(s, 200);
+    PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "Attach"));
     /* Picker overlay visible */
     ASSERT_SCREEN_CONTAINS(s, "Attach");
     type_first_attach(s, g_attach_file2);
@@ -886,7 +890,7 @@ static void test_review_d_removes_attachment(void)
     ASSERT_WAIT_FOR(s, "report.pdf", WAIT_MS);
     /* Remove via the '-' menu */
     REVIEW_UNATTACH(s);
-    pty_settle(s, 200);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "(none)")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     pty_send_str(s, "q");
@@ -906,7 +910,7 @@ static void test_review_help_and_pick_attachment(void)
     ASSERT_SCREEN_CONTAINS(s, "Edit headers");
     ASSERT_SCREEN_CONTAINS(s, "Discard");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 200);
+    PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "Review") && !pty_screen_contains(s, "Review help"));
     ASSERT_SCREEN_CONTAINS(s, "Review");
     pty_send_str(s, "a");
     pty_settle(s, 200);
@@ -921,13 +925,13 @@ static void test_review_help_and_pick_attachment(void)
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
     pty_send_str(s, "d");                       /* d does nothing */
-    pty_settle(s, 200);
+    PTY_AWAIT(s, (pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "notes.txt")));
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     REVIEW_UNATTACH(s);
     ASSERT_WAIT_FOR(s, "Remove which attachment", WAIT_MS);
     pty_send_str(s, "1");                       /* the first, not the last */
-    pty_settle(s, 300);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "notes.txt")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_str(s, "q");

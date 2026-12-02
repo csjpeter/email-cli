@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -989,7 +990,9 @@ static void test_screen_att_save_prompt(void) {
     pty_settle(s, 200);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_SCREEN_CONTAINS(s, "Save attachment as");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "notes.txt")) &&
+                 (pty_screen_contains(s, "../")) &&
+                 (pty_screen_contains(s, "Enter")));
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");          /* the suggested name, typed */
     ASSERT_SCREEN_CONTAINS(s, "../");                /* the directory list */
     ASSERT_SCREEN_CONTAINS(s, "Enter");              /* the hint on the status line */
@@ -1003,7 +1006,7 @@ static void test_screen_att_save_all(void) {
     ASSERT(s != NULL, "att_save_all: the view opens");
     menu_row(s, 5);
     ASSERT_SCREEN_CONTAINS(s, "Save all to");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "./"));
     ASSERT_SCREEN_CONTAINS(s, "./");                 /* directory mode: the directory itself */
     pty_close(s);
 }
@@ -1017,7 +1020,10 @@ static void test_screen_review_attach_ask(void) {
     to_review_full(s, "ann@example.org");
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Path:")) &&
+                 (pty_screen_contains(s, "../")) &&
+                 (pty_screen_contains(s, "Enter")) &&
+                 (pty_screen_contains(s, "Esc")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Path:");           /* no old prompt */
     ASSERT_SCREEN_CONTAINS(s, "../");                 /* the directory list */
     ASSERT_SCREEN_CONTAINS(s, "Enter");               /* the hint on the status line */

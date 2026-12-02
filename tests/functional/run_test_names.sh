@@ -18,6 +18,11 @@ done
 MANAGE_TIMED=1 ./manage.sh test --list | grep -qx test_logger && ok "unit names are listed" || bad "no test_logger"
 MANAGE_TIMED=1 ./manage.sh pty --list | grep -qx 'views:test_help_list' && ok "pty names are SUITE:TEST" || bad "no views:test_help_list"
 
+MANAGE_TIMED=1 ./manage.sh test --list | grep -x 'test_run_test:test_rt_pass_fail_lines' >/dev/null &&
+    ok "unit tests are listed as SUITE:TEST" || bad "no unit SUITE:TEST"
+MANAGE_TIMED=1 ./manage.sh functional --list | grep -x 'run_functional:1' >/dev/null &&
+    ok "functional phases are listed as SUITE:TEST" || bad "no functional SUITE:TEST"
+
 # The failure list of a gate names the failed tests with the gate and the line.
 # shellcheck disable=SC1090
 source <(sed -n '/^failed_lines() {/,/^}/p' manage.sh)

@@ -15,6 +15,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "menu_keys.h"
@@ -201,14 +202,14 @@ static void test_ed_help_overlay(void) {
     ASSERT_SCREEN_CONTAINS(s, "Press d");   /* EMAIL-323: the description is behind d */
     ASSERT_SCREEN_CONTAINS(s, "Esc, then q in the review");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 200);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Body editor help")) && (pty_row_contains(s, 1, "abc")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Body editor help");
     ASSERT_ROW_CONTAINS(s, 1, "abc");
     pty_send_str(s, "\x07");                    /* Ctrl-G */
     ASSERT_WAIT_FOR(s, "Body editor help", WAIT_MS);
     pty_send_str(s, "h");                       /* any other key changes nothing */
     pty_send_str(s, "q");
-    pty_settle(s, 200);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Body editor help")) && (pty_row_contains(s, 1, "abc")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Body editor help");
     ASSERT_ROW_CONTAINS(s, 1, "abc");
     pty_send_key(s, PTY_KEY_ESC);
@@ -270,10 +271,10 @@ static void test_ed_many_lines_paging(void) {
     ASSERT_WAIT_FOR(s, "line60", WAIT_MS);
     ASSERT_SCREEN_NOT_CONTAINS(s, "line01");
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_PGUP);   /* one page each */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, pty_screen_contains(s, "line01"));
     ASSERT_SCREEN_CONTAINS(s, "line01");
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_PGDN);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "line60")) && (!pty_screen_contains(s, "line01")));
     ASSERT_SCREEN_CONTAINS(s, "line60");
     ASSERT_SCREEN_NOT_CONTAINS(s, "line01");
     pty_send_key(s, PTY_KEY_ESC);
@@ -294,7 +295,7 @@ static void test_ed_ctrl_s_note(void) {
     ASSERT(!pty_row_contains(s, 0, "saved") && pty_row_contains(s, ROWS - 1, "Ctrl-S save"),
            "ed ctrl-s: no note in the header, the hints stay");
     pty_send_str(s, "x");                       /* the note goes with the next redraw */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, pty_row_contains(s, ROWS - 1, "Esc save and continue"));
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc save and continue");
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
@@ -332,7 +333,8 @@ static void test_ed_unbound_keys_are_text(void) {
     ASSERT(s != NULL, "ed plain: opens");
     pty_send_str(s, "q?:sebad");
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "q?:sebad")) &&
+                 (pty_row_contains(s, ROWS - 1, "Esc save and continue")));
     ASSERT_SCREEN_CONTAINS(s, "q?:sebad");      /* no help, no menu: a letter is a letter */
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc save and continue");
     pty_send_key(s, PTY_KEY_ESC);
@@ -469,7 +471,8 @@ static void test_rv_colon_menu(void) {
     ASSERT_SCREEN_CONTAINS(s, "Send");
     ASSERT_SCREEN_CONTAINS(s, "Remove an attachment");
     pty_send_key(s, PTY_KEY_ESC);               /* closes the menu only */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) &&
+                 (!pty_screen_contains(s, "Discard draft?")));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard draft?");
     pty_send_str(s, "-");                       /* Remove with nothing attached: nothing */
@@ -477,7 +480,7 @@ static void test_rv_colon_menu(void) {
     pty_settle(s, 200);
     pty_send_key(s, PTY_KEY_DOWN); pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "(none)")) && (pty_row_contains(s, 0, "Review: Message")));
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     discard(s);
@@ -505,7 +508,7 @@ static void test_rv_menu_keys(void) {
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
     pty_send_str(s, k);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "(none)")) && (pty_row_contains(s, 0, "Review: Message")));
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     k[0] = send;
@@ -515,7 +518,9 @@ static void test_rv_menu_keys(void) {
     ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
     pty_send_key(s, PTY_KEY_ENTER);             /* the default is No */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) &&
+                 (!pty_screen_contains(s, "Message sent")) &&
+                 (draft_has("x")));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Message sent");
     ASSERT(draft_has("x"), "rv menu keys: Enter on the default keeps the draft");
@@ -539,7 +544,7 @@ static void test_rv_send_asks_and_declines(void) {
     ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
     pty_send_key(s, PTY_KEY_ESC);               /* no sending without the yes */
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) && (draft_has("x")));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     ASSERT(draft_has("x"), "rv send: declined keeps the draft");
     discard(s);
@@ -573,7 +578,8 @@ static void test_rv_help(void) {
     ASSERT_SCREEN_CONTAINS(s, "Add attachment");
     ASSERT_SCREEN_CONTAINS(s, "Discard");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "Review help")) &&
+                 (pty_row_contains(s, 0, "Review: Message")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Review help");
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     discard(s);
@@ -626,7 +632,9 @@ static void test_rv_unbound_keys(void) {
     }
     pty_send_key(s, PTY_KEY_UP); pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER); pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) &&
+                 (pty_row_contains(s, ROWS - 1, "actions (send)")) &&
+                 (!pty_screen_contains(s, "Discard draft?")));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "actions (send)");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard draft?");
@@ -639,10 +647,10 @@ static void test_rv_resize(void) {
     PtySession *s = review("Resize review", "x");
     ASSERT(s != NULL, "rv resize: reached");
     pty_resize(s, 100, 30);
-    pty_settle(s, SETTLE_MS * 2);
+    PTY_AWAIT_REDRAW(s, pty_row_contains(s, 0, "Review: Message"));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     pty_resize(s, 80, 24);
-    pty_settle(s, SETTLE_MS * 2);
+    PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "Resize review"));
     ASSERT_SCREEN_CONTAINS(s, "Resize review");
     discard(s);
     pty_close(s);

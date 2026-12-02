@@ -101,6 +101,7 @@ static int http_fetch(const char *url, const unsigned char *post, size_t post_le
         .headers = post ? hdr : NULL,
         .body = post, .body_len = post_len,
         .timeout_s = (int)REV_FETCH_TOTAL_S, .max_response = REV_FETCH_MAX_BYTES,
+        .total_timeout_s = (int)REV_FETCH_TOTAL_S,
     };
     long code = 0;
     char *data = NULL;

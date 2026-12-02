@@ -9,6 +9,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <fcntl.h>
@@ -144,6 +145,23 @@ static pid_t http_mock(int lfd, int rounds)
             free(body);
         } else if (strcmp(path, "/slow") == 0) {
             silent_until_hangup(c);
+        } else if (strncmp(path, "/size/", 6) == 0) {
+            /* one 1-byte chunk, then a chunk of the size the path names and
+             * some of its data; then silence, so a client that goes on
+             * reading runs into its timeout */
+            char r[512];
+            int n = snprintf(r, sizeof(r),
+                             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                             "1\r\nA\r\n%s\r\nstreamed data", path + 6);
+            sendall(c, r, (size_t)n);
+            silent_until_hangup(c);
+        } else if (strcmp(path, "/drip-head") == 0 || strcmp(path, "/drip-body") == 0) {
+            /* never ends: a byte every 200 ms until the client hangs up */
+            const char *r = strcmp(path, "/drip-head") == 0
+                ? "HTTP/1.1 200 OK\r\nX-Slow: " : "HTTP/1.1 200 OK\r\n\r\n";
+            sendall(c, r, strlen(r));
+            struct pollfd pf = { .fd = c, .events = POLLIN };
+            while (poll(&pf, 1, 200) == 0 && send(c, "x", 1, MSG_NOSIGNAL) == 1) { }
         } else if (strcmp(path, "/garbage") == 0) {
             const char *r = "this is not http\r\n\r\n";
             sendall(c, r, strlen(r));
@@ -268,6 +286,80 @@ static void test_http_failures(void)
     ASSERT(time(NULL) - t0 < 4, "and it does not wait much longer than asked");
     kill(p, SIGKILL);
     waitpid(p, NULL, 0);
+}
+
+/* EMAIL-327: a chunk size that wraps b->len + size must not pass the limit. */
+static void test_http_chunk_size_cannot_wrap_the_limit(void)
+{
+    static const char *const sizes[] = {
+        "ffffffffffffffff",     /* SIZE_MAX: 1 + it wraps to 0 */
+        "fffffffffffffffe",
+        "10000000000000000000", /* beyond the range of strtoul */
+        "400"                   /* 1 + 1024 is over the limit of 1024 */
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        int port; int l = nc_listen(&port);
+        pid_t p = http_mock(l, 1);
+        char path[64], url[128];
+        snprintf(path, sizeof(path), "/size/%s", sizes[i]);
+        http_url(url, sizeof(url), port, path);
+        HttpRequest r = { .method = "GET", .url = url, .timeout_s = 2, .max_response = 1024 };
+        long st; char *b; size_t n; char err[256];
+        ASSERT(http_request(&r, &st, &b, &n, err, sizeof(err)) == -1, "the chunk is refused");
+        if (!strstr(err, "larger than the limit of 1024 bytes"))
+            fprintf(stderr, "  size %s, actual reason: %s\n", sizes[i], err);
+        ASSERT(strstr(err, "larger than the limit of 1024 bytes") != NULL,
+               "by the limit, before its data is read");
+        ASSERT(strstr(err, "127.0.0.1:") != NULL, "the message names the server");
+        ASSERT(b == NULL, "no body is returned");
+        waitpid(p, NULL, 0);
+    }
+}
+
+static void test_http_chunk_size_must_be_a_number(void)
+{
+    int port; int l = nc_listen(&port);
+    pid_t p = http_mock(l, 1);
+    char url[128];
+    http_url(url, sizeof(url), port, "/size/-1");
+    HttpRequest r = { .method = "GET", .url = url, .timeout_s = 2, .max_response = 1024 };
+    long st; char *b; size_t n; char err[256];
+    ASSERT(http_request(&r, &st, &b, &n, err, sizeof(err)) == -1, "a signed chunk size is refused");
+    ASSERT(strstr(err, "timed out") == NULL, "at once");
+    waitpid(p, NULL, 0);
+}
+
+static void test_http_limit_is_inclusive(void)
+{
+    int port; int l = nc_listen(&port);
+    pid_t p = http_mock(l, 2);
+    char url[128];
+    http_url(url, sizeof(url), port, "/chunked");
+    HttpRequest r = { .method = "GET", .url = url, .timeout_s = 5, .max_response = 12 };
+    long st; char *b = NULL; size_t n; char err[256];
+    ASSERT(http_request(&r, &st, &b, &n, err, sizeof(err)) == 0 && n == 12,
+           "a body of exactly the limit is accepted");
+    free(b);
+    r.max_response = 11;
+    ASSERT(http_request(&r, &st, &b, &n, err, sizeof(err)) == -1, "one byte more is refused");
+    waitpid(p, NULL, 0);
+}
+
+static void test_http_total_timeout(void)
+{
+    static const char *const paths[] = { "/drip-head", "/drip-body" };
+    for (int i = 0; i < 2; i++) {
+        int port; int l = nc_listen(&port);
+        pid_t p = http_mock(l, 1);
+        char url[128];
+        http_url(url, sizeof(url), port, paths[i]);
+        HttpRequest r = { .method = "GET", .url = url, .timeout_s = 5, .total_timeout_s = 1 };
+        long st; char *b; size_t n; char err[256];
+        ASSERT(http_request(&r, &st, &b, &n, err, sizeof(err)) == -1,
+               "a peer that never ends is given up");
+        ASSERT(strstr(err, "took longer than 1 s") != NULL, "named as the total limit");
+        waitpid(p, NULL, 0);
+    }
 }
 
 static void test_http_bad_urls_and_unreachable(void)
@@ -715,6 +807,10 @@ void test_net_clients(void)
     RUN_TEST(test_http_no_content_and_error_status);
     RUN_TEST(test_http_request_is_well_formed);
     RUN_TEST(test_http_failures);
+    RUN_TEST(test_http_chunk_size_cannot_wrap_the_limit);
+    RUN_TEST(test_http_chunk_size_must_be_a_number);
+    RUN_TEST(test_http_limit_is_inclusive);
+    RUN_TEST(test_http_total_timeout);
     RUN_TEST(test_http_bad_urls_and_unreachable);
     RUN_TEST(test_http_url_escape);
     RUN_TEST(test_net_ca_bundle_choice);

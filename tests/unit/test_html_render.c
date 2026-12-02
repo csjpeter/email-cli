@@ -1391,6 +1391,8 @@ void test_html_render_flat_siblings_linear(void) {
     for (int i = 0; i < N; i++) memcpy(html + (size_t)i * 4, "<br>", 4);
     html[(size_t)N * 4] = '\0';
     struct timespec t0, t1;
+    /* a timing section; on a machine that stays busy the 3 s still judge */
+    (void)wait_for_quiet_machine("the 100k siblings render", 60000);
     clock_gettime(CLOCK_MONOTONIC, &t0);
     char *r = html_render(html, 80, 0);
     clock_gettime(CLOCK_MONOTONIC, &t1);

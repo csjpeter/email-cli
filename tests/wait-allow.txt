@@ -1,0 +1,26 @@
+# FILE COUNT: the duration waits left in the test code (run_wait_audit.sh).
+tests/common/pty_editor.h 2
+tests/common/testenv.sh 1
+tests/functional/run_functional.sh 1
+tests/functional/run_queue.sh 4
+tests/integration/dovecot_env.sh 2
+tests/integration/smtp_delivery.sh 2
+tests/integration/smtp_server_setup.sh 1
+tests/pty/menu_keys.h 1
+tests/pty/notice_wait.h 1
+tests/pty/test_compose_pty.c 11
+tests/pty/test_input_line_pty.c 30
+tests/pty/test_pty_attachment.c 38
+tests/pty/test_pty_compose_dialog.c 108
+tests/pty/test_pty_compose_keys.c 11
+tests/pty/test_pty_gmail_tui.c 223
+tests/pty/test_pty_help_keys.c 12
+tests/pty/test_pty_history.c 27
+tests/pty/test_pty_review_keys.c 34
+tests/pty/test_pty_rules_keys.c 45
+tests/pty/test_pty_screens.c 125
+tests/pty/test_pty_send_local.c 13
+tests/pty/test_pty_views.c 393
+tests/unit/pty_stdio.h 2
+tests/unit/test_email_client.c 1
+tests/unit/test_fault_injection.c 1

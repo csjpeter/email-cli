@@ -79,9 +79,7 @@ static int   g_smtp_port = 0;
 
 #define SHIFT_TAB "\x1b[Z"   /* Shift-Tab escape sequence */
 
-#define RUN_TEST(fn) \
-    do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); \
-         fflush(stdout); fn(); } while (0)
+#include "run_test.h"
 
 
 /* ── Config / directory helpers ─────────────────────────────────────── */
@@ -254,7 +252,6 @@ static void test_attach_field_tab_from_subject(void)
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments", g_test_home);
     pty_send_str(s, dir);
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "attachments");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -272,7 +269,6 @@ static void test_attach_dropdown_on_partial_path(void)
     char prefix[600];
     snprintf(prefix, sizeof(prefix), "%s/attachments/", g_test_home);
     pty_send_str(s, prefix);
-    pty_settle(s, 400);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ESC);
@@ -293,7 +289,6 @@ static void test_attach_tab_completion_cycles(void)
     pty_send_str(s, prefix);
     pty_settle(s, 200);
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -310,7 +305,6 @@ static void test_attach_enter_adds_file(void)
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -329,7 +323,6 @@ static void test_attach_nonexistent_shows_error(void)
     snprintf(missing, sizeof(missing), "%s/does-not-exist-xyz-404.pdf", g_test_home);
     pty_send_str(s, missing);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "File not found");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -348,7 +341,6 @@ static void test_attach_directory_shows_error(void)
     snprintf(dir, sizeof(dir), "%s/attachments/", g_test_home);
     pty_send_str(s, dir);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "Not a file");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -365,7 +357,6 @@ static void test_attach_d_removes_last(void)
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_str(s, "d");
     pty_settle(s, 200);
@@ -388,7 +379,6 @@ static void test_attach_multiple_files(void)
     pty_settle(s, 200);
     pty_send_str(s, g_attach_file2);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ESC);
@@ -407,7 +397,6 @@ static void test_attach_shift_tab_back_to_subject(void)
     pty_send_str(s, SHIFT_TAB);
     pty_settle(s, 100);
     pty_send_str(s, "ShiftTabTest");
-    pty_settle(s, 100);
     ASSERT_SCREEN_CONTAINS(s, "ShiftTabTest");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -463,7 +452,6 @@ static void test_attach_file_chooser_browse(void)
     pty_settle(s, 300);
     ASSERT_SCREEN_NOT_CONTAINS(s, "Attach file");
     pty_send_key(s, PTY_KEY_ENTER);                    /* adds the path now in the field */
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -489,7 +477,6 @@ static void test_attach_file_chooser_typing(void)
     pty_settle(s, 300);
     ASSERT_SCREEN_NOT_CONTAINS(s, "Attach file");
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -955,10 +942,8 @@ static void test_review_q_asks_discard_confirm(void)
     PtySession *s = compose_to_review("alice@example.com", "Cancel test");
     ASSERT(s != NULL, "TC-PCR-12: review reached");
     pty_send_str(s, "q");
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "Discard");
     pty_send_str(s, "n");
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "Review");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
@@ -987,7 +972,6 @@ static void test_review_esc_asks_discard_confirm(void)
     PtySession *s = compose_to_review("alice@example.com", "Esc cancel test");
     ASSERT(s != NULL, "TC-PCR-14: review reached");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 200);
     ASSERT_SCREEN_CONTAINS(s, "Discard");
     pty_send_str(s, "y");
     pty_close(s);

@@ -22,13 +22,7 @@
 
 /* Minimal RUN_TEST compatible with g_tests_run / g_tests_failed globals */
 #ifndef RUN_TEST
-#define RUN_TEST(fn) do { \
-    if (!test_selected(#fn)) break; \
-    printf("  %-50s", #fn); \
-    int _before = g_tests_failed; \
-    fn(); \
-    printf("%s\n", (g_tests_failed == _before) ? "OK" : "FAIL"); \
-} while(0)
+#include "run_test.h"
 #endif
 
 #include <stdio.h>
@@ -78,7 +72,10 @@ static void fs_teardown(void)
 static void make_file(const char *dir, const char *name)
 {
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (snprintf(path, sizeof(path), "%s/%s", dir, name) >= (int)sizeof(path)) {
+        fprintf(stderr, "il_pty: fixture path too long: %s/%s\n", dir, name);
+        exit(EXIT_FAILURE);
+    }
     FILE *f = fopen(path, "w");
     if (f) fclose(f);
 }
@@ -86,7 +83,10 @@ static void make_file(const char *dir, const char *name)
 static void make_subdir(const char *dir, const char *name)
 {
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (snprintf(path, sizeof(path), "%s/%s", dir, name) >= (int)sizeof(path)) {
+        fprintf(stderr, "il_pty: fixture path too long: %s/%s\n", dir, name);
+        exit(EXIT_FAILURE);
+    }
     mkdir(path, 0755);
 }
 
@@ -165,7 +165,6 @@ static void test_utf8_accented_input(void)
 
     /* A real-world filename: Hungarian accents, including two-byte ő and é. */
     pty_send_str(s, "hőcserélő-számla.pdf");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "hőcserélő-számla.pdf");
 
     pty_send_key(s, PTY_KEY_ENTER);

@@ -48,7 +48,7 @@
 int g_tests_run    = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); fn(); } while(0)
+#include "run_test.h"
 
 /* ── Configuration ───────────────────────────────────────────────────── */
 
@@ -355,7 +355,6 @@ static void test_d_key_row_stays_visible(void) {
 
     /* Press 'd' — removes current label (INBOX) from the cursor row */
     gm_rm_label(s);
-    pty_settle(s, SETTLE_MS);
 
     /* The cursor row (GMAIL_TOP_MSG) must still be visible after label removal */
     ASSERT_SCREEN_CONTAINS(s, GMAIL_TOP_MSG);
@@ -526,7 +525,6 @@ static void test_label_picker_shows_unread(void) {
 
     pty_send_str(s, "t");       /* open label picker */
     pty_wait_for(s, "Toggle Labels", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
 
     ASSERT_SCREEN_CONTAINS(s, "UNREAD");
 
@@ -547,11 +545,9 @@ static void test_label_picker_esc_discards_enter_applies(void) {
 
     pty_send_str(s, "t");
     pty_wait_for(s, "Toggle Labels", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_DOWN);              /* UNREAD -> INBOX */
     pty_send_str(s, " ");                       /* untick INBOX */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[ ] INBOX");
     pty_send_key(s, PTY_KEY_ESC);               /* discard */
     pty_settle(s, SETTLE_MS);
@@ -561,7 +557,6 @@ static void test_label_picker_esc_discards_enter_applies(void) {
 
     pty_send_str(s, "t");                       /* the label is still there */
     pty_wait_for(s, "Toggle Labels", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, " ");
@@ -605,10 +600,8 @@ static void test_label_browser_search_prompt_and_scopes(void) {
     pty_send_str(s, "/");
     ASSERT_WAIT_FOR(s, "Search [Subject]:", WAIT_MS);
     pty_send_str(s, "abc");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Search [Subject]: abc");
     pty_send_key(s, PTY_KEY_BACK);                 /* Backspace removes one */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Search [Subject]: ab");
     pty_send_key(s, PTY_KEY_TAB);                  /* Tab cycles the scope */
     ASSERT_WAIT_FOR(s, "Search [From]:", WAIT_MS);
@@ -619,7 +612,6 @@ static void test_label_browser_search_prompt_and_scopes(void) {
     pty_send_key(s, PTY_KEY_TAB);
     ASSERT_WAIT_FOR(s, "Search [Subject]:", WAIT_MS);   /* wraps around */
     pty_send_key(s, PTY_KEY_ESC);                  /* cancel: back in the browser */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Labels");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -634,7 +626,6 @@ static void test_label_browser_search_runs(void) {
     pty_send_key(s, PTY_KEY_ENTER);
     /* A search is a listing of the cached messages that match. */
     ASSERT_WAIT_FOR(s, "message", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Search");
     pty_send_key(s, PTY_KEY_ESC);
     pty_send_key(s, PTY_KEY_ESC);
@@ -657,10 +648,8 @@ static void test_label_browser_create_label_prompt(void) {
     gm_menu_pick(s, 0);                            /* Create a label... */
     ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
     pty_send_str(s, "PtyMade");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "New label name: PtyMade");
     pty_send_key(s, PTY_KEY_ESC);                  /* cancel: nothing is created */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Labels");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -3026,7 +3015,6 @@ static void test_gk_enter_opens_reader(void) {
         else if (i == 1) pty_send_str(s, "q");
         else pty_send_key(s, PTY_KEY_BACK);
         ASSERT_WAIT_FOR(s, "message(s) in INBOX", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         ASSERT_SCREEN_CONTAINS(s, "[3/45]");
     }
     gk_quit(s);
@@ -3055,7 +3043,6 @@ static void test_gk_compose_refresh_rules(void) {
     ASSERT_SCREEN_CONTAINS(s, "[2/45]");
     ASSERT(gk_char(s, "j", "[3/45]"), "gmail list compose: j");
     pty_send_str(s, "U");
-    pty_settle(s, SETTLE_MS);
     ASSERT_WAIT_FOR(s, "of 45 message(s)", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "[3/45]");
     pty_send_str(s, "l");
@@ -3078,7 +3065,6 @@ static void test_gk_filter(void) {
     ASSERT_WAIT_FOR(s, "Filter [", WAIT_MS);
     pty_send_str(s, "3");
     ASSERT_WAIT_FOR(s, "Showing 14 of 45", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/14]");
     pty_send_str(s, "h");                              /* text, not Left */
     ASSERT_WAIT_FOR(s, "Showing 0 of 45", WAIT_MS);
@@ -3233,11 +3219,9 @@ static void test_gk_help(void) {
     for (int i = 0; i < 3; i++) {
         pty_send_str(s, "?");
         ASSERT_WAIT_FOR(s, "Message list (Gmail) help", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         ASSERT_SCREEN_CONTAINS(s, "Down - move the cursor down");
         ASSERT_SCREEN_CONTAINS(s, "First message - also g");
         pty_send_str(s, "x");                           /* changes nothing */
-        pty_settle(s, 300);
         ASSERT_SCREEN_CONTAINS(s, "Message list (Gmail) help");
         pty_send_key(s, PTY_KEY_END);
         pty_settle(s, SETTLE_MS);
@@ -3263,7 +3247,6 @@ static void test_gk_t_picker(void) {
     ASSERT(gk_char(s, "j", "[2/45]"), "gmail list t: j");
     pty_send_str(s, "t");
     ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -3443,7 +3426,6 @@ static void test_gk_empty_views(void) {
     pty_settle(s, 300);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "in Archive", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "The Archive action of the - menu files a message here.");
     pty_send_key(s, PTY_KEY_BACK);
     ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
@@ -3461,13 +3443,11 @@ static void test_gk_one_message(void) {
     PtyKey ks[] = { PTY_KEY_DOWN, PTY_KEY_UP, PTY_KEY_PGDN, PTY_KEY_PGUP, PTY_KEY_END, PTY_KEY_HOME };
     for (size_t i = 0; i < sizeof ks / sizeof ks[0]; i++) {
         pty_send_key(s, ks[i]);
-        pty_settle(s, 200);
         ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     }
     const char *cs[] = { "j", "k", "g", "G" };
     for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) {
         pty_send_str(s, cs[i]);
-        pty_settle(s, 200);
         ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     }
     pty_send_str(s, " ");
@@ -3980,10 +3960,8 @@ static void test_lp_keys(void) {
     /* Space ticks and unticks; q discards the tick */
     pty_send_key(s, PTY_KEY_DOWN);                      /* INBOX */
     pty_send_str(s, " ");
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "[ ] INBOX");
     pty_send_str(s, " ");
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_str(s, " ");
     pty_send_str(s, "q");

@@ -59,13 +59,7 @@ static pid_t g_smtp_pid = -1;
 static int   g_smtp_port = 0;   /* picked by the kernel, published by the mock */
 static int   g_imap_port = 0;   /* nothing listens here: IMAP is not mocked */
 
-#define RUN_TEST(fn) \
-    do { \
-        if (!test_selected(#fn)) break; \
-        fprintf(stdout, "  %s...\n", #fn); \
-        fflush(stdout); \
-        fn(); \
-    } while(0)
+#include "run_test.h"
 
 /* ── Config helpers ──────────────────────────────────────────────────── */
 
@@ -183,7 +177,6 @@ static void test_help_compose(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help compose: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "To");
     ASSERT_SCREEN_CONTAINS(s, "Subject");
     pty_close(s);
@@ -194,7 +187,6 @@ static void test_help_send(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help send: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "--to");
     ASSERT_SCREEN_CONTAINS(s, "--subject");
     ASSERT_SCREEN_CONTAINS(s, "--body");
@@ -206,7 +198,6 @@ static void test_help_reply(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help reply: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "<uid>");
     pty_close(s);
 }
@@ -386,7 +377,6 @@ static void test_config_show(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "config show: opens");
     ASSERT_WAIT_FOR(s, "IMAP", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "testuser");
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_close(s);
@@ -400,7 +390,6 @@ static void test_config_help(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config help: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "imap");
     ASSERT_SCREEN_CONTAINS(s, "smtp");
     ASSERT_SCREEN_CONTAINS(s, "account");
@@ -415,7 +404,6 @@ static void test_config_imap_help(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config imap help: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "imap");
     pty_close(s);
 }

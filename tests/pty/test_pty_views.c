@@ -213,7 +213,6 @@ static void test_help_general(void) {
     PtySession *s = cli_open_size(120, 80, a);
     ASSERT(s != NULL, "help: opens");
     ASSERT_WAIT_FOR(s, "Reading:", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "list");
     ASSERT_SCREEN_CONTAINS(s, "show");
     ASSERT_SCREEN_CONTAINS(s, "list-folders");
@@ -227,7 +226,6 @@ static void test_help_list(void) {
     PtySession *s = cli_open_size(120, 80, a)   /* list --help is ~60 lines */;
     ASSERT(s != NULL, "help list: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS); /* common prefix for -ro too */
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "--all");
     ASSERT_SCREEN_CONTAINS(s, "--folder");
     pty_close(s);
@@ -246,7 +244,6 @@ static void test_help_folders(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "help list-folders: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "--tree");
     pty_close(s);
 }
@@ -257,7 +254,6 @@ static void test_help_sync(void) {
     ASSERT(s != NULL, "help sync: opens");
     ASSERT(pty_run(s, a) == 0, "help sync: pty_run");
     ASSERT_WAIT_FOR(s, "Usage: email-sync", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "sync");
     pty_close(s);
 }
@@ -268,7 +264,6 @@ static void test_help_cron(void) {
     ASSERT(s != NULL, "help cron: opens");
     ASSERT(pty_run(s, a) == 0, "help cron: pty_run");
     ASSERT_WAIT_FOR(s, "Usage: email-sync", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "cron");
     pty_close(s);
 }
@@ -282,7 +277,6 @@ static void test_batch_list(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "batch list: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "UID");
     ASSERT_SCREEN_CONTAINS(s, "From");
     ASSERT_SCREEN_CONTAINS(s, "Subject");
@@ -314,7 +308,6 @@ static void test_batch_show(void) {
     PtySession *s = cli_open_size(COLS, 60, a);
     ASSERT(s != NULL, "batch show: opens");
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
     ASSERT_SCREEN_CONTAINS(s, "Date:");
     ASSERT_SCREEN_CONTAINS(s, "Hello from Mock Server");
@@ -326,7 +319,6 @@ static void test_batch_folders_flat(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "batch list-folders: opens");
     ASSERT_WAIT_FOR(s, "INBOX", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX.Sent");
     ASSERT_SCREEN_CONTAINS(s, "INBOX.Trash");
     pty_close(s);
@@ -337,7 +329,6 @@ static void test_batch_folders_tree(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "batch list-folders --tree: opens");
     ASSERT_WAIT_FOR(s, "INBOX", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Sent");
     ASSERT_SCREEN_CONTAINS(s, "Trash");
     pty_close(s);
@@ -348,7 +339,6 @@ static void test_batch_list_folder(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "batch list --folder: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX.Sent");
     pty_close(s);
 }
@@ -358,7 +348,6 @@ static void test_batch_list_limit(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "batch list --limit: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_close(s);
 }
@@ -459,7 +448,6 @@ static void test_create_folder_help(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "create-folder --help: opens");
     ASSERT_WAIT_FOR(s, "create-folder", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "IMAP");
     pty_close(s);
 }
@@ -470,7 +458,6 @@ static void test_delete_folder_help(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "delete-folder --help: opens");
     ASSERT_WAIT_FOR(s, "delete-folder", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "IMAP");
     pty_close(s);
 }
@@ -509,7 +496,6 @@ static void test_interactive_list_content(void) {
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "interactive list: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "From");
     ASSERT_SCREEN_CONTAINS(s, "Subject");
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
@@ -522,7 +508,6 @@ static void test_interactive_list_separator(void) {
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "list separator: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "══");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -580,7 +565,6 @@ static void test_interactive_list_q_goes_back(void) {
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_BACK);                /* top level: Backspace never quits */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     pty_send_str(s, "q");                              /* top level: q quits (EMAIL-285) */
     ASSERT(pty_wait_exit(s, 5000) == 0, "accounts q: program exits with status 0");
@@ -680,16 +664,12 @@ static void test_interactive_list_nav(void) {
     pty_settle(s, SETTLE_MS);
     /* With one message, UP/DOWN keep cursor in place — no crash expected */
     pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_UP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_PGDN);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_PGUP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -703,13 +683,10 @@ static void test_interactive_list_flags(void) {
     pty_settle(s, SETTLE_MS);
     /* Registry keys: '-' unread, '*' star, '!' junk — server accepts silently */
     pty_send_str(s, "-");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_str(s, "*");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_str(s, "!");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -767,7 +744,6 @@ static void test_tui_list_date_filter(void) {
     pty_send_str(s, "/");
     ASSERT_WAIT_FOR(s, "Filter", WAIT_MS);
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_TAB);  /* -> Since */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Since");
     ASSERT_SCREEN_CONTAINS(s, "Before");
 
@@ -815,7 +791,6 @@ static void test_interactive_show_content(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
     ASSERT_SCREEN_CONTAINS(s, "Date:");
     ASSERT_SCREEN_CONTAINS(s, "Hello from Mock Server");
@@ -831,7 +806,6 @@ static void test_interactive_show_separator(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "────");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -933,7 +907,6 @@ static void test_interactive_show_uid_in_header(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "UID:");
     pty_send_key(s, PTY_KEY_BACK);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
@@ -963,17 +936,14 @@ static void test_interactive_show_source_toggle(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     /* Default: rendered view */
     ASSERT_SCREEN_CONTAINS(s, "Hello from Mock Server");
     /* Press v → raw source view */
     pty_send_str(s, "v");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Content-Type:");
     ASSERT_WAIT_FOR(s, "v rendered", WAIT_MS);
     /* Press v again → back to rendered */
     pty_send_str(s, "v");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Hello from Mock Server");
     ASSERT_SCREEN_CONTAINS(s, "v source");
     pty_send_key(s, PTY_KEY_BACK);
@@ -1132,10 +1102,8 @@ static void test_interactive_show_pgdn(void) {
     pty_settle(s, SETTLE_MS);
     /* PgDn scrolls a full page; header (From:) stays pinned at top */
     pty_send_key(s, PTY_KEY_PGDN);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "From:");
     pty_send_key(s, PTY_KEY_PGUP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "From:");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1171,7 +1139,6 @@ static void test_interactive_show_arrow_scroll(void) {
     ASSERT_WAIT_FOR(s, "2/", WAIT_MS);
     /* ↑ steps back one line → page 1 */
     pty_send_key(s, PTY_KEY_UP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "1/");
     /* ↓ steps forward one line → page 2 again */
     pty_send_key(s, PTY_KEY_DOWN);
@@ -1192,10 +1159,8 @@ static void test_interactive_folders_content(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_BACK);
     ASSERT_WAIT_FOR(s, "Folders", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_str(s, "l");                       /* the tree opens closed (EMAIL-200) */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Sent");
     ASSERT_SCREEN_CONTAINS(s, "Trash");
     pty_send_key(s, PTY_KEY_ESC);
@@ -1232,12 +1197,10 @@ static void test_interactive_folders_toggle(void) {
 
     /* Toggle to flat */
     pty_send_str(s, "t");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "t tree");
 
     /* Toggle back to tree */
     pty_send_str(s, "t");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "t flat");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1270,16 +1233,12 @@ static void test_interactive_folders_nav(void) {
     pty_settle(s, SETTLE_MS);
     /* Navigate down and back up — list-folders remain visible */
     pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_UP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_PGDN);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_PGUP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1315,12 +1274,10 @@ static void test_interactive_folders_flat_navigate_up(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "t");                     /* toggle to flat view */
     ASSERT_WAIT_FOR(s, "t tree", WAIT_MS);    /* flat mode: hint shows "t=tree" */
-    pty_settle(s, SETTLE_MS);
     /* Flat view at root shows only top-level list-folders (no '.' in name) */
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_ENTER);           /* navigate into INBOX */
     ASSERT_WAIT_FOR(s, "Esc/q/BS up", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     /* Header shows "Folders: INBOX/ (3)"; flat mode shows last component only */
     ASSERT_SCREEN_CONTAINS(s, "INBOX/");
     ASSERT_SCREEN_CONTAINS(s, "Sent");
@@ -1451,7 +1408,6 @@ static void test_interactive_empty_folder(void) {
 
     /* Formal empty-folder layout: inverse title + column headers + (empty) */
     ASSERT_WAIT_FOR(s, "0 of 0 message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Subject");
     ASSERT_SCREEN_CONTAINS(s, "(empty)");
     ASSERT_SCREEN_CONTAINS(s, "Esc/q/BS folders");
@@ -1510,7 +1466,6 @@ static void test_interactive_empty_folder_cron(void) {
     pty_settle(s, 200);
     pty_send_key(s, PTY_KEY_ENTER);             /* open empty folder */
     ASSERT_WAIT_FOR(s, "0 of 0 message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "(empty)");
     ASSERT_SCREEN_CONTAINS(s, "No cached data");
     ASSERT_SCREEN_CONTAINS(s, "Esc/q/BS folders");
@@ -1606,7 +1561,6 @@ static void test_show_attachment_picker(void) {
 
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Attachments", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     ASSERT_SCREEN_CONTAINS(s, "data.bin");
 
@@ -1789,7 +1743,6 @@ static void test_show_save_tab_completion(void) {
     ASSERT_WAIT_FOR(s, "zztab2", WAIT_MS);
     pty_send_str(s, "zztab");
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "zztab");
 
     pty_send_key(s, PTY_KEY_ESC);             /* cancel — no file written */
@@ -1929,7 +1882,6 @@ static void test_picker_unbound_key(void) {
     pty_send_str(s, "x");
     pty_send_str(s, "d");
     pty_send_str(s, "h");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Attachments (2)");
     ASSERT_SCREEN_CONTAINS(s, "[1/2]");
     pty_close(s);
@@ -2007,7 +1959,6 @@ static void test_ro_help_general(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "ro help: opens");
     ASSERT_WAIT_FOR(s, "Reading:", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "list");
     ASSERT_SCREEN_CONTAINS(s, "show");
     ASSERT_SCREEN_CONTAINS(s, "list-folders");
@@ -2022,7 +1973,6 @@ static void test_ro_help_list(void) {
     PtySession *s = cli_open_size(120, 80, a)   /* list --help is ~60 lines */;
     ASSERT(s != NULL, "ro help list: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli-ro", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "--folder");
     pty_close(s);
 }
@@ -2048,7 +1998,6 @@ static void test_ro_list_folder(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "ro list --folder: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX.Sent");
     pty_close(s);
 }
@@ -2058,7 +2007,6 @@ static void test_ro_list_limit(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "ro list --limit: opens");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_close(s);
 }
@@ -2085,7 +2033,6 @@ static void test_ro_attachments(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "ro list-attachments: opens");
     ASSERT_WAIT_FOR(s, "notes.txt", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "data.bin");
     pty_close(s);
 }
@@ -2663,7 +2610,6 @@ static void test_tui_list_content(void) {
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "tui list content: opens through accounts screen");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -2679,14 +2625,12 @@ static void test_tui_list_space_marks(void) {
     pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     pty_send_str(s, " ");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1 marked]");
     /* one message: the cursor stays on it, so Space toggles the mark off */
     pty_send_str(s, " ");
     pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     pty_send_str(s, " ");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1 marked]");
     pty_send_str(s, "x");
     pty_settle(s, SETTLE_MS);
@@ -2702,7 +2646,6 @@ static void test_tui_list_esc_clears_marks(void) {
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, " ");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1 marked]");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -2927,7 +2870,6 @@ static void test_keys_action_menu(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Star");
     ASSERT_SCREEN_CONTAINS(s, "Read / unread");
     ASSERT_SCREEN_CONTAINS(s, "Junk");
@@ -2996,7 +2938,6 @@ static void test_folder_menu_lists_actions(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Delete the folder");
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Create a folder...");
     ASSERT_SCREEN_CONTAINS(s, "Delete the folder");
     pty_send_key(s, PTY_KEY_ESC);
@@ -3266,7 +3207,6 @@ static void test_resize_on_every_screen(void) {
     pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "ESC quit");
     pty_resize(s, 120, 24);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "ESC quit");
     ASSERT_SCREEN_CONTAINS(s, "e SMTP");
     pty_send_key(s, PTY_KEY_ENTER);
@@ -3552,7 +3492,6 @@ static void lk_enter_body(void) {
         else if (i == 1) pty_send_str(s, back[1]);
         else pty_send_key(s, PTY_KEY_ESC);
         ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         ASSERT_SCREEN_CONTAINS(s, "[3/30]");
     }
     pty_send_key(s, PTY_KEY_CTRL_C);
@@ -3612,7 +3551,6 @@ static void lk_refresh_rules_body(void) {
     ASSERT_WAIT_FOR(s, "Rules for", WAIT_MS);
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "of 30 message(s)");
     pty_send_key(s, PTY_KEY_CTRL_C);
     pty_wait_exit(s, 5000);
@@ -3637,7 +3575,6 @@ static void lk_help_body(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Message list help");
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message list help", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Down - move the cursor down");
     pty_send_str(s, "j");
     pty_settle(s, SETTLE_MS);
@@ -3678,7 +3615,6 @@ static void lk_unbound_body(void) {
     }
     pty_send_key(s, PTY_KEY_RIGHT);
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[2/30]");
     ASSERT_SCREEN_CONTAINS(s, "message(s) in");
     pty_send_key(s, PTY_KEY_CTRL_C);
@@ -3826,7 +3762,6 @@ static void test_lk_one_message(void) {
     for (int i = 0; keys[i]; i++) pty_send_str(s, keys[i]);
     PtyKey nav[] = { PTY_KEY_DOWN, PTY_KEY_UP, PTY_KEY_PGDN, PTY_KEY_PGUP, PTY_KEY_END, PTY_KEY_HOME };
     for (size_t i = 0; i < sizeof nav / sizeof nav[0]; i++) pty_send_key(s, nav[i]);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     pty_send_str(s, " ");
@@ -3841,7 +3776,6 @@ static void test_lk_one_message(void) {
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message list help", WAIT_MS);
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     pty_send_key(s, PTY_KEY_CTRL_C);
     pty_wait_exit(s, 5000);
@@ -3991,7 +3925,6 @@ static void test_rk_scroll(void) {
     ASSERT_ROW_CONTAINS(s, RK_LAST_BODY_ROW, "click.example.com/test");   /* stops at the bottom */
     ASSERT_SCREEN_CONTAINS(s, "[2/2]");
     pty_send_key(s, PTY_KEY_UP);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/2]");
     pty_send_key(s, PTY_KEY_PGUP);
     pty_settle(s, SETTLE_MS);
@@ -4030,7 +3963,6 @@ static void test_rk_back_keys(void) {
         else if (i == 3) pty_send_key(s, PTY_KEY_LEFT);
         else pty_send_str(s, "h");
         ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         ASSERT_SCREEN_CONTAINS(s, "[2/30]");
     }
     /* The mock serves one connection at a time and the flag pushes of the
@@ -4204,7 +4136,6 @@ static void test_rk_state_keys(void) {
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message reader help", WAIT_MS);
     pty_send_str(s, "x");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Message reader help");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -4279,7 +4210,6 @@ static void test_rk_attachments(void) {
     ASSERT_WAIT_FOR(s, "notes.txt", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "data.bin");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "From:");
     pty_close(s);
     setenv("MOCK_IMAP_ATTACHMENTS", "0", 1);
@@ -4846,14 +4776,12 @@ static void test_fk_help(void) {
     /* EMAIL-225: the menu-only entries (with their ":x" letters) make the
      * help longer than 80x24, so the last rows are below the fold */
     pty_send_key(s, PTY_KEY_END);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Tree / flat");
     ASSERT_SCREEN_CONTAINS(s, "switch between the folder tree");
     ASSERT_SCREEN_CONTAINS(s, ":t");
     pty_send_key(s, PTY_KEY_HOME);
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "xtn");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Folder browser help");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -5053,7 +4981,6 @@ static void test_menu_keys_help(void) {
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message list help", WAIT_MS);
     pty_send_key(s, PTY_KEY_END);                      /* the help scrolls: the tail */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "*, :s");
     pty_send_key(s, PTY_KEY_ESC);
     rk_end(s);
@@ -5137,7 +5064,6 @@ static void test_tui_help_general(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "tui help: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, 300);
     ASSERT_SCREEN_CONTAINS(s, "Options:");
     ASSERT_SCREEN_CONTAINS(s, "account selector");
     pty_close(s);
@@ -5167,7 +5093,6 @@ static void test_tui_interactive_launch(void) {
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "tui no-args launch: opens through accounts screen");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -5263,7 +5188,6 @@ static void test_tui_accounts_screen_shows(void) {
     PtySession *s = cli_run(NULL);
     ASSERT(s != NULL, "accounts screen: opens");
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "testuser");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -5300,7 +5224,6 @@ static void test_tui_accounts_enter_opens_list(void) {
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "accounts Enter: opens message list");
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -5331,7 +5254,6 @@ static void test_tui_accounts_multiple_shown(void) {
     PtySession *s = cli_run(NULL);
     ASSERT(s != NULL, "accounts multiple: opens");
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "testuser");
     ASSERT_SCREEN_CONTAINS(s, "second@example.com");
     pty_send_key(s, PTY_KEY_ESC);
@@ -5355,7 +5277,6 @@ static void test_tui_accounts_backspace_ignored(void) {
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_BACK);
-    pty_settle(s, SETTLE_MS);
     /* Must still be on the accounts screen */
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     pty_send_key(s, PTY_KEY_ESC);
@@ -5368,7 +5289,6 @@ static void test_tui_accounts_columns(void) {
     PtySession *s = cli_run(NULL);
     ASSERT(s != NULL, "accounts columns: opens");
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Unread");
     ASSERT_SCREEN_CONTAINS(s, "Flagged");
     ASSERT_SCREEN_CONTAINS(s, "Account");
@@ -5445,7 +5365,6 @@ static void test_tui_always_starts_at_accounts(void) {
         PtySession *s = cli_run(NULL);
         ASSERT(s != NULL, "always accounts: second run opens");
         ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         /* Accounts screen is showing — not the inbox */
         ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
         pty_send_key(s, PTY_KEY_ESC);
@@ -5491,7 +5410,6 @@ static void test_tui_folder_cursor_persisted(void) {
         ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
         pty_send_key(s, PTY_KEY_ENTER);
         ASSERT_WAIT_FOR(s, "Folders", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
         /* Folder browser is showing with folder content */
         ASSERT_SCREEN_CONTAINS(s, "INBOX");
         pty_send_key(s, PTY_KEY_ESC);
@@ -5541,7 +5459,6 @@ static void test_tui_accounts_help_panel(void) {
     /* a key that is not a closing key changes nothing; Esc closes it
      * (policies/tui-interface-model.md, "The help screen") */
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Accounts help");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -5565,12 +5482,10 @@ static void test_tui_list_help_panel(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Message list help");
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message list help", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Compose");
     ASSERT_SCREEN_CONTAINS(s, "Delete");
     ASSERT_SCREEN_CONTAINS(s, "Actions");
     pty_send_key(s, PTY_KEY_ENTER);          /* not a closing key */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Message list help");
     pty_send_str(s, "q");                    /* q closes it */
     pty_settle(s, SETTLE_MS);
@@ -5593,7 +5508,6 @@ static void test_tui_show_help_panel(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "?");
     ASSERT_WAIT_FOR(s, "Message reader help", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Reply");
     pty_send_key(s, PTY_KEY_BACK);           /* Backspace closes it */
     pty_settle(s, SETTLE_MS);
@@ -5619,7 +5533,6 @@ static void test_tui_folders_help_panel(void) {
     ASSERT_WAIT_FOR(s, "Folder browser help", WAIT_MS);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_END);        /* EMAIL-225: the menu rows push it below the fold */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Tree / flat");
     pty_send_key(s, PTY_KEY_ESC);
     pty_settle(s, SETTLE_MS);
@@ -5641,7 +5554,6 @@ static void test_tui_help_panel_question_mark(void) {
     ASSERT_WAIT_FOR(s, "Message list help", WAIT_MS);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_ESC);   /* Esc dismisses */
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "message(s) in");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -5985,7 +5897,6 @@ static void test_account_list_type_column(void) {
     PtySession *s = cli_run(NULL);
     ASSERT(s != NULL, "account type column: opens");
     ASSERT_WAIT_FOR(s, "Email Accounts", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Type");
     ASSERT_SCREEN_CONTAINS(s, "IMAP");
     pty_send_key(s, PTY_KEY_ESC);
@@ -6327,7 +6238,6 @@ static void test_virtual_folder_sections_shown(void) {
     restart_mock();
     PtySession *s = tui_open_to_folders();
     ASSERT(s != NULL, "virtual sections: opens folder browser");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Tags / Flags");
     ASSERT_SCREEN_CONTAINS(s, "Unread");
     ASSERT_SCREEN_CONTAINS(s, "Flagged");
@@ -6378,7 +6288,6 @@ static void test_virtual_unread_count_from_manifests(void) {
     pty_send_key(s, PTY_KEY_UP);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_UP);
-    pty_settle(s, SETTLE_MS);
 
     /* The Unread row must show total unread = 3 (2 from INBOX + 1 from Sent) */
     ASSERT_SCREEN_CONTAINS(s, "3");
@@ -6465,13 +6374,11 @@ static void test_virtual_enter_opens_reader(void) {
     pty_send_key(s, PTY_KEY_ENTER);
 
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Open Me Please");
 
     /* Press Enter on the first (and only) message → opens reader */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "sender@example.com");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -6626,7 +6533,6 @@ static void test_unread_count_refreshes_after_mark(void) {
     folders_goto_inbox(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Single Unread");
 
     /* Mark it as read */
@@ -6640,7 +6546,6 @@ static void test_unread_count_refreshes_after_mark(void) {
 
     /* Unread row must now show "0": HOME → VP_UNREAD(1) */
     pty_send_key(s, PTY_KEY_HOME);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "0");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -6815,7 +6720,6 @@ static void test_status_junk_marker_shown(void) {
     folders_goto_inbox(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
 
     ASSERT_SCREEN_CONTAINS(s, "Win a Prize!");
     /* Status column: position 1 must be 'J' (junk) */
@@ -6855,7 +6759,6 @@ static void test_status_phishing_marker_shown(void) {
     folders_goto_inbox(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
 
     ASSERT_SCREEN_CONTAINS(s, "Update Your Password");
     ASSERT_SCREEN_CONTAINS(s, "P");
@@ -6893,7 +6796,6 @@ static void test_status_answered_marker_shown(void) {
     folders_goto_inbox(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
 
     ASSERT_SCREEN_CONTAINS(s, "Re: Meeting");
     /* Status column position 5: 'R' for answered */
@@ -6932,7 +6834,6 @@ static void test_status_forwarded_marker_shown(void) {
     folders_goto_inbox(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
 
     ASSERT_SCREEN_CONTAINS(s, "Fwd: Proposal");
     ASSERT_SCREEN_CONTAINS(s, "F");
@@ -7063,7 +6964,6 @@ static void test_tui_rules_editor_opens(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "l");
     ASSERT_WAIT_FOR(s, "Rules for", RULES_WAIT_MS);
-    pty_settle(s, SETTLE_MS); /* status bar rendered after title fflush */
     ASSERT_SCREEN_CONTAINS(s, "a add");
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "message(s) in", RULES_WAIT_MS);
@@ -7081,7 +6981,6 @@ static void test_tui_rules_editor_empty_message(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "l");
     ASSERT_WAIT_FOR(s, "no rules", RULES_WAIT_MS);
-    pty_settle(s, SETTLE_MS);   /* the status line is drawn after the frame */
     ASSERT_SCREEN_CONTAINS(s, "a add");
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "message(s) in", RULES_WAIT_MS);
@@ -7100,7 +6999,6 @@ static void test_tui_rules_editor_lists_rules(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_str(s, "l");
     ASSERT_WAIT_FOR(s, "Rules for", RULES_WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "SpamFilter");
     ASSERT_SCREEN_CONTAINS(s, "WorkMail");
     pty_send_key(s, PTY_KEY_ESC);
@@ -7147,7 +7045,7 @@ static void test_tui_function_and_modified_keys_do_nothing(void) {
 
 /* ── Main ────────────────────────────────────────────────────────────── */
 
-#define RUN_TEST(fn) do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); fn(); } while(0)
+#include "run_test.h"
 
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -7293,7 +7191,6 @@ static void test_accounts_keys_cursor(void) {
     ASSERT_WAIT_FOR(s, "[1/3]", WAIT_MS);
     pty_send_key(s, PTY_KEY_UP);                         /* stops at the first */
     pty_send_str(s, "k");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/3]");
     pty_send_key(s, PTY_KEY_DOWN);
     ASSERT_WAIT_FOR(s, "[2/3]", WAIT_MS);
@@ -7301,7 +7198,6 @@ static void test_accounts_keys_cursor(void) {
     ASSERT_WAIT_FOR(s, "[3/3]", WAIT_MS);
     pty_send_key(s, PTY_KEY_DOWN);                       /* stops at the last */
     pty_send_str(s, "j");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[3/3]");
     pty_send_str(s, "k");
     ASSERT_WAIT_FOR(s, "[2/3]", WAIT_MS);
@@ -7315,7 +7211,6 @@ static void test_accounts_keys_cursor(void) {
     ASSERT_SCREEN_CONTAINS(s, "ESC");
     /* a key that is bound to nothing changes nothing */
     pty_send_str(s, "x");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts (3)");
     ASSERT_SCREEN_CONTAINS(s, "[1/3]");
     pty_send_key(s, PTY_KEY_ESC);
@@ -7337,7 +7232,6 @@ static void test_accounts_keys_one_account(void) {
     pty_send_key(s, PTY_KEY_END);
     pty_send_key(s, PTY_KEY_PGUP);
     pty_send_key(s, PTY_KEY_HOME);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "[1/1]");
 
     pty_send_str(s, "?");                                /* help at 80x24 */
@@ -7777,7 +7671,6 @@ static void test_bk_prompt_one_item(void) {
     ASSERT_SCREEN_CONTAINS(s, "Test Message");
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked messages");
     pty_send_str(s, "m");
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "Trash?");
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_NOTICE(s, "Not deleted", WAIT_MS);

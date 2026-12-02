@@ -141,11 +141,25 @@ int test_wait_sleeping(pid_t pid, int ms);
 /** @brief A loopback port nobody listens on at this moment. */
 int test_unused_port(void);
 
+/** @brief How deep in RUN_TEST calls the process is (run_test.h). */
+extern int g_test_depth;
+
+/** @brief The factor of EMAIL_TEST_WAIT_SCALE, 1 when unset or not positive. */
+int test_wait_scale(void);
+
+/**
+ * @brief Start of a section that measures a time: waits until the machine is
+ *        quiet (1-minute load per core at most 0.5), at most @p max_ms, and
+ *        logs two lines on stderr: why it waits and how it went on.
+ * @return 0 when the machine is quiet, -1 when it stayed busy.
+ */
+int wait_for_quiet_machine(const char *why, int max_ms);
+
 /**
  * @brief Whether the test named @p name is selected by $TEST_FILTER.
  *
- * Unset or empty selects everything; otherwise the name must contain the
- * variable's value.  When a filter is set and nothing was selected by the end
+ * Unset or empty selects everything; otherwise the name must equal the
+ * variable's value, or match it as a shell pattern (fnmatch).  When a filter is set and nothing was selected by the end
  * of the process, the process exits non-zero: a filter that matches no test
  * must not look like a pass.
  */

@@ -31,13 +31,7 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) \
-    do { \
-        if (!test_selected(#fn)) break; \
-        fprintf(stdout, "  %s...\n", #fn); \
-        fflush(stdout); \
-        fn(); \
-    } while (0)
+#include "run_test.h"
 
 #define ROWS 24
 #define COLS 80

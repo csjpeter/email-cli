@@ -33,8 +33,7 @@
 int g_tests_run    = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); \
-                          fflush(stdout); fn(); } while (0)
+#include "run_test.h"
 
 #define ROWS 24
 #define COLS 80
@@ -454,7 +453,6 @@ static void test_rv_a_tab_completes(void) {
     type_rel_to_cwd(s, dir);
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_TAB);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);

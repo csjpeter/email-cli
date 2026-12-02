@@ -31,14 +31,14 @@ show_help() {
     echo "  build          Build the project in Release mode"
     echo "  debug          Build the project in Debug mode (with ASAN)"
     echo "  run            Build and run the application"
-    echo "  test [FILTER]  Build and run unit tests (with ASAN); FILTER runs only the"
-    echo "                 test suites whose name contains it"
-    echo "  functional [PHASES]  Build and run the functional test suite; PHASES is a list"
-    echo "                 such as 7,60-62 (see tests/functional/run_functional.sh --list)"
-    echo "  pty [SUITE [FILTER]]  Build and run the PTY (terminal) test suites; SUITE is one"
+    echo "  test|functional|pty|integration take NAMEs: exact or shell patterns;"
+    echo "                 --list prints them; an unknown name exits 2"
+    echo "  test [NAME...]  Build and run unit tests (with ASAN)"
+    echo "  functional [NAME|PHASES...]  Build and run the functional tests; PHASES is a"
+    echo "                 list such as 7,60-62 (see tests/functional/run_functional.sh --list)"
+    echo "  pty [SUITE[:TEST]...]  Build and run the PTY (terminal) test suites; SUITE is one"
     echo "                 of views gmail-tui mail-rules compose-dialog attachment"
-    echo "                 send-local input-line compose screens, FILTER selects tests"
-    echo "                 by name"
+    echo "                 send-local input-line screens and the others of pty --list"
     echo "  valgrind       Build and run every unit suite under Valgrind"
     echo "  sanitize       Debug build of every program and test with ASan and UBSan; run the unit,"
     echo "                 functional, pty and integration suites on those binaries;"
@@ -384,7 +384,9 @@ fresh_log_dir() {
 
 PTY_TARGETS="tests-pty"
 
-JOBS=$(nproc)
+# The one worker count: the builds and the work queue.  The devboard lowers it
+# to the gate's share of the cores by exporting JOBS (policies/testing-model.md).
+JOBS="${JOBS:-$(nproc)}"
 
 cmake_build() {
     cmake --build "$BUILD_DIR" -- -j"$JOBS"
@@ -583,7 +585,7 @@ run_suite() {  # run_suite NAME DIR CMD [ARGS...]
 
 # ---- Work queue (EMAIL-319, policies/testing-model.md) -------------------
 # queue_add NAME NEEDS DIR CMD [ARGS...] registers one item (one test group);
-# queue_run runs them: MANAGE_JOBS workers (default nproc) each take the next
+# queue_run runs them: MANAGE_JOBS workers (default JOBS, else nproc) each take the next
 # item, heaviest first (the seconds of the previous run, build/queue-weights),
 # run it with its output in a file of its own and, when it ended, append that
 # file whole to the item's log and to the console under one lock, so the output
@@ -609,7 +611,7 @@ queue_add() {  # queue_add NAME NEEDS DIR CMD [ARGS...]
 }
 
 queue_worker() {  # takes items from the order file until none is left
-    local n i res dir rc t0 t1 st a f out log label
+    local n i res dir rc t0 t1 st a f out log label limit
     local -a cmd
     while read -r i; do
         n=$(printf '%03d' "$i")
@@ -618,14 +620,22 @@ queue_worker() {  # takes items from the order file until none is left
         out="$Q_DIRN/$n.out"
         log="$RESULT_DIR/log/$R_VERB-${label//\//-}.log"
         mapfile -d '' -t cmd < "$Q_DIRN/$n.cmd"
-        t0=$(date +%s)
+        # Every item has a time limit (QUEUE_ITEM_TIMEOUT_S), and its seconds
+        # start when it runs, not while it waits for the lock of its resource:
+        # they are the weights of the next run's order.
+        limit="${QUEUE_ITEM_TIMEOUT_S:-1800}"
         if [ "$res" != "-" ]; then
-            ( flock 8; cd "$dir" && "${cmd[@]}" ) 8> "$Q_DIRN/lock.$res" > "$out" 2>&1
+            ( flock 8; date +%s > "$Q_DIRN/$n.start"
+              cd "$dir" && timeout --kill-after=10 "$limit" "${cmd[@]}" ) 8> "$Q_DIRN/lock.$res" > "$out" 2>&1
         else
-            ( cd "$dir" && "${cmd[@]}" ) > "$out" 2>&1
+            ( date +%s > "$Q_DIRN/$n.start"
+              cd "$dir" && timeout --kill-after=10 "$limit" "${cmd[@]}" ) > "$out" 2>&1
         fi
         rc=$?
         t1=$(date +%s)
+        read -r t0 < "$Q_DIRN/$n.start" || t0=$t1
+        # 137: the item ignored the TERM and was killed after the limit.
+        if [ "$rc" -eq 137 ] && [ $((t1 - t0)) -ge "$limit" ]; then rc=124; fi
         read -r st a f < <(suite_verdict "$rc" "$out")
         {
             flock 9
@@ -641,7 +651,7 @@ queue_worker() {  # takes items from the order file until none is left
 
 queue_run() {  # runs the registered items; returns 1 when any failed
     local i n jobs w t0 t1 line st rc=0 label secs
-    jobs="${MANAGE_JOBS:-$(nproc)}"
+    jobs="${MANAGE_JOBS:-${JOBS:-$(nproc)}}"
     [ "${#Q_NAME[@]}" -gt 0 ] || return 0
     [ "$jobs" -le "${#Q_NAME[@]}" ] || jobs=${#Q_NAME[@]}
     # Heaviest first: the seconds of the previous run of each item.
@@ -678,7 +688,7 @@ queue_run() {  # runs the registered items; returns 1 when any failed
     echo "--- $R_VERB: wall $((t1 - t0))s with $jobs workers ---"
     result_write running 0 || exit 1
     # Only this run's own files, by literal name; the directory goes with rmdir.
-    ( cd "$Q_DIRN" && rm -f -- ./*.cmd ./*.out ./*.res ./order ./console.lock ./lock.* \
+    ( cd "$Q_DIRN" && rm -f -- ./*.cmd ./*.out ./*.res ./*.start ./order ./console.lock ./lock.* \
         && for c in ./*.claim; do [ ! -d "$c" ] || rmdir "$c"; done ) || return 1
     rmdir "$Q_DIRN"
     return $rc
@@ -713,7 +723,7 @@ run_functional_suites() {  # run_functional_suites [PHASES] [WITH_SCRIPTS: 1|0]
     return $rc
 }
 
-run_pty_suites() {  # run_pty_suites [SUITE] : all PTY suites, or the one labelled SUITE
+run_pty_suites() {  # run_pty_suites [SUITES] : all PTY suites, or those labelled (space separated)
     local pty_suite="${1:-}" abs_build abs_bin
     abs_build="$(realpath "$BUILD_DIR")"
     abs_bin="$(realpath "$BIN_DIR")"
@@ -722,16 +732,14 @@ run_pty_suites() {  # run_pty_suites [SUITE] : all PTY suites, or the one labell
     # build/ with the pid in its name, so suites share nothing: they run as
     # items of the work queue (no resource mark), from the build directory so
     # that the mocks find tests/certs/test.crt.
-    # The waits of the suites end when the awaited screen appears, so a longer
-    # limit costs nothing on a passing run; several suites at once load the
-    # machine, so the limits are 4 times the default (EMAIL_TEST_WAIT_SCALE
-    # overrides), and a loaded machine does not change the verdict.
-    export EMAIL_TEST_WAIT_SCALE="${EMAIL_TEST_WAIT_SCALE:-4}"
+    # The waits of the suites end when the awaited screen appears.  Their
+    # limits are not widened for the load: JOBS says how many suites run at
+    # once (EMAIL_TEST_WAIT_SCALE is for the instrumented runs, memcheck).
     queue_begin
     queue_pty_one() {  # queue_pty_one <label> <binary> [args…]
         local label="$1"; shift
-        if [ -n "$pty_suite" ] && [ "$pty_suite" != "$label" ]; then
-            return 0
+        if [ -n "$pty_suite" ]; then
+            case " $pty_suite " in *" $label "*) ;; *) return 0 ;; esac
         fi
         pty_ran=$((pty_ran + 1))
         queue_add "$label" - "$abs_build" "$@"
@@ -744,12 +752,119 @@ run_pty_suites() {  # run_pty_suites [SUITE] : all PTY suites, or the one labell
     queue_run
 }
 
-run_integration_suites() {
-    local rc=0
-    run_suite run_integration . ./tests/integration/run_integration.sh || rc=1
-    run_suite run_local_dovecot . ./tests/integration/run_local_dovecot.sh || rc=1
+run_integration_suites() {  # run_integration_suites [NAME...]
+    local rc=0 name pattern names=""
+    for pattern in "$@"; do names="$names $(match_names integration "$pattern")"; done
+    [ -n "$names" ] || names="run_integration run_local_dovecot"
+    for name in $names; do
+        run_suite "$name" . "./tests/integration/$name.sh" || rc=1
+    done
     return $rc
 }
+
+# Every unit suite is an item of the queue: its own process, by exact name.
+run_unit_suites() {  # run_unit_suites [NAME...]
+    local pattern name names="" dir
+    dir="$(realpath "$BUILD_DIR")"
+    if [ -n "${DEVBOARD_ONLY:-}" ]; then set -- "$DEVBOARD_ONLY"; fi
+    for pattern in "$@"; do names="$names $(match_names test "$pattern")"; done
+    [ -n "$names" ] || names=$(list_names test)
+    queue_begin
+    for name in $names; do
+        queue_add "$name" - "$dir" ./tests/unit/bin/test-runner "$name"
+    done
+    queue_run
+}
+
+run_functional_names() {  # run_functional_names [NAME|PHASES...]
+    local pattern name rc=0
+    if [ $# -eq 0 ] || [ -z "$1" ]; then run_functional_suites "" 1; return; fi
+    for pattern in "$@"; do
+        if [[ "$pattern" =~ ^[0-9][0-9,-]*$ ]]; then
+            run_functional_suites "$pattern" 0 || rc=1
+            continue
+        fi
+        cmake --build "$BUILD_DIR" --target tests-functional -- -j"$JOBS" || return 1
+        queue_begin
+        for name in $(match_names functional "$pattern"); do
+            queue_add "$name" tree . env MANAGE_TIMED= "$BUILD_DIR/tests/functional/bin/$name"
+        done
+        queue_run || rc=1
+    done
+    return $rc
+}
+
+run_pty_names() {  # run_pty_names [SUITE[:TEST]...]
+    local pattern match rc=0 suites=""
+    if [ $# -eq 0 ]; then run_pty_suites ""; return; fi
+    for pattern in "$@"; do
+        for match in $(match_names pty "$pattern"); do
+            case "$match" in
+                *:*) TEST_FILTER="${match#*:}" run_pty_suites "${match%%:*}" || rc=1 ;;
+                *) suites="$suites $match" ;;
+            esac
+        done
+    done
+    [ -z "$suites" ] || run_pty_suites "$suites" || rc=1
+    return $rc
+}
+
+# ---- Test names (EMAIL-326) ----------------------------------------------
+# The verbs test, functional, pty and integration take names: a suite, or
+# SUITE:TEST, each an exact name or a shell pattern.  --list prints them; a
+# name that matches nothing is a usage error (exit 2).
+pty_source() {  # pty_source LABEL: the source file of a PTY suite
+    sed -n "s/^project_test(pty test-pty-$1 SOURCES \([^ ]*\) .*/tests\/\1/p" tests/CMakeLists.txt
+}
+
+pty_labels() {
+    sed -n 's/^project_test(pty test-pty-\([a-z-]*\) .*/\1/p' tests/CMakeLists.txt
+}
+
+list_names() {  # list_names VERB
+    local label
+    case "$1" in
+        test) sed -n 's/^ *RUN_TEST(\([A-Za-z0-9_]*\));.*/\1/p' tests/unit/test_runner.c ;;
+        functional) sed -n 's/^project_test(functional \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt ;;
+        integration) sed -n 's/^project_test(integration \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt ;;
+        pty)
+            for label in $(pty_labels); do
+                echo "$label"
+                sed -n "s/^ *RUN_TEST(\([A-Za-z0-9_]*\));.*/$label:\1/p" "$(pty_source "$label")"
+            done ;;
+    esac
+}
+
+# match_names VERB PATTERN: the listed names the pattern matches, one a line.
+match_names() {
+    local name
+    while IFS= read -r name; do
+        # shellcheck disable=SC2254
+        case "$name" in $2) echo "$name" ;; esac
+    done < <(list_names "$1")
+}
+
+# check_names VERB NAME...: exit 2 for a name that matches nothing.  A phase
+# list (7,60-62) is a name of the functional verb.
+check_names() {
+    local verb="$1" n
+    shift
+    for n in "$@"; do
+        [ -n "$n" ] || continue
+        if [ "$verb" = functional ] && [[ "$n" =~ ^[0-9][0-9,-]*$ ]]; then continue; fi
+        if [ -z "$(match_names "$verb" "$n")" ]; then
+            echo "ERROR: no $verb test is called '$n' (./manage.sh $verb --list)" >&2
+            exit 2
+        fi
+    done
+}
+
+case "$1" in
+    test|functional|pty|integration)
+        if [ "${2:-}" = --list ]; then list_names "$1"; exit 0; fi
+        check_names "$1" "${@:2}"
+        ;;
+esac
 
 # Every verb that does work times itself (manage-sh-model.md): the verb is re-run
 # by this script under MANAGE_TIMED=1 and one line
@@ -820,26 +935,41 @@ step_name() {
     esac
 }
 
+# The failed tests in the log of one gate: "  GATE: LINE (log line N)".
+failed_lines() {  # failed_lines GATE LOG
+    awk -v g="$1" '/^[ \t]*\[FAIL(ED)?\]/ { l = $0; sub(/^[ \t]+/, "", l)
+        printf "  %s: %s (log line %d)\n", g, l, NR }' "$2"
+}
+
 # run_gates VERB GATE...: each gate in its own run, one summary.  Each gate
 # starts with the line "step N/M: NAME"; M is the number of gates of this run.
 run_gates() {
-    local verb="$1" gate rc=0 summary="" n=0 m
+    local verb="$1" gate rc=0 summary="" n=0 m log failed="" st
     shift
+    mkdir -p "$BUILD_DIR/gate-log" || return 1
     m=$#
     for gate in "$@"; do
         n=$((n + 1))
         echo "step $n/$m: $(step_name "$gate")"
         echo "=== $verb: $gate ==="
         # MANAGE_TIMED is cleared so every gate logs its own time.
-        if MANAGE_TIMED= "$0" "$gate"; then
+        log="$BUILD_DIR/gate-log/$verb-$gate.log"
+        MANAGE_TIMED= "$0" "$gate" 2>&1 | tee "$log"
+        st=${PIPESTATUS[0]}
+        if [ "$st" -eq 0 ]; then
             summary="${summary}  $(printf '%-12s' "$gate") PASS"$'\n'
         else
             summary="${summary}  $(printf '%-12s' "$gate") FAIL"$'\n'
+            failed="$failed$(failed_lines "$gate" "$log")"$'\n'
             rc=1
         fi
     done
     echo ""
     echo "=== $verb: summary ==="
+    if [ -n "$failed" ]; then
+        echo "failed tests (logs: $BUILD_DIR/gate-log/):"
+        printf '%s' "$failed"
+    fi
     printf '%s' "$summary"
     if [ "$rc" -ne 0 ]; then
         echo "$verb FAILED" >&2
@@ -908,26 +1038,22 @@ case "$1" in
         echo "Running unit tests with ASAN..."
         build_debug
         build_test_runner
-        # An optional second argument runs only the test suites whose name
-        # contains it: ./manage.sh test test_mime
-        run_suite unit "$BUILD_DIR" ./tests/unit/bin/test-runner ${2:+"$2"} || exit 1
+        run_unit_suites "${@:2}" || exit 1
         ;;
     functional)
         result_begin functional
         echo "Running functional tests..."
         build_release
-        run_functional_suites "${2:-}" 1 || { echo "functional tests FAILED" >&2; exit 1; }
+        run_functional_names "${@:2}" || { echo "functional tests FAILED" >&2; exit 1; }
         ;;
     pty)
         result_begin pty
         echo "Running PTY tests..."
         build_release
         cmake --build "$BUILD_DIR" --target $PTY_TARGETS -- -j"$JOBS"
-        # ./manage.sh pty [SUITE [FILTER]]: SUITE is a label from
-        # for_each_pty_suite, FILTER is passed on as TEST_FILTER and selects
-        # the tests of that suite whose function name contains it.
-        if [ -n "${3:-}" ]; then export TEST_FILTER="$3"; fi
-        run_pty_suites "${2:-}" || exit 1
+        # DEVBOARD_ONLY=FUNCTION runs one test of the named suites.
+        if [ -n "${DEVBOARD_ONLY:-}" ]; then export TEST_FILTER="$DEVBOARD_ONLY"; fi
+        run_pty_names "${@:2}" || exit 1
         ;;
     valgrind)
         result_begin valgrind
@@ -1126,7 +1252,7 @@ case "$1" in
     integration)
         result_begin integration
         build_release
-        run_integration_suites || exit 1
+        run_integration_suites "${@:2}" || exit 1
         ;;
     headers)
         check_source_headers "${2:-.}"

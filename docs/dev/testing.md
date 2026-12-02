@@ -23,17 +23,24 @@ the queue is empty (policies/testing-model.md, "QA levels").
 
 ### Running one test
 
+The verbs `test`, `functional`, `pty` and `integration` take any number of
+names; a name is exact or a shell pattern, `--list` prints them, and a name that
+matches nothing exits 2.
+
 ```bash
-./manage.sh test test_mime              # unit suites whose name contains "test_mime"
-build/tests/unit/bin/test-runner --list     # the suite names
+./manage.sh test test_mime_util         # one unit suite (each runs in its own process)
+./manage.sh test 'test_local_*'         # a pattern
+./manage.sh functional run_queue        # one functional script
 ./manage.sh functional 60-62            # functional phases (ranges and lists)
-tests/functional/run_functional.sh --list
-./manage.sh pty compose                 # one PTY suite (views gmail-tui mail-rules
-                                        #   compose-dialog attachment send-local
-                                        #   input-line screens rules-keys help-keys review-keys compose-keys
-                                        #   compose)
-./manage.sh pty compose test_password   # ... and only its tests whose name contains it
+./manage.sh pty compose                 # one PTY suite
+./manage.sh pty 'views:test_help_*'     # SUITE:TEST
+DEVBOARD_ONLY=test_help_list ./manage.sh pty views
 ```
+
+Each test prints `[PASS] name` or `[FAIL] name` (`tests/common/run_test.h`).
+A queue item ends after `QUEUE_ITEM_TIMEOUT_S` seconds (1800), a C test after
+900 s.  `JOBS` (default `nproc`) is the number of builders and queue workers.
+`check` lists the failed tests of all gates in its summary.
 
 A functional selection pulls in the phases it needs (`PHASE_NEEDS` in the
 script: phase 29 uses helpers defined by 26-28, and so on).  A filter that

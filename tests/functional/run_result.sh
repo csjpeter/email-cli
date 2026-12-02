@@ -21,6 +21,10 @@ bad() { echo "  [FAIL] $1"; FAILED=$((FAILED + 1)); }
 T="$WORK/tree"
 mkdir -p "$WORK/stubs" "$T/build/tests/unit/bin" "$T/build/tests/functional/bin" \
          "$T/tests/integration" "$T/bin" || exit 1
+mkdir -p "$T/tests/unit" || exit 1
+# the names the verbs know: one unit suite, and the declared tests
+printf '    RUN_TEST(unit);\n' > "$T/tests/unit/test_runner.c"
+cp "$ROOT/tests/CMakeLists.txt" "$T/tests/CMakeLists.txt" || exit 1
 cp "$ROOT/manage.sh" "$T/manage.sh" || { bad "0.1 manage.sh copy"; exit 1; }
 # A cmake that "builds" the five programs and nothing else.
 cat > "$WORK/stubs/cmake" <<'STUB'
@@ -138,8 +142,8 @@ awk '{print $1}' "$WORK/suites.txt" | sort | uniq -d | grep -q . && bad "6.5 dup
 
 # 7. pty: an unknown suite is an error; the file says error and the exit code.
 run pty nosuch-suite
-[ "$rc" -ne 0 ] && [ "$(field pty status)" = error ] && echo "$out" | grep -q "no PTY suite is called 'nosuch-suite'" \
-    && ok "7.1 an unknown PTY suite fails with status error and says why" || bad "7.1 rc=$rc $out"
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "no pty test is called 'nosuch-suite'" \
+    && ok "7.1 an unknown PTY suite is a usage error that says why" || bad "7.1 rc=$rc $out"
 
 # 8. integration: both scripts of tests/integration run, none is skipped.
 printf '#!/bin/sh\necho "Passed: 4 / 4"\n' > "$T/tests/integration/run_integration.sh"

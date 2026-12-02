@@ -76,7 +76,7 @@ static int   g_smtp_port = 0;
 #define ROWS 24
 #define COLS 120
 
-#define RUN_TEST(fn) do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); fflush(stdout); fn(); } while(0)
+#include "run_test.h"
 
 /* Account directory under test HOME (username-based path) */
 #define ACCOUNT_DIR  "/.local/share/email-cli/accounts/testuser@example.com"

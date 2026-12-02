@@ -4,6 +4,7 @@
 /* Per-process scratch directory of the C test suites, under build/. */
 #include "test_scratch.h"
 
+#include <fnmatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -379,6 +380,37 @@ int test_unused_port(void)
     return port;
 }
 
+int g_test_depth;
+
+int test_wait_scale(void)
+{
+    const char *e = getenv("EMAIL_TEST_WAIT_SCALE");
+    int n = e ? atoi(e) : 1;
+    return n > 0 ? n : 1;
+}
+
+static int machine_is_quiet(void *arg)
+{
+    double *load = arg;
+    FILE *f = fopen("/proc/loadavg", "r");
+    if (!f || fscanf(f, "%lf", load) != 1) *load = 0;   /* unknown passes */
+    if (f) fclose(f);
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    return *load <= (cores > 0 ? cores : 1) * 0.5;
+}
+
+int wait_for_quiet_machine(const char *why, int max_ms)
+{
+    double load = 0;
+    int quiet = machine_is_quiet(&load);
+    fprintf(stderr, "quiet-machine: before %s: load %.2f%s\n", why, load,
+            quiet ? "" : ", waiting");
+    if (!quiet) quiet = test_wait_until(machine_is_quiet, &load, max_ms) == 0;
+    fprintf(stderr, "quiet-machine: %s %s: load %.2f\n",
+            quiet ? "going on with" : "machine stayed busy before", why, load);
+    return quiet ? 0 : -1;
+}
+
 int test_selected(const char *name)
 {
     const char *f = getenv("TEST_FILTER");
@@ -388,7 +420,7 @@ int test_selected(const char *name)
         g_filter_owner = getpid();
         register_at_exit();
     }
-    if (!strstr(name, f)) return 0;
+    if (fnmatch(f, name, 0) != 0) return 0;
     g_filter_selected++;
     return 1;
 }

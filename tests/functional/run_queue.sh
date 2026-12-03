@@ -96,8 +96,44 @@ got=$(printf '%s\n' "${R_SUITES[@]}" | awk '{ print $1, $2, $3, $4 }')
 want=$(printf 'ok-1 pass 5 0\nbad-1 fail 5 1\nok-2 pass 5 0')
 [ "$got" = "$want" ] && ok "5.1 one worker gives the serial names and verdicts" || bad "5.1: $got"
 
+# 6. a hanging item is ended by the time limit and gives "timeout"
+export MANAGE_JOBS=2
+R_SUITES=(); R_BAD=0
+cat > "$WORK/hang.sh" <<'EOS'
+#!/bin/bash
+exec sleep 60   # stand: an item that never ends
+EOS
+chmod +x "$WORK/hang.sh"
+queue_begin
+queue_add hang-1 - "$WORK" "$WORK/hang.sh"
+QUEUE_ITEM_TIMEOUT_S=1 queue_run > "$WORK/out6" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [[ "${R_SUITES[0]}" == "hang-1 timeout "* ]] && ok "6.1 a hanging item is a timeout" || bad "6.1 (rc=$rc: ${R_SUITES[*]})"
+
+# 7. the seconds of an item do not hold the wait for the lock of its resource
+cat > "$WORK/two.sh" <<'EOS'
+#!/bin/bash
+sleep 2   # stand: the item holds its resource
+printf 'Tests Run: 1\nTests Failed: 0\n'
+EOS
+chmod +x "$WORK/two.sh"
+R_SUITES=(); R_BAD=0
+queue_begin
+queue_add lock-1 shared "$WORK" "$WORK/two.sh"
+queue_add lock-2 shared "$WORK" "$WORK/two.sh"
+queue_run > "$WORK/out7" 2>&1
+max=$(printf '%s\n' "${R_SUITES[@]}" | awk '$5 > m { m = $5 } END { print m + 0 }')
+[ "$max" -le 3 ] && ok "7.1 a locked item reports its own seconds" || bad "7.1 (${R_SUITES[*]})"
+
+# 8. the worker count is MANAGE_JOBS, else the JOBS the devboard exports
+unset MANAGE_JOBS
+R_SUITES=(); R_BAD=0
+queue_begin
+for n in a b c; do queue_add "jobs-$n" - "$WORK" "$WORK/item.sh" "$n"; done
+JOBS=2 queue_run > "$WORK/out8" 2>&1
+grep -q ' 3 items, 2 workers ' "$WORK/out8" && ok "8.1 JOBS limits the workers" || bad "8.1: $(grep items "$WORK/out8")"
+
 # Our own files, by literal name.
-( cd "$WORK" && rm -f -- ./item.sh ./res.sh ./out1 ./out3 ./out4 ./out5 ./weights ./result/log/qt-*.log \
+( cd "$WORK" && rm -f -- ./item.sh ./res.sh ./out1 ./out3 ./out4 ./out5 ./out6 ./out7 ./out8 ./hang.sh ./two.sh ./weights ./result/log/qt-*.log \
     && rmdir result/log result ) || echo "cleanup failed in $WORK"
 rmdir "$WORK"
 echo "Passed: $PASSED / $((PASSED + FAILED))"

@@ -11,13 +11,10 @@
 // Globals defined in test_helpers.h
 int g_tests_run = 0;
 int g_tests_failed = 0;
-const char *g_test_filter = NULL;
-int g_test_list_only = 0;
-int g_tests_selected = 0;
-int g_test_depth = 0;
 
 // Forward declarations of test suites
 void test_fs_util(void);
+void test_run_test(void);
 void test_config_store(void);
 void test_logger(void);
 void test_logger_double_init(void);
@@ -103,9 +100,9 @@ void test_config_migrate(void);
 void test_manifest_dmarc_flags(void);
 
 static void usage(const char *argv0) {
-    printf("Usage: %s [--list] [FILTER]\n"
-           "  FILTER   run only the test suites whose name contains FILTER\n"
-           "  --list   print the names of the test suites and exit\n", argv0);
+    printf("Usage: %s [NAME]\n"
+           "  NAME   run only the test suite of this name or shell pattern\n"
+           "The names: ./manage.sh test --list\n", argv0);
 }
 
 int main(int argc, char **argv) {
@@ -113,14 +110,17 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return EXIT_SUCCESS;
-        } else if (strcmp(argv[i], "--list") == 0) {
-            g_test_list_only = 1;
         } else if (argv[i][0] == '-') {
             fprintf(stderr, "unknown option '%s'\n", argv[i]);
             usage(argv[0]);
             return EXIT_FAILURE;
         } else {
-            g_test_filter = argv[i];
+            char *colon = strchr(argv[i], ':');   /* SUITE:TEST */
+            if (colon) {
+                *colon = '\0';
+                setenv("TEST_SUBFILTER", colon + 1, 1);
+            }
+            setenv("TEST_FILTER", argv[i], 1);
         }
     }
 
@@ -130,15 +130,15 @@ int main(int argc, char **argv) {
     unsetenv("XDG_CONFIG_HOME");
     unsetenv("XDG_DATA_HOME");
     unsetenv("XDG_CACHE_HOME");
-    if (!g_test_list_only) setenv("HOME", TP("home"), 1);
+    setenv("HOME", TP("home"), 1);
 
-    if (!g_test_list_only)
-        printf("--- email-cli Unit Test Suite ---\n\n");
+    printf("--- email-cli Unit Test Suite ---\n\n");
 
     // Suppress mirror of ERROR logs to stderr during testing
     logger_set_stderr(0);
 
     RUN_TEST(test_fs_util);
+    RUN_TEST(test_run_test);
     RUN_TEST(test_config_store);
     RUN_TEST(test_logger);
     RUN_TEST(test_logger_double_init);
@@ -222,12 +222,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_config_load_account);
     RUN_TEST(test_config_migrate);
     RUN_TEST(test_manifest_dmarc_flags);
-
-    if (g_test_list_only) return EXIT_SUCCESS;
-    if (g_test_filter && g_tests_selected == 0) {
-        fprintf(stderr, "no test suite matches '%s'\n", g_test_filter);
-        return EXIT_FAILURE;
-    }
 
     printf("\n--- Test Results ---\n");
     printf("Tests Run:    %d\n", g_tests_run);

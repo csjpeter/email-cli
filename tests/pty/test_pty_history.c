@@ -17,6 +17,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -31,13 +32,7 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) \
-    do { \
-        if (!test_selected(#fn)) break; \
-        fprintf(stdout, "  %s...\n", #fn); \
-        fflush(stdout); \
-        fn(); \
-    } while (0)
+#include "run_test.h"
 
 #define ROWS 24
 #define COLS 80
@@ -197,7 +192,8 @@ static void test_hist_tui_recent(void) {
           "the 'not revertable' marker is bright yellow");
     CHECK(s, style_has(s, 3, 3, "plain"), "an unselected row is plain");
     pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 300);
+    PTY_AWAIT(s, (strcmp(pty_cell_text(s, 3, 0), ">") == 0) &&
+                 (style_has(s, 2, 66, "fg yellow") || style_has(s, 2, 66, "fg bright yellow")));
     CHECK(s, strcmp(pty_cell_text(s, 3, 0), ">") == 0, "Down moves the selection");
     CHECK(s, style_has(s, 2, 66, "fg yellow") || style_has(s, 2, 66, "fg bright yellow"),
           "the marker stays yellow on an unselected row");
@@ -214,10 +210,10 @@ static void test_hist_tui_help_empty(void) {
     if (!s) return;
     pty_send_str(s, "H");
     CHECK(s, pty_wait_for(s, "Recent changes", WAIT_MS) == 0, "the empty view opens");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, row_has(s, 1, "no recorded changes"));
     CHECK(s, row_has(s, 1, "no recorded changes"), "an empty history says so");
     pty_send_str(s, "?");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, find_row(s, "Revert") >= 0 || find_row(s, "Back") >= 0 || find_row(s, "Esc") >= 0);
     CHECK(s, find_row(s, "Revert") >= 0 || find_row(s, "Back") >= 0 || find_row(s, "Esc") >= 0,
           "? opens a help made from the key table");
     pty_send_key(s, PTY_KEY_ESC);
@@ -232,7 +228,7 @@ static void test_hist_tui_not_revertable(void) {
     ASSERT(s != NULL, "the recent changes open");
     if (!s) return;
     pty_send_key(s, PTY_KEY_ENTER);   /* on the permanent delete */
-    pty_settle(s, 400);
+    PTY_AWAIT(s, (row_has(s, 23, "step 2 is not revertable")) && (find_row(s, "[ Yes ]") < 0));
     CHECK(s, row_has(s, 23, "step 2 is not revertable"), "Enter shows the notice");
     CHECK(s, find_row(s, "[ Yes ]") < 0, "no confirmation is opened for it");
     pty_close(s);
@@ -244,18 +240,21 @@ static void test_hist_tui_confirm_default_no(void) {
     if (!s) return;
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, "-");
-    pty_settle(s, 400);
+    PTY_AWAIT(s, find_row(s, "Actions") >= 0 && find_row(s, "Revert - undo the selected step") >= 0);
     CHECK(s, find_row(s, "Actions") >= 0 && find_row(s, "Revert - undo the selected step") >= 0,
           ": opens the action menu with Revert");
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 400);
+    PTY_AWAIT(s, (find_row(s, "Revert step 1") >= 0) &&
+                 (find_row(s, "starred of mail INBOX/0000000000000001") >= 0 || find_row(s, "starred") >= 0) &&
+                 (find_row(s, "[ Yes ]") >= 0 && find_row(s, "[ No  ]") >= 0));
     int r = find_row(s, "Revert step 1");
     CHECK(s, r >= 0, "the confirmation names the step");
     CHECK(s, find_row(s, "starred of mail INBOX/0000000000000001") >= 0 || find_row(s, "starred") >= 0,
           "it names the thing");
     CHECK(s, find_row(s, "[ Yes ]") >= 0 && find_row(s, "[ No  ]") >= 0, "it offers Yes and No");
     pty_send_key(s, PTY_KEY_ENTER);   /* the default answer */
-    pty_settle(s, 400);
+    PTY_AWAIT(s, (find_row(s, "[ Yes ]") < 0) &&
+                 (row_has(s, 3, "flag") && row_has(s, 23, "") && find_row(s, "overtaken") < 0 && find_row(s, "reverted") < 0));
     CHECK(s, find_row(s, "[ Yes ]") < 0, "Enter (the default, No) closes the dialog");
     CHECK(s, row_has(s, 3, "flag") && row_has(s, 23, "") && find_row(s, "overtaken") < 0
              && find_row(s, "reverted") < 0, "nothing was reverted");
@@ -273,7 +272,7 @@ static void test_hist_tui_overtaken(void) {
     pty_send_key(s, PTY_KEY_ENTER);
     pty_settle(s, 400);
     pty_send_str(s, "y");
-    pty_settle(s, 600);
+    PTY_AWAIT(s, (row_has(s, 23, "was overtaken")) && (find_row(s, "reverts") < 0));
     CHECK(s, row_has(s, 23, "was overtaken"), "an overtaken step is refused in words");
     CHECK(s, find_row(s, "reverts") < 0, "no step was added");
     pty_close(s);
@@ -300,22 +299,23 @@ static void test_hist_tui_revert_and_revert_again(void) {
     CHECK(s, row_has(s, 2, "flag") && row_has(s, 2, "starr") && row_has(s, 2, "no"),
           "the star is recorded");
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 400);
+    PTY_AWAIT(s, find_row(s, "Revert step 1") >= 0);
     CHECK(s, find_row(s, "Revert step 1") >= 0, "Enter opens the confirmation");
     pty_send_str(s, "y");
     pty_wait_for(s, "reverts 1", WAIT_MS);
-    pty_settle(s, 300);
+    PTY_AWAIT(s, (row_has(s, 2, "reverts 1") && row_has(s, 2, "flag")) &&
+                 (row_has(s, 3, "flag") && !row_has(s, 3, "reverts")));
     CHECK(s, row_has(s, 2, "reverts 1") && row_has(s, 2, "flag"),
           "the revert is the newest step and names the step it reverts");
     CHECK(s, row_has(s, 3, "flag") && !row_has(s, 3, "reverts"), "the first step stays");
     pty_send_key(s, PTY_KEY_UP);      /* the selection stays on step 1 */
     pty_settle(s, 300);
     pty_send_key(s, PTY_KEY_ENTER);   /* the revert, on the first row */
-    pty_settle(s, 400);
+    PTY_AWAIT(s, find_row(s, "Revert step 2") >= 0);
     CHECK(s, find_row(s, "Revert step 2") >= 0, "the revert can be reverted");
     pty_send_str(s, "y");
     pty_wait_for(s, "reverts 2", WAIT_MS);
-    pty_settle(s, 300);
+    PTY_AWAIT(s, row_has(s, 2, "reverts 2"));
     CHECK(s, row_has(s, 2, "reverts 2"), "reverting the revert is a third step");
     pty_close(s);
 }
@@ -330,10 +330,10 @@ static void test_hist_tui_reader(void) {
     pty_send_str(s, "H");
     CHECK(s, pty_wait_for(s, "History of mail INBOX/", WAIT_MS) == 0,
           "H in the reader opens the history of this message");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !row_has(s, 1, "Object"));
     CHECK(s, !row_has(s, 1, "Object"), "the history of one object has no object column");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 400);
+    PTY_AWAIT(s, find_row(s, "History of mail") < 0);
     CHECK(s, find_row(s, "History of mail") < 0, "Esc returns to the message");
     pty_close(s);
 }
@@ -360,7 +360,11 @@ static void test_hist_cli_history_page(void) {
     ASSERT(s != NULL, "email-cli history runs");
     if (!s) return;
     CHECK(s, pty_wait_for(s, "not revertable", WAIT_MS) == 0, "the page is printed");
-    pty_settle(s, 300);
+    PTY_AWAIT(s, (find_row(s, "ID ") >= 0 && row_has(s, find_row(s, "ID "), "WHEN") && row_has(s, find_row(s, "ID "), "WHO") && row_has(s, find_row(s, "ID "), "WHAT")) &&
+                 (find_row(s, "ID ") >= 0 && (pty_cell_attr(s, find_row(s, "ID "), 0) & PTY_ATTR_BOLD)) &&
+                 (find_row(s, "delete") >= 0 && (pty_cell_attr(s, find_row(s, "delete"), 0) & PTY_ATTR_DIM)) &&
+                 (find_row(s, "flag") >= 0 && !(pty_cell_attr(s, find_row(s, "flag"), 0) & PTY_ATTR_DIM)) &&
+                 (find_row(s, "mail INBOX/0000000000000001: starr") >= 0 && find_row(s, "ed: no -> yes [revertable]") >= 0));
     int h = find_row(s, "ID ");
     CHECK(s, h >= 0 && row_has(s, h, "WHEN") && row_has(s, h, "WHO") && row_has(s, h, "WHAT"),
           "the header names the columns");
@@ -402,7 +406,7 @@ static void test_hist_cli_revert_page(void) {
     ASSERT(s != NULL, "history after the revert");
     if (!s) return;
     CHECK(s, pty_wait_for(s, "revert of 1", WAIT_MS) == 0, "the revert is a step of its own");
-    pty_settle(s, 300);   /* the older step is printed after the newer one */
+    PTY_AWAIT(s, find_row(s, "reverted by 2") >= 0);
     CHECK(s, find_row(s, "reverted by 2") >= 0, "the first step says it was reverted");
     pty_close(s);
 }

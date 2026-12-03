@@ -18,6 +18,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -32,13 +33,7 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) \
-    do { \
-        if (!test_selected(#fn)) break; \
-        fprintf(stdout, "  %s...\n", #fn); \
-        fflush(stdout); \
-        fn(); \
-    } while (0)
+#include "run_test.h"
 
 #define ROWS 24
 #define COLS 80
@@ -339,7 +334,7 @@ static void test_ck_resize(void) {
     typed(s, "x");
     pty_resize(s, 100, 30);
     pty_send_str(s, "y");
-    pty_settle(s, 600);
+    PTY_AWAIT(s, field_is(s, ROW_TO, "xy") && pty_row_contains(s, 29, "Esc cancel"));
     CHECK(s, field_is(s, ROW_TO, "xy") && pty_row_contains(s, 29, "Esc cancel"),
           "the dialog is redrawn with the status line on the new last row");
     pty_close(s);
@@ -518,7 +513,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     PtySession *s = at_dialog(3);
     ASSERT(s != NULL, "esc: opens");
     press(s, "Esc");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
     CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "Esc on an empty dialog leaves");
     pty_close(s);
@@ -536,7 +531,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     CHECK(s, pty_screen_contains(s, "New Message"), "n keeps the dialog");
     press(s, "Esc");
     press(s, "y");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
     CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "y discards and leaves");
     pty_close(s);
@@ -545,7 +540,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     ASSERT(s != NULL, "ctrl-c: opens");
     typed(s, "a@x.org");
     press(s, "^C");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
     CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "ctrl-c leaves without asking");
     pty_close(s);

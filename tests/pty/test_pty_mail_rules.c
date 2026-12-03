@@ -42,7 +42,7 @@
 int g_tests_run    = 0;
 int g_tests_failed = 0;
 
-#define RUN_TEST(fn) do { if (!test_selected(#fn)) break; printf("  %s...\n", #fn); fn(); } while(0)
+#include "run_test.h"
 
 /* ── Configuration ───────────────────────────────────────────────────── */
 

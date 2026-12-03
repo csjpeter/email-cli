@@ -4,6 +4,7 @@
 /* Per-process scratch directory of the C test suites, under build/. */
 #include "test_scratch.h"
 
+#include <fnmatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -379,6 +380,76 @@ int test_unused_port(void)
     return port;
 }
 
+int g_test_depth;
+int g_test_alarm_s = 900;
+int g_sub_selected;
+
+static timer_t g_ceiling;
+static pid_t g_ceiling_owner;
+
+void test_ceiling_stop(void)
+{
+    if (g_ceiling_owner == getpid()) timer_delete(g_ceiling);
+    g_ceiling_owner = 0;
+}
+
+void test_ceiling_start(int seconds)
+{
+    struct sigevent ev;
+    struct itimerspec its;
+    test_ceiling_stop();
+    memset(&ev, 0, sizeof ev);
+    memset(&its, 0, sizeof its);
+    ev.sigev_notify = SIGEV_SIGNAL;
+    ev.sigev_signo = SIGRTMIN;     /* default action: ends the process */
+    its.it_value.tv_sec = seconds;
+    if (timer_create(CLOCK_MONOTONIC, &ev, &g_ceiling) != 0 ||
+        timer_settime(g_ceiling, 0, &its, NULL) != 0) {
+        perror("test ceiling");
+        exit(1);
+    }
+    g_ceiling_owner = getpid();
+}
+
+int test_sub_selected(const char *name)
+{
+    const char *f = getenv("TEST_SUBFILTER");
+    if (!f || !f[0]) return 1;
+    if (fnmatch(f, name, 0) != 0) return 0;
+    g_sub_selected++;
+    return 1;
+}
+
+int test_wait_scale(void)
+{
+    const char *e = getenv("EMAIL_TEST_WAIT_SCALE");
+    int n = e ? atoi(e) : 1;
+    return n > 0 ? n : 1;
+}
+
+static int machine_is_quiet(void *arg)
+{
+    double *load = arg;
+    const char *path = getenv("EMAIL_TEST_LOADAVG");
+    FILE *f = fopen(path ? path : "/proc/loadavg", "r");
+    if (!f || fscanf(f, "%lf", load) != 1) *load = 0;   /* unknown passes */
+    if (f) fclose(f);
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    return *load <= (cores > 0 ? cores : 1) * 0.5;
+}
+
+int wait_for_quiet_machine(const char *why, int max_ms)
+{
+    double load = 0;
+    int quiet = machine_is_quiet(&load);
+    fprintf(stderr, "quiet-machine: before %s: load %.2f%s\n", why, load,
+            quiet ? "" : ", waiting");
+    if (!quiet) quiet = test_wait_until(machine_is_quiet, &load, max_ms) == 0;
+    fprintf(stderr, "quiet-machine: %s %s: load %.2f\n",
+            quiet ? "going on with" : "machine stayed busy before", why, load);
+    return quiet ? 0 : -1;
+}
+
 int test_selected(const char *name)
 {
     const char *f = getenv("TEST_FILTER");
@@ -388,7 +459,7 @@ int test_selected(const char *name)
         g_filter_owner = getpid();
         register_at_exit();
     }
-    if (!strstr(name, f)) return 0;
+    if (fnmatch(f, name, 0) != 0) return 0;
     g_filter_selected++;
     return 1;
 }

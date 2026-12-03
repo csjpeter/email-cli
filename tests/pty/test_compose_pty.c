@@ -10,6 +10,7 @@
  */
 
 #include "ptytest.h"
+#include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -59,13 +60,7 @@ static pid_t g_smtp_pid = -1;
 static int   g_smtp_port = 0;   /* picked by the kernel, published by the mock */
 static int   g_imap_port = 0;   /* nothing listens here: IMAP is not mocked */
 
-#define RUN_TEST(fn) \
-    do { \
-        if (!test_selected(#fn)) break; \
-        fprintf(stdout, "  %s...\n", #fn); \
-        fflush(stdout); \
-        fn(); \
-    } while(0)
+#include "run_test.h"
 
 /* ── Config helpers ──────────────────────────────────────────────────── */
 
@@ -183,7 +178,6 @@ static void test_help_compose(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help compose: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "To");
     ASSERT_SCREEN_CONTAINS(s, "Subject");
     pty_close(s);
@@ -194,7 +188,6 @@ static void test_help_send(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help send: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "--to");
     ASSERT_SCREEN_CONTAINS(s, "--subject");
     ASSERT_SCREEN_CONTAINS(s, "--body");
@@ -206,7 +199,6 @@ static void test_help_reply(void) {
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help reply: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "<uid>");
     pty_close(s);
 }
@@ -386,7 +378,6 @@ static void test_config_show(void) {
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "config show: opens");
     ASSERT_WAIT_FOR(s, "IMAP", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "testuser");
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_close(s);
@@ -400,7 +391,6 @@ static void test_config_help(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config help: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "imap");
     ASSERT_SCREEN_CONTAINS(s, "smtp");
     ASSERT_SCREEN_CONTAINS(s, "account");
@@ -415,7 +405,6 @@ static void test_config_imap_help(void) {
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config imap help: opens");
     ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
     ASSERT_SCREEN_CONTAINS(s, "imap");
     pty_close(s);
 }
@@ -481,7 +470,7 @@ static void test_password_masked_echo(void) {
     PtySession *s = open_password_prompt();
     ASSERT(s != NULL, "password masked: prompt reached");
     pty_send_str(s, "newsecret");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "*********")) && (!pty_screen_contains(s, "newsecret")));
     ASSERT_SCREEN_CONTAINS(s, "*********");
     ASSERT_SCREEN_NOT_CONTAINS(s, "newsecret");
     pty_send_key(s, PTY_KEY_ENTER);
@@ -560,7 +549,7 @@ static void test_password_ctrl_c_cancels(void) {
     pty_settle(s, SETTLE_MS);
     pty_send_key(s, PTY_KEY_CTRL_C);
     ASSERT_WAIT_FOR(s, "Cancelled", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "Check logs"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Check logs");
     pty_close(s);
 
@@ -583,7 +572,7 @@ static void test_password_typeahead_discarded(void) {
     /* Everything at once: host, username, and a password behind them. */
     pty_send_str(s, "\r\rtypedahead\r");
     ASSERT_WAIT_FOR(s, "IMAP Password", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, !pty_screen_contains(s, "**********"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "**********");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "password unchanged", WAIT_MS);
@@ -603,12 +592,13 @@ static void test_config_password_only(void) {
     ASSERT(s != NULL, "config password: opens");
     ASSERT_WAIT_FOR(s, "Password for testuser", WAIT_MS);
     ASSERT_WAIT_FOR(s, "New password", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (!pty_screen_contains(s, "IMAP Host")) &&
+                 (!pty_screen_contains(s, "Default Folder")));
     /* The whole point: none of the other fields are in the way. */
     ASSERT_SCREEN_NOT_CONTAINS(s, "IMAP Host");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Default Folder");
     pty_send_str(s, "onlypass1");
-    pty_settle(s, SETTLE_MS);
+    PTY_AWAIT(s, (pty_screen_contains(s, "*********")) && (!pty_screen_contains(s, "onlypass1")));
     ASSERT_SCREEN_CONTAINS(s, "*********");
     ASSERT_SCREEN_NOT_CONTAINS(s, "onlypass1");
     pty_send_key(s, PTY_KEY_ENTER);

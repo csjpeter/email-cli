@@ -80,6 +80,8 @@ project_test(functional run_private_names SCRIPT functional/run_private_names.sh
 project_test(functional run_source_header SCRIPT functional/run_source_header.sh)
 project_test(functional run_timing SCRIPT functional/run_timing.sh)
 project_test(functional run_queue SCRIPT functional/run_queue.sh)
+project_test(functional run_test_names SCRIPT functional/run_test_names.sh)
+project_test(functional run_wait_audit SCRIPT functional/run_wait_audit.sh)
 project_test(functional run_version SCRIPT functional/run_version.sh)
 project_test(functional run_declared SCRIPT functional/run_declared.sh)
 project_test(functional run_testenv SCRIPT functional/run_testenv.sh)

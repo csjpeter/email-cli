@@ -190,7 +190,7 @@ ensure_workspace_libs() {
            return 1 ;;
     esac
     [ "$WORKSPACE_LIBS" = system ] && return 0
-    local paths path name pin have tag
+    local paths path name pc pin have tag
     if [ ! -f .gitmodules ]; then
         echo "ERROR: no .gitmodules: cannot fetch the bundled libraries;" \
              "install the -dev packages and use WORKSPACE_LIBS=system." >&2
@@ -200,7 +200,10 @@ ensure_workspace_libs() {
     for path in $paths; do
         name=$(basename "$path")
         # auto: an installed package wins, the submodule is not needed.
-        if [ "$WORKSPACE_LIBS" = auto ] && pkg-config --exists "$name"; then
+        # libtuikit's pkg-config name carries the series.
+        pc=$name
+        [ "$name" = libtuikit ] && pc=tuikit-0.3
+        if [ "$WORKSPACE_LIBS" = auto ] && pkg-config --exists "$pc"; then
             continue
         fi
         pin=$(git ls-files -s -- "$path" | awk '{print $2}')

@@ -91,7 +91,9 @@ before the action (a key that changes nothing), `PTY_AWAIT_REDRAW` waits for
 the program's next output first.  With `PTY_AWAIT_TRACE=1` the waits that were
 over before they began, ran out or saw no output are named.  A burst of keys
 with no visible effect is closed by a key that has one (open and close the help).
-The remaining `pty_settle` calls are counted in `tests/wait-allow.txt`.
+The remaining duration waits are listed in `tests/wait-allow.txt`, per file and
+function, each line with its reason; `run_wait_audit.sh` refuses a new one and a
+line without a reason.
 
 ## Unit Tests (`tests/unit/`)
 

@@ -1,26 +1,379 @@
-# FILE COUNT: the duration waits left in the test code (run_wait_audit.sh).
-tests/common/pty_editor.h 2
-tests/common/testenv.sh 1
-tests/functional/run_functional.sh 1
-tests/functional/run_queue.sh 4
-tests/integration/dovecot_env.sh 2
-tests/integration/smtp_delivery.sh 2
-tests/integration/smtp_server_setup.sh 1
-tests/pty/menu_keys.h 1
-tests/pty/notice_wait.h 1
-tests/pty/test_compose_pty.c 6
-tests/pty/test_input_line_pty.c 8
-tests/pty/test_pty_attachment.c 26
-tests/pty/test_pty_compose_dialog.c 78
-tests/pty/test_pty_compose_keys.c 7
-tests/pty/test_pty_gmail_tui.c 115
-tests/pty/test_pty_help_keys.c 12
-tests/pty/test_pty_history.c 11
-tests/pty/test_pty_review_keys.c 19
-tests/pty/test_pty_rules_keys.c 42
-tests/pty/test_pty_screens.c 122
-tests/pty/test_pty_send_local.c 13
-tests/pty/test_pty_views.c 261
-tests/unit/pty_stdio.h 2
-tests/unit/test_email_client.c 1
-tests/unit/test_fault_injection.c 1
+# FILE FUNCTION COUNT REASON: the duration waits left in the test code, per
+# function, each line with its reason (run_wait_audit.sh).  FUNCTION is the last
+# definition or #define before the wait, "-" at the start of a file.
+tests/common/pty_editor.h pty_editor_type_and_leave 2 paces the keys: no screen read directly follows; left for the next review
+tests/common/testenv.sh testenv_create 1 poll step of a bounded wait for the container's network
+tests/functional/run_functional.sh f113_request 1 back-off of a bounded retry; every try is a new request
+tests/functional/run_queue.sh result_write 4 stand: models the work of a queue item, nothing is waited for
+tests/integration/dovecot_env.sh dovecot_env_start 1 poll step of a bounded wait for the Dovecot process
+tests/integration/dovecot_env.sh dovecot_env_stop 1 poll step of a bounded wait for the Dovecot process
+tests/integration/smtp_delivery.sh mkcfg 2 poll step of a bounded wait for the delivered mail
+tests/integration/smtp_server_setup.sh - 1 poll step of a bounded wait for the SMTP port
+tests/pty/menu_keys.h ASSERT_MENU_LETTERS 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/notice_wait.h ASSERT_NOTICE 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c REVIEW_SEND 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c REVIEW_UNATTACH 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c open_password_prompt 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c test_password_backspace 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c test_password_ctrl_c_cancels 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_compose_pty.c test_send_no_smtp_config 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_arrow_keys_move_cursor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_backspace_deletes_char 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_slash_enters_subdirectory 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_suffix_preserved 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_utf8_backspace_deletes_code_point 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_input_line_pty.c test_utf8_insert_in_middle 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c REVIEW_SEND 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c REVIEW_UNATTACH 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c nav_to_attach_field 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_attach_field_max_attachments 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_attach_multiple_files 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_attach_shift_tab_back_to_subject 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_attach_shown_in_review 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_attach_tab_completion_cycles 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_a_opens_attach_picker 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_d_removes_attachment 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_e_applies_changes 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_help_and_pick_attachment 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_picker_errors 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_picker_max_attachments 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_picker_several 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_picker_tab_and_backspace 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c test_review_reply_uses_review_screen 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_attachment.c tui_open_to_inbox 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c REVIEW_SEND 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c REVIEW_UNATTACH 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c open_body_editor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c smtp_prompt_reach 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_case_insensitive 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_display_name_match 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_down_highlights_second 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_dropdown_appears 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_enter_selects 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_esc_dismisses_keeps_text 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_filters_realtime 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_no_match_no_dropdown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_single_char_no_dropdown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_autocomplete_tab_selects_and_advances 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_bcc_not_in_message_headers 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_body_editor_reopen_restores 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_body_editor_resize_and_too_small 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_body_editor_resume_declined 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_cc_in_smtp_envelope 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_backspace_removes_address 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_bcc_written_to_tempfile 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_caret_editing 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_cc_written_to_tempfile 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_ctrl_c_does_not_ask 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_empty_subject_warning 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_empty_subject_y_opens_editor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_empty_to_error 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_esc_asks_before_discarding 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_esc_cancels 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_folder_esc_returns_to_folders 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_folder_fill_opens_editor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_multiple_to_addresses 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_opens_editor_with_to 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_shift_tab_reverse 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_tab_full_cycle 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_compose_dialog.c test_compose_tab_to_cc 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_compose_to_field_accepts_email 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_contacts_from_manifest_appear 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_contacts_tsv_created_on_first_query 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forward_autocomplete_works 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forward_body_has_original 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forward_empty_to_error 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forward_fill_to_opens_editor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forward_to_field_empty 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_forwarded_message_shows_forwarded_marker 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_multiple_cc_semicolon_separated 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reader_reply_all_opens_compose 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reader_reply_opens_compose 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_replied_message_shows_answered_marker 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reply_all_send 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reply_can_add_cc 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reply_editor_opens_with_quoted_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reply_esc_cancels 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_reply_send_saves_to_sent 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_send_removes_draft 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_smtp_prompt_wizard_abandoned 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c test_smtp_prompt_wizard_saves 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c tui_open_to_folders 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_dialog.c tui_open_to_inbox 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_keys.c at_dialog 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_keys.c press 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_compose_keys.c typed 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c gk_dialog_and_back 2 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c gk_menu_close 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c gk_menu_lists 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c gk_open 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c gm_menu_letter 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c gm_menu_pick 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c lb_open 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c navigate_labels_to_archive 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c navigate_to_inbox 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c navigate_to_trash 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c open_accounts 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c open_label_browser 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_D_permanent_delete_in_trash_view 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_D_queues_trash_for_sync 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_D_row_red_fg 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_D_then_d_shows_yellow 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_a_in_archive_no_strikethrough 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_a_queues_archive_for_sync 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_a_row_yellow_fg 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_archive_message_in_archive_view 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_archive_removes_from_inbox 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_d_key_row_gone_after_refresh 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_d_row_yellow_fg 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_delete_in_trash_asks_for_good 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_feedback_D_trash 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_a_archive 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_a_noop 4 3x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_d_label_removed 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_d_undo 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_f_star 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_n_read 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_t_label_added 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_feedback_u_restore 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_gk_back_keys 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_gk_empty_views 2 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart; 1x paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_gk_filter 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_gk_menu_by_view 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_gk_trash_view 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_gk_unbound_keys 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_keys_label_delete_asks 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_keys_reader 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_label_browser_delete_failure_is_shown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_label_browser_delete_label_uses_id 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_label_picker_unarchive 7 6x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_label_picker_unarchive_green_fg 5 4x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_label_picker_untrash_green_fg 4 3x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_labels_up_at_top_is_noop 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_lb_back_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_lb_menu 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_lb_unbound_keys 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_lp_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_lp_reader 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_menu_keys_accounts 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_menu_keys_gmail_list 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_menu_keys_gmail_reader 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_menu_keys_labels 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_gmail_tui.c test_u_key_row_gone_after_refresh 4 3x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_gmail_tui.c test_u_key_row_has_strikethrough 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_accounts 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_folders 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_form 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_list 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_reader 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c at_rules 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_help_keys.c press 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c at_list 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c at_recent 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c star_then_history 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c test_hist_tui_help_empty 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c test_hist_tui_overtaken 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c test_hist_tui_reader 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_history.c test_hist_tui_revert_and_revert_again 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c discard 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c editor 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c inbox 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c review 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_ed_ctrl_c 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_ed_resize 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_a_attach_prompt 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_a_tab_completes 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_colon_menu 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_menu_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_send_asks_and_declines 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_send_yes 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_review_keys.c test_rv_unbound_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c at_rules 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c press 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_form_edit_existing 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_form_help_and_clash 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_form_long_term 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_form_new_rule 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_form_text_view 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_overview_columns_and_counts 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_preview_apply_undo 10 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_rules_keys.c test_rk_reader_rules_and_why 9 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_screens.c GVIEW 15 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c SAMEVIEW 20 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_accounts 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_attach_reader 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_compose_form 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_empty_folder 3 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_error 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_folders 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_gmail_labels 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_list 2 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_list_help 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_reader 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_rules 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c at_subject 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c compose_type_path 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c compose_type_to 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c editor_typed 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c gmail_add_work_label 8 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c gmail_open_entry 2 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c menu_row 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c test_screen_att_save_prompt 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c test_screen_review_attach_ask 48 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c to_editor 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c to_review 1 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c to_review_full 4 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_screens.c wizard_answers 3 screen snapshot: the screen must be drawn before the next key or the comparison; no single condition marks that
+tests/pty/test_pty_send_local.c REVIEW_SEND 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_send_local.c REVIEW_UNATTACH 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_send_local.c test_failed_send_saves_to_drafts 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_send_local.c test_pending_queue_survives_restart 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_send_local.c test_successful_send_saves_locally 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_send_local.c test_sync_uploads_pending_and_clears_queue 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_send_local.c tui_open_to_folders 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_send_local.c tui_open_to_inbox 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c accounts_paging_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c fk_open_closed_wait 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c fk_open_wait 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c folders_goto_inbox 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_back_body 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_body_search_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_dialog_and_back 2 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c lk_filter_nomatch_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_help_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_open 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_open_empty 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_range_body 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c lk_refresh_rules_body 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c lk_unbound_body 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c menu_pick 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c open_folder_browser 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c open_picker_n 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c open_reader_n 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c open_show_view 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c rk_open 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_a_one_attachment 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_accounts_keys_no_account 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_accounts_screen_wizards_can_be_abandoned 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_bk_quit_after_server_dropped 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_colon_is_unbound 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_delete_offline_queues_move 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_embed_show_esc_is_cancel 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_embed_show_json_line 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_embed_show_q_exits 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_fk_help 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_fk_tree_open_close 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_fk_unbound_keys 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_folder_create 2 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_folder_delete_asks 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_folder_delete_needs_a_folder 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_folder_tree_wide_characters_one_row_each 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_gmail_labels_backspace 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_empty_folder 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_empty_folder_cron 6 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_back_to_list 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_content 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_esc_quit 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_flat_navigate_up 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_flat_parent_openable 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_nav 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_select 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_statusbar 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_folders_toggle 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_list_ctrl_c_quits_at_once 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_list_esc_quit 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_list_flags 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_list_nav 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_list_q_goes_back 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_arrow_scroll 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_backspace 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_content 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_esc_exits 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_pgdn 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_q_to_list 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_search_finds 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_search_no_match 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_search_then_unread_keys 5 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_separator 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_source_toggle 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_statusbar 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_uid_in_header 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_interactive_show_url_rendered 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_keys_action_menu 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_keys_delete_dialog 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_keys_old_letters_unbound 2 1x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_keys_registry_routine 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_keys_sync_asks 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_menu_keys_folders 3 2x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart; 1x paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_menu_keys_list_imap 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_menu_keys_reader 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_pending_flags_offline_queue 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_picker_back_keys 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_picker_navigation 2 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_resize_below_minimum_shows_notice 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_resize_keeps_selection 3 1x paces the keys: no screen read directly follows; left for the next review; 2x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_resize_on_every_screen 2 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_rk_back_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_rk_delete 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_rk_search 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_rk_short_message 1 screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_rk_unbound_keys 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_ro_save_attachment 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_long_file_line_wraps 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_save_all_cancel 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_save_all_confirm 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_save_chooser_browse 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_save_input_line_cursor 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_show_save_single 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_show_save_tab_completion 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_status_answered_marker_shown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_status_forwarded_marker_shown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_status_junk_marker_shown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_status_phishing_marker_shown 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_backspace_from_list 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_backspace_ignored 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_cursor_restored 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_delete_declined 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_delete_key 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_esc_quit 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_help_panel 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_imap_edit_key 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_new_key 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_accounts_q_quit 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_folder_browser_search 6 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_folder_cursor_persisted 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_folders_help_panel 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_function_and_modified_keys_do_nothing 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_help_panel_question_mark 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_bulk_cancel 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_bulk_cursor_row 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_bulk_delete_confirm 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_bulk_star_marked 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_compose_key 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_date_filter 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_esc_clears_marks 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_esc_quit 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_help_panel 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_reply_key 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_search_filter 6 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_list_sync_and_refresh 3 2x paces the keys: no screen read directly follows; left for the next review; 1x screen read follows: a key that changes nothing, a walk to a row or a snapshot; no condition tells it apart
+tests/pty/test_pty_views.c test_tui_rules_editor_empty_message 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_rules_editor_lists_rules 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_rules_editor_opens 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_rules_editor_q_closes 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_show_esc_exits 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_tui_show_help_panel 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_unread_count_refreshes_after_mark 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_answered_list_shows_messages 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_enter_opens_reader 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_flagged_shows_messages 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_forwarded_list_shows_messages 3 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_junk_list_shows_messages 4 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_n_marks_message_read 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_unread_count_from_manifests 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c test_virtual_unread_list_shows_messages 2 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c tui_open_to_list_size 1 paces the keys: no screen read directly follows; left for the next review
+tests/pty/test_pty_views.c wk_open_wizard 1 paces the keys: no screen read directly follows; left for the next review
+tests/unit/pty_stdio.h pty_stdio_begin 2 stand: a typist that pauses, or never answers
+tests/unit/test_email_client.c ec_imap_child 1 stand: a server that greets late
+tests/unit/test_fault_injection.c fi_sleep_ms 1 stand: the delay the injected fault asks for

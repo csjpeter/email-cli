@@ -101,8 +101,8 @@ domain service, screens).
 (libemail-client's static form, OpenSSL, libtuikit, the C library): one binary
 copied to another Linux distribution runs with nothing installed beside it
 (`tests/functional/run_static_binaries.sh` runs it in an empty root).  The
-library is built in both forms from the same objects: `libemail-client.so.0`
-for other programs and `libemail-client.a` in `-dev`.  What a static binary
+library is built in both forms from the same objects: `libemail-client.so.0.8`
+(the series, `cmake/client_series.cmake`) for other programs and `libemail-client.a` in `-dev`.  What a static binary
 needs from the system: `/etc/hosts` and `/etc/resolv.conf` (glibc 2.34+ has the
 `files` and `dns` resolvers built in), and a CA bundle, found at the usual
 distribution paths or named by `SSL_CERT_FILE`.  Character sets: the common

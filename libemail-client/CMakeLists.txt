@@ -9,9 +9,12 @@
 # library needs no terminal toolkit and reads no configuration file.
 set(EMC_SRC ${CMAKE_SOURCE_DIR}/libemail/src)
 
-# The ABI version, independent of the package version: it moves only when the
-# interface breaks (packaging policy, "Which number moves").
-set(EMAIL_CLIENT_SOVERSION 0)
+# The series (EMAIL-328): the SONAME and the package names carry it, major.minor
+# while the major is 0, else the major.  A break moves it (and gives a new
+# SONAME and package name); the third and fourth numbers never do.
+include(${CMAKE_SOURCE_DIR}/cmake/client_series.cmake)
+email_client_series("${PROJECT_VERSION}" EMAIL_CLIENT_SERIES)
+set(EMAIL_CLIENT_SERIES "${EMAIL_CLIENT_SERIES}" PARENT_SCOPE)
 
 add_library(email-client-objects OBJECT
     src/email_client.c
@@ -64,8 +67,8 @@ target_link_libraries(email-client-objects PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 add_library(email-client SHARED $<TARGET_OBJECTS:email-client-objects>)
 set_target_properties(email-client PROPERTIES
     OUTPUT_NAME email-client
-    VERSION     ${EMAIL_CLIENT_SOVERSION}.0.0
-    SOVERSION   ${EMAIL_CLIENT_SOVERSION})
+    VERSION     ${EMAIL_CLI_PACKAGE_VERSION}
+    SOVERSION   ${EMAIL_CLIENT_SERIES})
 target_include_directories(email-client PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(email-client PRIVATE OpenSSL::SSL OpenSSL::Crypto)
@@ -98,18 +101,51 @@ if(_emc_rc EQUAL 0 AND EMC_MULTIARCH)
 else()
     set(EMC_LIBDIR lib)
 endif()
-# pkg-config file of the -dev package.
+# Everything of the -dev package carries the series in its path, so that two
+# series install side by side: headers, the linker name and the static form in
+# directories of their own, pkg-config and CMake package named after it.
+set(EMC_INCDIR   include/email-client${EMAIL_CLIENT_SERIES})
+set(EMC_DEVLIBDIR ${EMC_LIBDIR}/email-client${EMAIL_CLIENT_SERIES})
+set(EMC_CMAKEDIR ${EMC_LIBDIR}/cmake/email-client-${EMAIL_CLIENT_SERIES})
+set(EMC_PC email-client-${EMAIL_CLIENT_SERIES})
+set(EMC_SONAME libemail-client.so.${EMAIL_CLIENT_SERIES})
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/libemail-client.pc.in
-               ${CMAKE_BINARY_DIR}/libemail-client.pc @ONLY)
+               ${CMAKE_BINARY_DIR}/${EMC_PC}.pc @ONLY)
+
+# The CMake package: find_package(email-client 0.8).  Paths are relative to the
+# config file, so an unpacked tree works too.
+include(CMakePackageConfigHelpers)
+file(RELATIVE_PATH EMC_CMAKE_TO_PREFIX /p/${EMC_CMAKEDIR} /p)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/email-clientConfig.cmake.in
+               ${CMAKE_BINARY_DIR}/email-clientConfig.cmake @ONLY)
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(_emc_compat SameMinorVersion)
+else()
+    set(_emc_compat SameMajorVersion)
+endif()
+write_basic_package_version_file(
+    ${CMAKE_BINARY_DIR}/email-clientConfigVersion.cmake
+    VERSION ${EMAIL_CLI_PACKAGE_VERSION}
+    COMPATIBILITY ${_emc_compat})
 
 install(TARGETS email-client
         LIBRARY DESTINATION ${EMC_LIBDIR}
                 COMPONENT runtime
-                NAMELINK_COMPONENT dev)
+                NAMELINK_SKIP)
+# The linker name, in the series directory: -L of that directory finds it, and
+# the program records the SONAME.
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/devlink)
+file(CREATE_LINK ../${EMC_SONAME} ${CMAKE_BINARY_DIR}/devlink/libemail-client.so SYMBOLIC)
+install(FILES ${CMAKE_BINARY_DIR}/devlink/libemail-client.so
+        DESTINATION ${EMC_DEVLIBDIR} COMPONENT dev)
 install(TARGETS email-client-static
-        ARCHIVE DESTINATION ${EMC_LIBDIR}
+        ARCHIVE DESTINATION ${EMC_DEVLIBDIR}
                 COMPONENT dev)
 install(FILES include/email-client.h
-        DESTINATION include COMPONENT dev)
-install(FILES ${CMAKE_BINARY_DIR}/libemail-client.pc
+        DESTINATION ${EMC_INCDIR} COMPONENT dev)
+install(FILES ${CMAKE_BINARY_DIR}/${EMC_PC}.pc
         DESTINATION ${EMC_LIBDIR}/pkgconfig COMPONENT dev)
+install(FILES ${CMAKE_BINARY_DIR}/email-clientConfig.cmake
+              ${CMAKE_BINARY_DIR}/email-clientConfigVersion.cmake
+        DESTINATION ${EMC_CMAKEDIR} COMPONENT dev)

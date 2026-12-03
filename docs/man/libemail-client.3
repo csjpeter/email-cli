@@ -1,4 +1,4 @@
-.TH LIBEMAIL\-CLIENT 3 "" "email-cli" "Library Functions"
+.TH LIBEMAIL\-CLIENT @EMC_MAN_SECTION@ "" "email-cli" "Library Functions"
 .SH NAME
 libemail\-client \- send and read mail through IMAP, SMTP or the Gmail API
 .SH SYNOPSIS
@@ -18,7 +18,9 @@ libemail\-client \- send and read mail through IMAP, SMTP or the Gmail API
 .B                              const char *id, char **raw);
 .B void emc_close(emc_client *c);
 .sp
-cc ... $(pkg-config --cflags --libs libemail-client)
+cc ... $(pkg-config --cflags --libs email\-client\-@EMAIL_CLIENT_SERIES@)
+.br
+find_package(email\-client @EMAIL_CLIENT_SERIES@ REQUIRED)   # CMake: email\-client::email\-client
 .fi
 .SH DESCRIPTION
 .B libemail\-client

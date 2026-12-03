@@ -4,7 +4,7 @@
 # Top-level CMake build: options, shared flags and the sub-projects of email-cli.
 
 cmake_minimum_required(VERSION 3.20)
-project(email-cli VERSION 0.8.3 LANGUAGES C)
+project(email-cli VERSION 0.8.4 LANGUAGES C)
 
 # Version: project() version plus the total commit count (EMAIL-229).  Tags take
 # no part in it; manage.sh package tags the built commit with this version.
@@ -75,8 +75,13 @@ add_custom_target(test-tls-certs DEPENDS ${TEST_CERT} ${TEST_KEY})
 include(cmake/workspace_libs.cmake)
 # The programs are fully static (EMAIL-103), so the installed package is used
 # through its static flavour too: no run-time dependency on libtuikit either way.
+# libtuikit of the series 0.3 (libtuikit0.3-dev, EMAIL-329).  The call with the
+# literal version is also what tells the agent container which series to install.
+if(WORKSPACE_LIBS STREQUAL "system")
+    find_package(tuikit 0.3 CONFIG REQUIRED)
+endif()
 workspace_lib(libtuikit tuikit deps/libtuikit tuikit::tuikit_static tuikit::tuikit_static
-              EMAIL_TUIKIT_LIB)
+              EMAIL_TUIKIT_LIB 0.3)
 workspace_lib(libptytest ptytest deps/libptytest ptytest::ptytest ptytest::ptytest_static
               EMAIL_PTYTEST_LIB)
 if(EMAIL_TUIKIT_LIB_WAY STREQUAL "bundled")

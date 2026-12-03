@@ -25,12 +25,14 @@ out=$(cmake -S "$ROOT" -B "$SYS" -DWORKSPACE_LIBS=bogus 2>&1); rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q "use bundled" && ok "1.1 an unknown way is refused with the choices" || bad "1.1 (rc=$rc) $out"
 
 # 2. System way: configure, build, run the unit tests.
-if ! pkg-config --exists libtuikit libptytest; then
-    bad "2.0 the -dev packages libtuikit-dev and libptytest-dev are not installed"
+if ! pkg-config --exists tuikit-0.3 libptytest; then
+    bad "2.0 the -dev packages libtuikit0.3-dev and libptytest-dev are not installed"
 else
     out=$(cmake -S "$ROOT" -B "$SYS" -DCMAKE_BUILD_TYPE=Release -DWORKSPACE_LIBS=system 2>&1); rc=$?
     [ "$rc" -eq 0 ] && ok "2.1 system way configures" || { bad "2.1 configure rc=$rc"; echo "$out" | tail -8; }
     echo "$out" | grep -q 'libtuikit: system' && ok "2.2 libtuikit comes from the system" || bad "2.2 no 'libtuikit: system'"
+    grep -q '^tuikit_DIR:.*/tuikit-0\.3$' "$SYS/CMakeCache.txt" \
+        && ok "2.2b the system libtuikit is the series 0.3" || bad "2.2b $(grep '^tuikit_DIR' "$SYS/CMakeCache.txt")"
     echo "$out" | grep -q 'libptytest: system' && ok "2.3 libptytest comes from the system" || bad "2.3 no 'libptytest: system'"
     out=$(cmake --build "$SYS" --target email-tui email-cli tests-unit -- -j"$(nproc)" 2>&1); rc=$?
     [ "$rc" -eq 0 ] && ok "2.4 system way builds" || { bad "2.4 build rc=$rc"; echo "$out" | tail -15; }
@@ -54,6 +56,9 @@ fi
 #    static link); the cache says so.
 grep -q '^WORKSPACE_LIBS:STRING=bundled$' "$ROOT/build/CMakeCache.txt" \
     && ok "3.1 the main build is bundled" || bad "3.1 build/CMakeCache.txt: $(grep '^WORKSPACE_LIBS' "$ROOT/build/CMakeCache.txt")"
+
+grep -q '^project(libtuikit VERSION 0\.3\.' "$ROOT/deps/libtuikit/CMakeLists.txt" \
+    && ok "3.2 the bundled libtuikit is the series 0.3" || bad "3.2 $(grep '^project' "$ROOT/deps/libtuikit/CMakeLists.txt")"
 
 # 4. manage.sh and the submodules, in a scratch project under build/.
 P="$ROOT/build/$SCR/proj"; L="$ROOT/build/$SCR/libx"

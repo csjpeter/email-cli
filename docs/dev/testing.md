@@ -245,6 +245,10 @@ hand-written or exact versions), man pages and changelog are gzipped, the
 copyright file is installed, every directory is 0755 although the build runs
 under `umask 002`, and a `lintian` finding (a stub first on `PATH`) makes
 `package deb` exit non-zero with `build/packages/` empty.
+It also checks libemail-client's series (EMAIL-328): the SONAME and package
+names carry major.minor (`cmake/client_series.cmake`), every `-dev` path
+carries it, `shlibs` asks for a minimum, the old names are not built, and a
+CMake consumer builds against `find_package(email-client <series>)`.
 
 Run via `./tests/functional/run_functional.sh`. The script:
 1. Compiles and starts the mock server in background.

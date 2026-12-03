@@ -69,12 +69,22 @@ done
 # 1d. libemail-client (EMAIL-101): the same build ships the shared library and
 # its development files as two more packages, each lintian-clean (checked by
 # `package deb`), with dependencies that only look upward.
-rt=$(ls "$PKG"/libemail-client0_*_amd64.deb 2>&1 | head -1)
-dev=$(ls "$PKG"/libemail-client-dev_*_amd64.deb 2>&1 | head -1)
-[ -f "$rt" ] && ok "1.17 libemail-client0 is built" || bad "1.17 no runtime package: $rt"
-[ -f "$dev" ] && ok "1.18 libemail-client-dev is built" || bad "1.18 no dev package: $dev"
+# EMAIL-328: the SONAME and the package names carry the series (major.minor
+# while the major is 0).
+pv=$(sed -n 's/^project(email-cli VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")
+series=$(cmake -DPROJECT_VERSION="$pv" -P "$ROOT/cmake/client_series.cmake")
+want=${pv%.*}; case "$pv" in 0.*) ;; *) want=${pv%%.*} ;; esac
+[ "$series" = "$want" ] && ok "1.29 the series of $pv is $series" || bad "1.29 series '$series', want '$want'"
+got=$(for v in 0.8.3 0.8.9.5 0.9.0 1.2.3 2.0.0; do cmake -DPROJECT_VERSION=$v -P "$ROOT/cmake/client_series.cmake"; done | tr '\n' ' ')
+[ "$got" = "0.8 0.8 0.9 1 2 " ] && ok "1.30 only a break place moves the series" || bad "1.30 series rule gave: $got"
+rt=$(ls "$PKG"/libemail-client${series}_*_amd64.deb 2>&1 | head -1)
+dev=$(ls "$PKG"/libemail-client${series}-dev_*_amd64.deb 2>&1 | head -1)
+old=$(find "$PKG" -maxdepth 1 \( -name 'libemail-client0_*' -o -name 'libemail-client-dev_*' \))
+[ -z "$old" ] && ok "1.31 the old package names are not built" || bad "1.31 old names built: $old"
+[ -f "$rt" ] && ok "1.17 libemail-client$series is built" || bad "1.17 no runtime package: $rt"
+[ -f "$dev" ] && ok "1.18 libemail-client$series-dev is built" || bad "1.18 no dev package: $dev"
 if [ -f "$rt" ] && [ -f "$dev" ]; then
-    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client0 (= $(dpkg-deb -f "$rt" Version))" ] \
+    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client$series (= $(dpkg-deb -f "$rt" Version))" ] \
         && ok "1.19 -dev depends exactly on the runtime package of the same build" \
         || bad "1.19 -dev Depends: $(dpkg-deb -f "$dev" Depends)"
     rtdeps=$(dpkg-deb -f "$rt" Depends)
@@ -82,31 +92,50 @@ if [ -f "$rt" ] && [ -f "$dev" ]; then
     lib="$ROOT/build/package-policy-lib-$$"
     mkdir -p "$lib" && dpkg-deb -x "$rt" "$lib" && dpkg-deb -x "$dev" "$lib" && dpkg-deb -e "$rt" "$lib/ctl" \
         || bad "1.21 cannot unpack the library packages"
-    grep -q '^libemail-client 0 libemail-client0 (>= ' "$lib/ctl/shlibs" \
+    grep -qx "libemail-client $series libemail-client$series (>= $(dpkg-deb -f "$rt" Version))" "$lib/ctl/shlibs" \
         && ok "1.21 shlibs asks for at least the version" || bad "1.21 shlibs: $(cat "$lib/ctl/shlibs")"
     [ -f "$lib/ctl/triggers" ] && [ ! -e "$lib/ctl/postinst" ] \
         && ok "1.22 ldconfig by trigger, not by maintainer script" || bad "1.22 ldconfig handling"
-    so=$(ls "$lib"/usr/lib/*/libemail-client.so.0.0.0 2>&1 | head -1)
+    so=$(ls "$lib"/usr/lib/*/libemail-client.so.$(dpkg-deb -f "$rt" Version) 2>&1 | head -1)
+    soname=$(readelf -d "$so" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')
+    [ "$soname" = "libemail-client.so.$series" ] && [ -L "$(dirname "$so")/$soname" ] \
+        && ok "1.32 SONAME is $soname, real file ${so##*/}" || bad "1.32 SONAME '$soname' of $so"
     exported=$(nm -D --defined-only "$so" | awk '$2 ~ /^[TDB]$/ {print $3}' | grep -v -E '^(_init|_fini|__bss_start|_edata|_end)$' | sort -u)
     [ -n "$exported" ] && [ -z "$(echo "$exported" | grep -v '^emc_')" ] \
         && ok "1.23 only emc_* symbols are exported" || bad "1.23 exported: $exported"
     needed=$(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u)
     extra=$(echo "$needed" | grep -v -E '^(libc\.so\.6|libm\.so\.6|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|libssl\.so\.3|libcrypto\.so\.3)$')
     [ -z "$extra" ] && ok "1.24 the library needs only libc (and its loader) and OpenSSL (no libcurl)" || bad "1.24 extra: $extra"
-    # A program written against the installed header links and runs.
+    arch=$(dirname "$so"); devdir="$arch/email-client$series"
+    inc="$lib/usr/include/email-client$series"
+    # Every file of -dev (but its doc and lintian files) carries the series.
+    stray=$(dpkg-deb -c "$dev" | awk '$1 !~ /^d/ {print $6}' | grep -v -E "email-client-?$series/|email-client-$series\.pc$|emailclient${series//./}\.gz$|/libemail-client$series-dev(/|$)")
+    [ -z "$stray" ] && ok "1.33 every -dev path carries the series" || bad "1.33 paths without the series: $stray"
+    # A program written against the installed header links and runs; its
+    # #include line does not name the series.
     printf '#include <email-client.h>\n#include <stdio.h>\nint main(void){puts(emc_version());return 0;}\n' > "$lib/use.c"
-    out=$(gcc -o "$lib/use" "$lib/use.c" -I"$lib/usr/include" -L"$(dirname "$so")" -lemail-client 2>&1) \
-        && ver=$(LD_LIBRARY_PATH="$(dirname "$so")" "$lib/use") \
+    out=$(gcc -o "$lib/use" "$lib/use.c" -I"$inc" -L"$devdir" -lemail-client 2>&1) \
+        && ver=$(LD_LIBRARY_PATH="$arch" "$lib/use") \
         && [ "$ver" = "$(dpkg-deb -f "$rt" Version)" ] \
         && ok "1.25 a program links the packaged library and gets $ver" \
         || bad "1.25 link or run failed: $out"
-    [ -f "$lib/usr/lib/$(basename "$(dirname "$so")")/pkgconfig/libemail-client.pc" ] \
-        && ok "1.26 the pkg-config file is in -dev" || bad "1.26 no .pc file"
-    [ -f "$lib/usr/share/man/man3/libemail-client.3.gz" ] \
+    pc="$arch/pkgconfig/email-client-$series.pc"
+    [ -f "$pc" ] && grep -q "^includedir=\${prefix}/include/email-client$series\$" "$pc" \
+        && grep -q "^libdir=.*/email-client$series\$" "$pc" \
+        && ok "1.26 pkg-config email-client-$series names the series paths" || bad "1.26 pc: $(cat "$pc")"
+    mkdir -p "$lib/consumer"
+    cp "$lib/use.c" "$lib/consumer/use.c"
+    printf 'cmake_minimum_required(VERSION 3.20)\nproject(c C)\nfind_package(email-client %s REQUIRED)\nadd_executable(use use.c)\ntarget_link_libraries(use PRIVATE email-client::email-client)\nadd_executable(use_static use.c)\ntarget_link_libraries(use_static PRIVATE email-client::email-client_static)\n' "$series" > "$lib/consumer/CMakeLists.txt"
+    out=$(cmake -S "$lib/consumer" -B "$lib/consumer/b" -DCMAKE_PREFIX_PATH="$lib/usr" 2>&1 && cmake --build "$lib/consumer/b" 2>&1) \
+        && ver=$(LD_LIBRARY_PATH="$arch" "$lib/consumer/b/use") && ver2=$("$lib/consumer/b/use_static") \
+        && [ "$ver" = "$(dpkg-deb -f "$rt" Version)" ] && [ "$ver2" = "$ver" ] \
+        && ok "1.34 find_package(email-client $series) builds a shared and a static consumer" \
+        || bad "1.34 CMake consumer failed: $out"
+    [ -f "$lib/usr/share/man/man3/libemail-client.3emailclient${series//./}.gz" ] \
         && ok "1.27 the man page is in -dev" || bad "1.27 no man page"
-    [ -f "$lib/usr/lib/$(basename "$(dirname "$so")")/libemail-client.a" ] \
+    [ -f "$devdir/libemail-client.a" ] \
         && ok "1.28 the static form of the library is in -dev" || bad "1.28 no libemail-client.a"
-    ( cd "$lib" && rm -rf usr ctl && rm -f use use.c ) && rmdir "$lib"
+    ( cd "$lib" && rm -rf usr ctl consumer && rm -f use use.c ) && rmdir "$lib"
 fi
 
 # 2. A lintian finding fails the run and leaves build/packages/ empty.

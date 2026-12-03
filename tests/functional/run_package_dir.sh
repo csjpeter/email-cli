@@ -5,7 +5,7 @@
 # Tests that manage.sh package leaves exactly one run's packages in its directory.
 
 # Checks that `manage.sh package` leaves exactly one run's packages (three since
-# EMAIL-101: email-cli, libemail-client0, libemail-client-dev) in
+# EMAIL-101: email-cli and the library's runtime and -dev packages) in
 # build/packages/ and nothing there when the run fails (EMAIL-18).
 # Run from anywhere after a build; it does its own release build.
 set -u

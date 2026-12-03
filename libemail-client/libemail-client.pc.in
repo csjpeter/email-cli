@@ -1,6 +1,6 @@
 prefix=@EMC_PREFIX@
-libdir=${prefix}/@EMC_LIBDIR@
-includedir=${prefix}/include
+libdir=${prefix}/@EMC_DEVLIBDIR@
+includedir=${prefix}/@EMC_INCDIR@
 
 Name: libemail-client
 Description: Mail client library of email-cli: IMAP, SMTP and the Gmail API

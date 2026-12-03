@@ -161,11 +161,11 @@ install(FILES packaging/copyright DESTINATION share/doc/email-cli COMPONENT cli)
 install(FILES packaging/lintian-overrides
         DESTINATION share/lintian/overrides RENAME email-cli COMPONENT cli)
 
-# libemail-client: its own two packages (libemail-client0 and
-# libemail-client-dev); each carries a changelog, the copyright file and the
+# libemail-client: its own two packages (libemail-client<series> and
+# libemail-client<series>-dev, EMAIL-328); each carries a changelog, the copyright file and the
 # lintian override for the XB- build fields.  The man page is in -dev.
-set(EMAIL_CLIENT_PKG_RUNTIME libemail-client0)
-set(EMAIL_CLIENT_PKG_DEV     libemail-client-dev)
+set(EMAIL_CLIENT_PKG_RUNTIME libemail-client${EMAIL_CLIENT_SERIES})
+set(EMAIL_CLIENT_PKG_DEV     libemail-client${EMAIL_CLIENT_SERIES}-dev)
 foreach(_pkg ${EMAIL_CLIENT_PKG_RUNTIME} ${EMAIL_CLIENT_PKG_DEV})
     set(_dir "${CMAKE_BINARY_DIR}/doc-${_pkg}")
     file(MAKE_DIRECTORY "${_dir}")
@@ -187,13 +187,17 @@ foreach(_pkg ${EMAIL_CLIENT_PKG_RUNTIME} ${EMAIL_CLIENT_PKG_DEV})
     configure_file(packaging/lintian-overrides-lib.in
                    "${_dir}/lintian-overrides" @ONLY)
 endforeach()
-set(_emc_man "${CMAKE_BINARY_DIR}/man/libemail-client.3.gz")
+# The series is in the extension, so two series' -dev packages do not collide.
+string(REPLACE "." "" _emc_man_suffix "emailclient${EMAIL_CLIENT_SERIES}")
+set(EMC_MAN_SECTION "3${_emc_man_suffix}")
+configure_file(docs/man/libemail-client.3 "${CMAKE_BINARY_DIR}/man/libemail-client.3" @ONLY)
+set(_emc_man "${CMAKE_BINARY_DIR}/man/libemail-client.3${_emc_man_suffix}.gz")
 add_custom_command(
     OUTPUT  "${_emc_man}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/man"
     COMMAND sh -c "\"$1\" -9n -c \"$2\" > \"$3\"" sh
-            "${GZIP_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/docs/man/libemail-client.3" "${_emc_man}"
-    DEPENDS "${CMAKE_SOURCE_DIR}/docs/man/libemail-client.3"
+            "${GZIP_EXECUTABLE}" "${CMAKE_BINARY_DIR}/man/libemail-client.3" "${_emc_man}"
+    DEPENDS "${CMAKE_BINARY_DIR}/man/libemail-client.3"
     VERBATIM)
 add_custom_target(email-client-man ALL DEPENDS "${_emc_man}")
 install(FILES "${_emc_man}" DESTINATION share/man/man3 COMPONENT dev)
@@ -282,20 +286,21 @@ set(CPACK_COMPONENT_DEV_DESCRIPTION
 libemail-client holds the mail client logic of email-cli, so that other
 programs send and read mail natively.
 
-This package contains the header, the pkg-config file and the manual page.")
+This package contains the header, the libraries, the pkg-config and CMake files
+and the manual page of the series ${EMAIL_CLIENT_SERIES}.")
 
 # RPM-specific
 set(CPACK_RPM_PACKAGE_LICENSE          "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_GROUP            "Applications/Internet")
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "")
 set(CPACK_RPM_RUNTIME_PACKAGE_REQUIRES "openssl-libs >= 3.0.0")
-set(CPACK_RPM_DEV_PACKAGE_REQUIRES "libemail-client = ${EMAIL_CLI_PACKAGE_VERSION}")
+set(CPACK_RPM_DEV_PACKAGE_REQUIRES "${EMAIL_CLIENT_PKG_RUNTIME} = ${EMAIL_CLI_PACKAGE_VERSION}")
 set(CPACK_RPM_CLI_PACKAGE_SUMMARY "Terminal-based email client suite (IMAP + Gmail REST API)")
 set(CPACK_RPM_RUNTIME_PACKAGE_SUMMARY "Mail client library of email-cli")
 set(CPACK_RPM_DEV_PACKAGE_SUMMARY "Mail client library of email-cli - development files")
 set(CPACK_RPM_CLI_PACKAGE_NAME "email-cli")
-set(CPACK_RPM_RUNTIME_PACKAGE_NAME "libemail-client")
-set(CPACK_RPM_DEV_PACKAGE_NAME "libemail-client-devel")
+set(CPACK_RPM_RUNTIME_PACKAGE_NAME "${EMAIL_CLIENT_PKG_RUNTIME}")
+set(CPACK_RPM_DEV_PACKAGE_NAME "libemail-client${EMAIL_CLIENT_SERIES}-devel")
 set(CPACK_RPM_FILE_NAME                "RPM-DEFAULT")
 
 include(CPack)

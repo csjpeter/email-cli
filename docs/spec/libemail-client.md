@@ -12,17 +12,24 @@ One build produces three packages:
 | Package | Contents |
 |---|---|
 | `email-cli` | the five programs, fully static (EMAIL-103): no dependency |
-| `libemail-client0` | `libemail-client.so.0`; `shlibs` asks for `>=` the version; needs libc and OpenSSL only |
-| `libemail-client-dev` | `email-client.h`, `libemail-client.so`, `libemail-client.a`, `libemail-client.pc`, `libemail-client(3)`; depends exactly on the runtime package of the same build |
+| `libemail-client0.8` | `libemail-client.so.0.8` (real file `.so.0.8.X.Y`, the package version); `shlibs` asks for `>=` the version; needs libc and OpenSSL only |
+| `libemail-client0.8-dev` | `/usr/include/email-client0.8/email-client.h`; `libemail-client.so` and `.a` in `/usr/lib/<arch>/email-client0.8/`; pkg-config `email-client-0.8`; CMake `find_package(email-client 0.8)`; `libemail-client(3emailclient08)`; depends exactly on the runtime package of the same build |
 
-The SONAME's number is the library's ABI version, not the package's: it moves
-only when the interface breaks. `email-cli` depends on no package: the
-programs carry the library inside.
+**The series rule** (EMAIL-328, `policies/packaging-and-release-model.md`):
+the SONAME and both package names carry the series of `project()` (`0.8`),
+major.minor while the major is 0, else the major
+(`cmake/client_series.cmake`).  A break in the second number gives a new SONAME
+and new package names, installable beside the old ones; a new third or fourth
+number changes neither.  Programs depend on the series package with a minimum.
+A consumer keeps `#include <email-client.h>`; the include path comes from the
+CMake target (`email-client::email-client`, `email-client::email-client_static`)
+or from pkg-config.  `email-cli` depends on no package: the programs carry the
+library inside.
 
 ## Two forms, one set of objects (EMAIL-103)
 
 `libemail-client/CMakeLists.txt` compiles the sources once (an object library)
-and links them into `libemail-client.so.0` (what other programs link) and
+and links them into `libemail-client.so.0.8` (what other programs link) and
 `libemail-client.a` (what the email programs and the unit tests link).  The
 library needs OpenSSL and nothing else: the TCP/TLS layer (`net_tls.c`), the
 HTTP/1.1 client (`http_client.c`: Content-Length, chunked and close-delimited
@@ -143,7 +150,7 @@ state is file-static, so the number of copies depends on how a program links:
   the same file twice; `logger_init` treats a second open of the same path as
   a level update (no second banner, no leaked stream) and a different path as a
   switch (the old stream is closed).
-- **Dynamic users of `libemail-client.so.0`**: the library exports only the
+- **Dynamic users of `libemail-client.so.0.8`**: the library exports only the
   `emc_*` API (no `logger_*`, no `local_store_*`), so it keeps a private copy.
   Its log is opened with `emc_log_open` and its local store is set by each
   `emc_*` call that needs one (`emc_sync` and the account functions call

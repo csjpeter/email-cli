@@ -39,8 +39,8 @@ Working through the approved tickets of this project by itself is the
 ./manage.sh valgrind   # Unit tests with Valgrind
 ./manage.sh sanitize   # unit+functional+pty+integration with every program under ASan+UBSan (logs in build/sanitize)
 ./manage.sh memcheck   # the same suites with every program under Valgrind (logs in build/valgrind)
-./manage.sh coverage   # GCOV/LCOV coverage: unit scope and external scope (functional+pty+integration);
-                       # raw data in build/coverage/{unit,external}
+./manage.sh coverage   # GCOV/LCOV coverage: every suite once, raw counters per kind in
+                       # build/coverage/{unit,functional,pty,integration}; no threshold
 ./manage.sh check      # QA 1 (the developer's gate): unit, functional, pty, integration, package checks; skips the suites when only non-code paths changed
 ./manage.sh check-deep # QA 2 (a checker agent, not a ticket): valgrind, sanitize, coverage; results in build/result/
 ./manage.sh clean      # Remove build artifacts

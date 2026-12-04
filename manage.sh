@@ -52,9 +52,9 @@ show_help() {
     echo "                 Only non-code paths changed against the mainline: cheap gates only, says so."
     echo "                 Never runs valgrind, sanitizers or coverage"
     echo "  check-deep     QA 2: valgrind, sanitize and coverage one after the other; results in build/result/"
-    echo "  coverage       Run the unit scope and the external scope (functional + pty +"
-    echo "                 integration), report line coverage, keep the raw data in"
-    echo "                 build/coverage/unit and build/coverage/external"
+    echo "  coverage       Run every suite once, keep the raw counters per kind in"
+    echo "                 build/coverage/{unit,functional,pty,integration}, report line"
+    echo "                 coverage; no threshold, fails only when a suite fails"
     echo "  integration    Run tests/integration against a per-agent Dovecot process"
     echo "  install        Build (release) and install binaries to ~/.local/bin"
     echo "  uninstall      Remove installed binaries from ~/.local/bin"
@@ -1038,6 +1038,38 @@ gate_line() {
     echo "Gate 1 ($who): ${total}s ($parts)"
 }
 
+# ---- Coverage (EMAIL-330, manage-sh-model.md) ----------------------------
+COVERAGE_KINDS="unit functional pty integration"
+
+# coverage_kind KIND CMD...: the suites of one kind, their counters in
+# build/coverage/KIND (GCOV_PREFIX).  A program that wrote its counters beside
+# the objects (a suite that starts it with a cleared environment) did so during
+# this kind: they are moved below KIND/_stray.
+coverage_kind() {
+    local kind="$1" dir f rc=0
+    shift
+    dir="$(realpath "$BUILD_DIR")/coverage/$kind"
+    mkdir -p "$dir" || exit 1
+    R_PREFIX="$kind/"
+    export GCOV_PREFIX="$dir"
+    "$@" || rc=1
+    unset GCOV_PREFIX
+    while IFS= read -r f; do
+        mkdir -p "$dir/_stray/$(dirname "$f")" && mv -- "$f" "$dir/_stray/$f" || exit 1
+    done < <(find "$BUILD_DIR" -name '*.gcda' -not -path "$BUILD_DIR/coverage/*")
+    return $rc
+}
+
+line_summary() {  # line_summary <product.info>: lcov's "lines" line
+    lcov --summary "$BUILD_DIR/$1" 2>&1 | grep 'lines'
+}
+line_pct() {      # line_pct <product.info> -> "91.8"
+    line_summary "$1" | grep -oP '[0-9]+\.[0-9]+(?=%)' | head -1
+}
+line_counts() {   # line_counts <product.info> -> "covered total"
+    line_summary "$1" | grep -oP '\(\K[0-9]+ of [0-9]+' | head -1 | awk '{print $1, $3}'
+}
+
 case "$1" in
     deps)
         install_deps
@@ -1152,125 +1184,61 @@ case "$1" in
         cmake --build "$BUILD_DIR" --target $PTY_TARGETS tests-functional -- -j"$JOBS"
 
         ABS_BUILD="$(realpath "$BUILD_DIR")"
-        ROOT_ABS="$(pwd)"
         # A program that is killed while it writes its .gcda at exit leaves a
         # truncated file that fails lcov (EMAIL-119): the PTY harness lets a
         # child that is on its way out finish before it signals it.
         export PTYTEST_CLOSE_GRACE_MS="${PTYTEST_CLOSE_GRACE_MS:-3000}"
-        # build/coverage/<scope>/ keeps the raw data of a scope for the
-        # integrator (manage-sh-model.md): the .gcno and .gcda files of the
-        # instrumented build tree, in the tree's own layout.  Counters are
-        # zeroed before each scope; the snapshots themselves are left out.
-        zero_counters() {
-            find "$BUILD_DIR" -name '*.gcda' -not -path "$BUILD_DIR/coverage/*" -delete
-        }
-        snapshot_scope() {  # snapshot_scope <unit|external>
-            local dest="$ABS_BUILD/coverage/$1"
-            mkdir -p "$dest" || return 1
-            find "$dest" -type f -delete || return 1
-            (cd "$BUILD_DIR" && find . -path ./coverage -prune -o -type f \
-                \( -name '*.gcno' -o -name '*.gcda' \) -exec cp --parents -t "$dest" {} +)
-        }
-        # One definition of "product code" for every report: the program's own
-        # sources.  Test code, the PTY library and the system headers are not
-        # measured (policies/testing-model.md, Coverage).
-        capture_product() {  # capture_product <raw.info> <product.info>
-            local dirs=() d
-            # lcov recurses into a directory, so only the top-level ones are
-            # named (a nested one as well gives "duplicate file").
-            while IFS= read -r d; do dirs+=(--directory "$d"); done < <(cd "$BUILD_DIR" && \
-                find . -name '*.gcno' -not -path './coverage/*' | cut -d/ -f2 | sort -u | \
-                while IFS= read -r t; do [ -d "$t" ] && echo "$t"; done)
-            (cd "$BUILD_DIR" && lcov --capture --ignore-errors empty "${dirs[@]}" --output-file "$1" && \
-             lcov --extract "$1" --ignore-errors unused \
-                  "$ROOT_ABS/src/*" "$ROOT_ABS/libemail/src/*" "$ROOT_ABS/libemail-client/src/*" \
-                  --output-file "$2")
-        }
-        line_pct() {         # line_pct <product.info> -> "91.8"
-            lcov --summary "$BUILD_DIR/$1" 2>&1 | grep 'lines' | grep -oP '[0-9]+\.[0-9]+(?=%)' | head -1
-        }
-        line_counts() {      # line_counts <product.info> -> "covered total"
-            lcov --summary "$BUILD_DIR/$1" 2>&1 | grep 'lines' | grep -oP '\(\K[0-9]+ of [0-9]+' | head -1 | awk '{print $1, $3}'
-        }
+        # The counters of an earlier run go before the first suite, never
+        # between the kinds.
+        find "$BUILD_DIR" -name '*.gcda' -delete
 
-        # External scope: the functional, PTY and integration suites together
-        # (black-box, instrumented binaries), from fresh counters.  The scripts
-        # of the functional verb that rebuild the tree (the package tests) are
-        # left to `functional`: they would replace the instrumented build.
+        # Every suite once, on the one instrumented tree.  The scripts of the
+        # functional verb that rebuild the tree (the package tests) are left to
+        # `functional`: they would replace the instrumented build.
         coverage_run_rc=0
-        zero_counters
-        R_PREFIX="external/"
-        run_functional_suites "" 0 || coverage_run_rc=1
-        run_pty_suites "" || coverage_run_rc=1
-        run_integration_suites || coverage_run_rc=1
+        coverage_kind unit run_suite unit "$BUILD_DIR" ./tests/unit/bin/test-runner || coverage_run_rc=1
+        coverage_kind functional run_functional_suites "" 0 || coverage_run_rc=1
+        coverage_kind pty run_pty_suites "" || coverage_run_rc=1
+        coverage_kind integration run_integration_suites || coverage_run_rc=1
         gcda_rc=0
-        tests/functional/gcda_check.sh "$ABS_BUILD" || gcda_rc=$?
-        echo "Capturing external (functional + PTY + integration) coverage..."
-        capture_product coverage-functional-raw.info coverage-functional.info
-        snapshot_scope external || exit 1
-        R_EXTRA+=("scope: external build/coverage/external $(line_counts coverage-functional.info)")
+        tests/functional/gcda_check.sh "$ABS_BUILD/coverage" || gcda_rc=$?
 
-        # Unit tests on top of the same .gcda give the union of everything.
-        # (LCOV 2.x --add-tracefile intersects lines instead of unioning; running
-        # both kinds in sequence and capturing once gives the correct union.)
-        (cd "$BUILD_DIR" && ./tests/unit/bin/test-runner) || coverage_run_rc=1
-        echo "Capturing combined coverage..."
-        capture_product coverage-raw.info coverage.info
-
-        # Unit scope: from fresh counters, the unit tests have to stand on their own.
-        zero_counters
-        R_PREFIX="unit/"
-        run_suite unit "$BUILD_DIR" ./tests/unit/bin/test-runner || coverage_run_rc=1
-        echo "Capturing unit-only coverage..."
-        capture_product coverage-unit-raw.info coverage-unit.info
-        snapshot_scope unit || exit 1
-        R_EXTRA+=("scope: unit build/coverage/unit $(line_counts coverage-unit.info)")
+        # No threshold here (EMAIL-330): the devboard and the integrator judge
+        # the figures, from the counters in build/coverage/<kind>/.
+        echo "Capturing coverage per kind..."
+        tests/functional/coverage_capture.sh . "$BUILD_DIR" $COVERAGE_KINDS || exit 1
+        for kind in $COVERAGE_KINDS; do
+            counts=$(line_counts "coverage-$kind.info")
+            [ -n "$counts" ] || { echo "ERROR: no coverage figure for '$kind'." >&2; exit 1; }
+            R_EXTRA+=("scope: $kind build/coverage/$kind $counts")
+        done
 
         echo "Generating coverage reports..."
         (cd "$BUILD_DIR" && \
          genhtml coverage.info --output-directory coverage_report && \
-         genhtml coverage-functional.info --output-directory coverage_functional_report)
+         genhtml coverage-external.info --output-directory coverage_functional_report) || exit 1
 
-        UNIT_PCT=$(line_pct coverage-unit.info)
-        EXT_PCT=$(line_pct coverage-functional.info)
-        ALL_PCT=$(line_pct coverage.info)
-        COVERAGE_MIN=80      # policy floor for unit alone and for the external suites
-        COVERAGE_TARGET=90   # policy target for everything together (not a gate)
         echo ""
-        echo "Line coverage of product code (src/, libemail/src/, libemail-client/src/):"
-        echo "  unit tests alone                    ${UNIT_PCT}%   (minimum ${COVERAGE_MIN}%)"
-        echo "  functional + PTY + integration      ${EXT_PCT}%   (minimum ${COVERAGE_MIN}%)"
-        echo "  everything combined                 ${ALL_PCT}%   (target ${COVERAGE_TARGET}%)"
+        echo "Line coverage per file, every kind together:"
+        lcov --list "$BUILD_DIR/coverage.info" || exit 1
+        echo "Line coverage of product code (src/, libemail/src/, libemail-client/):"
+        for kind in $COVERAGE_KINDS external; do
+            printf '  %-12s %s%%\n' "$kind" "$(line_pct "coverage-$kind.info")"
+        done
+        printf '  %-12s %s%%\n' all "$(line_pct coverage.info)"
         # Kept for the per-release record (docs/dev/testing.md), so the figures
         # quoted anywhere are the ones of a run, with its date and commit.
         tests/functional/coverage_summary.sh "$(date +%F)" "$(git rev-parse --short=12 HEAD)" \
-            "$BUILD_DIR/coverage-unit.info" "$BUILD_DIR/coverage-functional.info" \
+            "$BUILD_DIR/coverage-unit.info" "$BUILD_DIR/coverage-external.info" \
             "$BUILD_DIR/coverage.info" | tee "$BUILD_DIR/coverage-summary.txt"
         echo "Combined report:  $BUILD_DIR/coverage_report/index.html"
         echo "External report:  $BUILD_DIR/coverage_functional_report/index.html"
-        coverage_gate_rc=0
-        for pair in "unit tests alone:$UNIT_PCT" "functional + PTY + integration:$EXT_PCT"; do
-            label="${pair%%:*}"; pct="${pair##*:}"
-            if [ -z "$pct" ]; then
-                echo "ERROR: no coverage figure for '$label'." >&2
-                coverage_gate_rc=1
-            elif awk -v p="$pct" -v m="$COVERAGE_MIN" 'BEGIN{exit !(p+0 < m+0)}'; then
-                echo "ERROR: coverage of '$label' is ${pct}%, below the ${COVERAGE_MIN}% minimum." >&2
-                coverage_gate_rc=1
-            fi
-        done
-        if awk -v p="$ALL_PCT" -v m="$COVERAGE_TARGET" 'BEGIN{exit !(p+0 < m+0)}'; then
-            echo "note: the combined figure is below the ${COVERAGE_TARGET}% target (not a gate)."
-        fi
         if [ "$gcda_rc" -ne 0 ]; then
             echo "ERROR: coverage run failed: invalid .gcda files (named above, see build/result/log/)." >&2
             exit 1
         fi
         if [ "$coverage_run_rc" -ne 0 ]; then
             echo "ERROR: coverage run failed: a suite failed (named above; the reports were still produced)." >&2
-            exit 1
-        fi
-        if [ "$coverage_gate_rc" -ne 0 ]; then
             exit 1
         fi
         ;;

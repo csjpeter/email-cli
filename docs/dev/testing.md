@@ -485,13 +485,16 @@ stderr and exits 2.  `integration` runs both scripts of `tests/integration`;
 there is no `integration-local`, `valgrind-all` (now `memcheck`, a verb of this
 project) verb for the container test (it is a ctest test, not a verb).
 
-`coverage` leaves the raw gcov data for the integrator in `build/coverage/unit/`
-(the unit suites alone) and `build/coverage/external/` (functional, PTY and
-integration together): the `.gcno` and `.gcda` files of the instrumented build
-tree in its own layout, counters zeroed before each scope.  The external scope runs
-`run_functional`, the PTY suites and the integration scripts; the declared
-functional scripts that build packages are not part of it, because they replace
-the instrumented build tree (they run in `functional`).
+`coverage` builds one instrumented tree and runs every suite once.  The counters
+of each kind are in a directory of their own (`GCOV_PREFIX`):
+`build/coverage/unit/`, `functional/`, `pty/` and `integration/` hold only the
+`.gcda` that kind's suites wrote; the `.gcno` stay in the build tree.  Nothing is
+zeroed between the kinds.  A counter a program wrote beside its object (started
+with a cleared environment) is moved to that kind's `_stray/`.  The result file
+has one `scope:` line per kind.  `run_functional`, the PTY suites and the
+integration scripts are the black-box kinds; the declared functional scripts that
+build packages are not part of the run, because they would replace the
+instrumented tree (they run in `functional`).
 
 ## The work queue (EMAIL-319)
 
@@ -542,15 +545,14 @@ commit; the lists compared are the `suite:` lines of `build/result/<verb>.result
 ## Coverage Requirements
 
 `./manage.sh coverage` measures **line coverage of product code only**
-(`src/`, `libemail/src/`, `libemail-client/src/`; never `tests/`, never libptytest or
-other libraries) with one definition for every report, and fails the run
-below the policy floors (policies/testing-model.md, *Coverage*):
-
-| Figure | Measured from | Requirement |
-|--------|---------------|-------------|
-| Unit tests alone | fresh counters, `test-runner` only | at least 80% (gate) |
-| Functional + PTY + integration together (external scope) | the black-box suites on the instrumented binaries | at least 80% (gate) |
-| Everything combined | unit on top of the above | target above 90% (reported, not a gate) |
+(`src/`, `libemail/src/`, `libemail-client/`; never `tests/`, never libptytest or
+other libraries).  It **holds no threshold** and fails only when a suite fails
+(or a counter file is invalid).  The thresholds (unit, external, all) are the
+devboard's configuration (policies/testing-model.md, *Coverage*), which judges
+them from the raw counters.  `tests/functional/coverage_capture.sh` makes the
+tracefiles `build/coverage-<kind>.info`, `build/coverage-external.info` and
+`build/coverage.info`; `external` and `all` are unions per line.  The verb prints
+the per-file figures of everything and the figure of each kind.
 
 **Invalid counter files (EMAIL-119).**  A coverage-built program that is killed
 while it writes its `.gcda` at exit leaves a truncated file, and `lcov` then

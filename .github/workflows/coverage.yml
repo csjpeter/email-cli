@@ -45,7 +45,7 @@ jobs:
 
           # External badge: line coverage of the functional + PTY suites
           # together, over the same product code and the same metric.
-          lcov_cobertura build/coverage-functional.info \
+          lcov_cobertura build/coverage-external.info \
               -o build/coverage-functional.xml
           genbadge coverage -i build/coverage-functional.xml \
               --name "functional coverage" \

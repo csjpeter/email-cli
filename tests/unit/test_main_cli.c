@@ -3,6 +3,7 @@
 /* Created: 2026-12-06 */
 /* Unit tests of src/main.c: email-cli's main() called in a forked child. */
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +60,11 @@ static int run_cli(const char *input, ...) {
     }
     fflush(stdout);
     fflush(stderr);
+    /* A handler an earlier suite left would reap the child and its status. */
+    struct sigaction dfl, old_chld;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigaction(SIGCHLD, &dfl, &old_chld);
     pid_t pid = fork();
     if (pid == 0) {
         int fi = open(in, O_RDONLY);
@@ -77,6 +83,7 @@ static int run_cli(const char *input, ...) {
     if (pid > 0 && test_wait_child(pid, &status, 30000 * test_wait_scale()) == 0 &&
         WIFEXITED(status))
         rc = WEXITSTATUS(status);
+    sigaction(SIGCHLD, &old_chld, NULL);
     for (int i = 0; i < argc; i++) free(argv[i]);
     slurp(out, g_out, sizeof(g_out));
     slurp(err, g_err, sizeof(g_err));
@@ -108,6 +115,10 @@ static void home_begin(const char *name) {
     test_rmtree(TP(rel));
     mkdir(TP(rel), 0700);
     setenv("HOME", TP(rel), 1);
+    /* They override HOME; an earlier suite may have left them set. */
+    unsetenv("XDG_CONFIG_HOME");
+    unsetenv("XDG_DATA_HOME");
+    unsetenv("XDG_CACHE_HOME");
     app_settings_reload();
 }
 

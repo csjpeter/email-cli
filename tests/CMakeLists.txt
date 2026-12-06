@@ -69,6 +69,13 @@ project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_
 # tests/unit/test_main_cli.c calls it in a forked child (EMAIL-332).
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main.c
     PROPERTIES COMPILE_DEFINITIONS "main=email_cli_main")
+# The same for the other three programs' main files (EMAIL-333, tests/unit/test_main_tools.c).
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_ro.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_ro_main")
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_sync.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_sync_main")
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_import_rules.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_import_rules_main")
 # The failing allocator hook (tests/common/fault_alloc.c) replaces the allocators of everything
 # linked into the runner, to test the out-of-memory branches (EMAIL-139).
 target_link_options(test-runner PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)

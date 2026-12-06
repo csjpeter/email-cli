@@ -117,6 +117,7 @@ Each source module has a corresponding test file:
 | `test_path_complete.c` | `libemail/src/core/path_complete.c` |
 | `test_platform.c` | `libemail/src/platform/` |
 | `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
+| `test_main_tools.c` | `src/main_ro.c`, `src/main_sync.c`, `src/main_import_rules.c`: their `main()` (renamed `email_ro_main`, `email_sync_main`, `email_import_rules_main`) in a forked child with a scratch `HOME`; `email-sync cron` runs against a fake `crontab` first in `PATH` (EMAIL-333) |
 
 ### Writing a New Test
 

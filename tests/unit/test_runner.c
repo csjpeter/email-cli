@@ -99,6 +99,7 @@ void test_config_load_account(void);
 void test_config_migrate(void);
 void test_manifest_dmarc_flags(void);
 void test_main_cli(void);
+void test_main_tools(void);
 
 static void usage(const char *argv0) {
     printf("Usage: %s [NAME]\n"
@@ -224,6 +225,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_config_migrate);
     RUN_TEST(test_manifest_dmarc_flags);
     RUN_TEST(test_main_cli);
+    RUN_TEST(test_main_tools);
 
     printf("\n--- Test Results ---\n");
     printf("Tests Run:    %d\n", g_tests_run);

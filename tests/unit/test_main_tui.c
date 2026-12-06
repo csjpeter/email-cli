@@ -35,6 +35,28 @@ static void slurp(const char *path, char *buf, size_t size) {
 }
 
 /**
+ * Waits until everything the program wrote has reached the master side of the terminal: the
+ * line discipline hands output over a moment later, so a program that exits at once would
+ * lose its last lines.  A marker is written after them and waited for (the order is kept).
+ */
+static void pty_drain_to_marker(PtyStdio *p) {
+    static const char marker[] = "\033]777;tui-test-end\007";
+    fflush(stdout);
+    fflush(stderr);
+    if (write(STDOUT_FILENO, marker, sizeof(marker) - 1) < 0) return;
+    for (int i = 0; i < 5000; i++) {
+        size_t n = p->len;
+        if (p->buf && n >= sizeof(marker) - 1 &&
+            memcmp(p->buf + n - (sizeof(marker) - 1), marker, sizeof(marker) - 1) == 0) {
+            p->len = n - (sizeof(marker) - 1);       /* the marker is not part of the output */
+            return;
+        }
+        struct timespec ts = { 0, 1000000L };
+        nanosleep(&ts, NULL);
+    }
+}
+
+/**
  * Runs email-tui in a child of its own, on a pseudo-terminal of @p rows x @p cols
  * where @p keys are typed ('|' is a pause).  Everything the program wrote to
  * stdout and stderr is left in g_out; returns the exit status, or -1.
@@ -68,8 +90,7 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
         memcpy(av, argv, sizeof(av[0]) * (size_t)(argc + 1));
         int rc = email_tui_main(argc, av);
         static char screen[262144];
-        fflush(stdout);
-        tcdrain(p.slave);          /* the line discipline hands output to the master a moment later */
+        pty_drain_to_marker(&p);
         pty_stdio_end(&p, screen, sizeof(screen));
         FILE *f = fopen(out, "w");
         if (f) { fputs(screen, f); fclose(f); }
@@ -106,8 +127,7 @@ static int run_rules(const char *user, const char *keys) {
         rules_tui_editor(cfg);
         config_free(cfg);
         static char screen[262144];
-        fflush(stdout);
-        tcdrain(p.slave);          /* the line discipline hands output to the master a moment later */
+        pty_drain_to_marker(&p);
         pty_stdio_end(&p, screen, sizeof(screen));
         FILE *f = fopen(out, "w");
         if (f) { fputs(screen, f); fclose(f); }

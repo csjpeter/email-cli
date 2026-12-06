@@ -68,6 +68,10 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tuikit_link.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_cli.c
     ${CMAKE_SOURCE_DIR}/src/main.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_main_tools.c
+    ${CMAKE_SOURCE_DIR}/src/main_ro.c
+    ${CMAKE_SOURCE_DIR}/src/main_sync.c
+    ${CMAKE_SOURCE_DIR}/src/main_import_rules.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/when_expr.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tls_revocation.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_clients.c

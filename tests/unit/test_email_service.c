@@ -4330,3 +4330,6 @@ void test_forward_compose(void) {
     ASSERT(email_service_forward_compose(NULL, NULL, &subj, &body) == -1,
            "forward_compose: NULL message is refused");
 }
+
+/* The tests that drive the service against in-process mocks (EMAIL-335); they see the statics above. */
+#include "test_email_service_net.inc"

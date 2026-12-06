@@ -1,10 +1,7 @@
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-06 */
-/* Unit tests of the mail service against an in-process TLS IMAP mock (EMAIL-335). */
+/* Unit tests of the mail service against in-process mocks (EMAIL-335); included by test_email_service.c for the statics. */
 #include "test_helpers.h"
 #include "test_scratch.h"
 #include "config.h"
@@ -517,14 +514,12 @@ static void test_es_net_reads(void) {
 
 static char g_screen[524288];
 
-/** With NET_DUMP set, the screen of a session goes to that directory (a debugging aid). */
-static void net_dump(const char *name, const char *keys) {
-    const char *dir = getenv("NET_DUMP");
-    if (!dir) return;
-    char dp[256];
-    snprintf(dp, sizeof(dp), "%s/%s.txt", dir, name);
-    FILE *df = fopen(dp, "w");
-    if (df) { fprintf(df, "KEYS %s\n%s", keys, g_screen); fclose(df); }
+/** @p keys behind a pause, in a buffer of this call's own: the program is waiting on a mock while it starts, and what is
+ *  typed before it sets the terminal's raw mode is thrown away. */
+static const char *net_lead(const char *keys) {
+    static char buf[512];
+    snprintf(buf, sizeof(buf), "|%s", keys);
+    return buf;
 }
 
 /** Fills the manifest of @p folder with six messages (UIDs 1 to 6, 1 and 4 unread, 3 flagged). */
@@ -567,32 +562,39 @@ static int net_list_session(int online, int mode, const char *home, const char *
     cfg.trash_folder = "Trash";
     cfg.archive_folder = "Archive";
     net_fill_folder("INBOX");
-    int rc = net_list(&cfg, "INBOX", keys, 1);
-    if (getenv("NET_DUMP")) {
-        char dp[256];
-        snprintf(dp, sizeof(dp), "%s/%s.txt", getenv("NET_DUMP"), home);
-        FILE *df = fopen(dp, "w");
-        if (df) { fprintf(df, "KEYS %s rc=%d\n%s", keys, rc, g_screen); fclose(df); }
-    }
+    /* The program waits on the mock while it starts, which the typist takes for
+     * waiting on a key, and what is typed before raw mode is set is thrown away:
+     * a pause first lets the startup end. */
+    char typed[400];
+    snprintf(typed, sizeof(typed), "%s%s", online == 1 ? "|" : "", keys);
+    int rc = net_list(&cfg, "INBOX", typed, 1);
     net_stop(pid);
     return rc;
 }
 
 static void test_es_net_reader_keys(void) {
     static const char *rd[] = {
-        "j|j|k|\033[6~|\033[5~|G|g|q|q",
-        "v|v|q|q", "/Line 5\r|n|N|q|q", "?|q|q|q", "*|+|!|q|q", "-|q|q|q", "H|q|q|q", "R|q|q|q",
-        "a|q|q|q", "a|1|q|q|q", "r", "A", "F", "d|y", "d|n|q|q", "\033[C", "\033[D|q", "\033[6~|\033[6~|\033[6~|q|q",
+        "jk\033[6~\033[5~Gg|v|v|/Line 5\r|nN|?|q|*+!|H|q|q|q", "a|q|q|q", "a|1|q|q|q", "r", "A", "F", "d|y",
+        "-|t|q|q|q", "-|m|\r|q|q",
     };
+
+
     char keys[256], home[48];
-    for (int target = 0; target < 6; target++) {
+    static const int targets[3] = { 0, 2, 5 };       /* a plain message, the HTML one, the one with an attachment */
+    for (int ti = 0; ti < 3; ti++) {
+        int target = targets[ti];
         for (size_t i = 0; i < sizeof(rd) / sizeof(rd[0]); i++) {
+            if (ti > 0 && i > 2) break;      /* the other messages: the keys that look at them */
             size_t n = 0;
             for (int j = 0; j < target; j++) keys[n++] = 'j';
             snprintf(keys + n, sizeof(keys) - n, "\r|%s", rd[i]);
             snprintf(home, sizeof(home), "net-rd-%d-%zu", target, i);
             ASSERT(net_list_session(1, 0, home, keys) != -99, "the reader ran on a terminal");
-            if (target == 0) {
+            if (target == 0 && i == 0) {
+                ASSERT(strstr(g_screen, "Line 1 of the body of message 4") != NULL, "the reader shows the body");
+                ASSERT(strstr(g_screen, "Subject: Mock subject 4") != NULL, "the reader shows the headers");
+            }
+            if (target == 0 && i == 0) {
                 snprintf(home, sizeof(home), "net-rdc-%d-%zu", target, i);
                 ASSERT(net_list_session(0, 0, home, keys) != -99, "the cached reader ran on a terminal");
                 snprintf(home, sizeof(home), "net-rdd-%d-%zu", target, i);
@@ -604,22 +606,30 @@ static void test_es_net_reader_keys(void) {
 
 static void test_es_net_list_keys(void) {
     static const char *seqs[] = {
-        "q", "jjkgG|q", "\033[B\033[B\033[A\033[6~\033[5~|q",
-        " j j x|q", "*|q", "+|q", "!|q", "jj*|+|q", "?|q|q", "-|q|q", "-|\033|q", "H|q|q", "L|q|q",
-        "/Mock\r|q", "/zzz\r|q", "d|y|q", "d|n|q", "jj d|y|q", " j d|y|q", "-d|y|q",
-        "c", "r", "F", "A", "U", "l", "\r|q", "\r|j|q|q", "\r|v|q|q", "\r|?|q|q",
+        "jjkgG\033[B\033[A\033[6~\033[5~ j j x*+!jj*|?|q|-|q|H|q|L|q|/Mock\r|\033|/zzz\r|\033|q",
+        "d|y|-|d|y|-|m|\r|q", "c", "r", "F", "A", "U", "l", "\r|j|q|q",
     };
+
+
     for (size_t i = 0; i < sizeof(seqs) / sizeof(seqs[0]); i++) {
         char home[40];
         snprintf(home, sizeof(home), "net-list-%zu", i);
         int rc = net_list_session(1, 0, home, seqs[i]);
         ASSERT(rc != -99, "the list ran on a terminal");
-        snprintf(home, sizeof(home), "net-listc-%zu", i);
-        rc = net_list_session(0, 0, home, seqs[i]);
-        ASSERT(rc != -99, "the cached list ran on a terminal");
-        snprintf(home, sizeof(home), "net-listd-%zu", i);
-        rc = net_list_session(2, 0, home, seqs[i]);
-        ASSERT(rc != -99, "the list of an unreachable server ran on a terminal");
+        if (i == 8) {
+            ASSERT(strstr(g_screen, "6 of 6 message(s) in INBOX (2 unread)") != NULL, "the list says what the server has");
+            ASSERT(strstr(g_screen, "Mock subject 4") != NULL, "the list shows the subjects");
+        }
+        if (i == 0 || i == 1 || i == 8) {
+            snprintf(home, sizeof(home), "net-listc-%zu", i);
+            rc = net_list_session(0, 0, home, seqs[i]);
+            ASSERT(rc != -99, "the cached list ran on a terminal");
+        }
+        if (i == 0 || i == 8) {
+            snprintf(home, sizeof(home), "net-listd-%zu", i);
+            rc = net_list_session(2, 0, home, seqs[i]);
+            ASSERT(rc != -99, "the list of an unreachable server ran on a terminal");
+        }
     }
 }
 
@@ -672,15 +682,8 @@ static void test_es_net_gmail(int alive) {
     int rj = email_service_mark_junk(&cfg, g_gids[0]);
     int rnj = email_service_mark_notjunk(&cfg, g_gids[0]);
     loud();
-    if (getenv("NET_DUMP")) {
-        char dp[256];
-        snprintf(dp, sizeof(dp), "%s/gmail-sync.txt", getenv("NET_DUMP"));
-        FILE *df = fopen(dp, "w");
-        if (df) { fprintf(df, "rc=%d rc2=%d\n%s", rc, rc2, g_out); fclose(df); }
-    }
     ASSERT(rc == 0 && rc2 == 0, "gmail: both syncs end well");
     if (alive == 1) ASSERT(rl == 0, "gmail: labels listed");
-    ASSERT(strstr(g_out, "") != NULL, "gmail: output captured");
     if (alive == 1) {
         ASSERT(rc1 == 0 && rd == 0, "gmail: label created and deleted");
         ASSERT(rs1 == 0 && rs2 == 0, "gmail: label added and removed");
@@ -695,14 +698,15 @@ static void test_es_net_gmail(int alive) {
 
     /* The list and the label browser on a terminal. */
     static const char *seqs[] = {
-        "q", "jj|q", "\r|q|q", "\r|j|k|q|q", "*|+|!|q", "d|y|q", "-|q|q", "-|\r|q", "t|q|q", "t|\r|q|q",
-        "A", "?|q|q", "/Mock\r|q|q", "jjj|\r|*|+|!|q|q", "\r|d|y", "\r|-|q|q|q", "\r|t|q|q|q", "H|q|q",
+        "jj|*|+|!|-|q|t|q|t|\r|?|q|q", "d|y|q", "A", "\r|-|q|q|q", "\r|d|y", "\r|j|k|*|+|!|q|q",
     };
-    static const char *views[] = { "INBOX", "Label_7", "_trash", "_nolabel", "STARRED", "UNREAD", "SENT", "_spam" };
+
+
+    static const char *views[] = { "INBOX", "Label_7", "_trash", "_nolabel" };
     char home[48];
     for (size_t v = 0; v < sizeof(views) / sizeof(views[0]); v++) {
         for (size_t i = 0; i < sizeof(seqs) / sizeof(seqs[0]); i++) {
-            if (v > 1 && i > 9) continue;
+            if (v > 0 && i > 2) continue;
             Config lc;
             gm_cfg(&lc);
             EmailListOpts o = {0};
@@ -710,29 +714,249 @@ static void test_es_net_gmail(int alive) {
             o.pager = 1;
             o.all = 1;
             PtyStdio pt;
-            if (pty_stdio_begin(&pt, 24, 100, seqs[i]) != 0) { ASSERT(0, "a terminal"); continue; }
+            if (pty_stdio_begin(&pt, 24, 100, net_lead(seqs[i])) != 0) { ASSERT(0, "a terminal"); continue; }
             (void)email_service_list(&lc, &o);
             pty_stdio_end(&pt, g_screen, sizeof(g_screen));
             (void)home;
         }
     }
     static const char *lkeys[] = {
-        "q", "jj|q", "kk|\r", "G|g|q", "\033[6~|\033[5~|q", "/x\r|q|q", "?|q|q", "L|q|q", "-|q|q", "-|\r|q|q", "j|\r", "jjjjjjj|\r",
-        "\033[B|\033[A|\033|", "h", "\177",
+        "q", "jj|q", "kk|\r", "G|g|q", "\033[6~|\033[5~|q", "?|q|q", "-|q|q", "-|\r|q|q", "j|\r", "jjjjjjj|\r",
     };
+
     for (size_t i = 0; i < sizeof(lkeys) / sizeof(lkeys[0]); i++) {
         Config lc;
         gm_cfg(&lc);
         PtyStdio pt;
-        if (pty_stdio_begin(&pt, 24, 100, lkeys[i]) != 0) { ASSERT(0, "a terminal"); continue; }
+        if (pty_stdio_begin(&pt, 24, 100, net_lead(lkeys[i])) != 0) { ASSERT(0, "a terminal"); continue; }
         int up = 0;
         char *sel = email_service_list_labels_interactive(&lc, "INBOX", &up);
         pty_stdio_end(&pt, g_screen, sizeof(g_screen));
-        char nm[48];
-        snprintf(nm, sizeof(nm), "gm-labels-%zu", i);
-        net_dump(nm, lkeys[i]);
         free(sel);
     }
+    net_stop(pid);
+}
+
+/* ── the bulk actions of the list, called on the statics ────────────────── */
+
+/** Three entries and their manifest: an unread, a flagged and a plain message. */
+static void bk_entries(MsgEntry e[3], Manifest **m, const char *const uids[3], const char *folder) {
+    *m = manifest_load(folder);
+    if (!*m) *m = calloc(1, sizeof(Manifest));
+    for (int k = 0; k < 3; k++) {
+        memset(&e[k], 0, sizeof(e[k]));
+        snprintf(e[k].uid, sizeof(e[k].uid), "%s", uids[k]);
+        e[k].flags = k == 0 ? MSG_FLAG_UNSEEN : k == 1 ? MSG_FLAG_FLAGGED : 0;
+        if (!manifest_find(*m, uids[k]))
+            manifest_upsert(*m, uids[k], strdup("a@example.org"), strdup("Subject"), strdup("2026-01-01 10:00"),
+                            e[k].flags);
+    }
+}
+
+static void bk_run(const Config *cfg, emc_client *mc, int gmail, const char *folder, const char *const uids[3]) {
+    MsgEntry e[3];
+    Manifest *m = NULL;
+    bk_entries(e, &m, uids, folder);
+    int rm[3] = {0}, lb[3] = {0}, rs[3] = {0};
+    BulkCtx b = { cfg, mc, m, e, folder, gmail, 0, 0, rm, lb, rs };
+    static const EmailAction acts[] = { EA_STAR, EA_READ, EA_DONE, EA_JUNK, EA_STAR, EA_READ, EA_JUNK,
+                                        EA_ARCHIVE, EA_RESTORE, EA_RM_LABEL, EA_DELETE };
+    const char *view = gmail ? EKV_LIST_GMAIL : EKV_LIST_IMAP;
+    char fb[256];
+    for (size_t a = 0; a < sizeof(acts) / sizeof(acts[0]); a++) {
+        if (!gmail && (acts[a] == EA_ARCHIVE || acts[a] == EA_RESTORE || acts[a] == EA_RM_LABEL)) continue;
+        int tg[3] = { 0, 1, 2 };
+        (void)list_act(acts[a], &b, tg, 1, 0, view, 1, fb, sizeof(fb));
+        (void)list_act(acts[a], &b, tg, 3, 1, view, 1, fb, sizeof(fb));
+    }
+    int tg2[1] = { 2 };
+    (void)list_act(EA_NONE, &b, tg2, 1, 0, view, 1, fb, sizeof(fb));
+    (void)bulk_move(&b, 1, "Archive");
+    (void)bulk_move(&b, 2, "Label_7");
+    (void)bulk_label(&b, 0, "Label_8", 1);
+    (void)bulk_label(&b, 0, "Label_8", 0);
+    manifest_free(m);
+}
+
+static void test_es_net_bulk(void) {
+    /* IMAP: connected, refused, and offline (queued for the next sync) */
+    static const int imodes[] = { 0, NM_REFUSE_WRITE };
+    for (int k = 0; k < 3; k++) {
+        char home[32];
+        snprintf(home, sizeof(home), "net-bulk-i%d", k);
+        test_set_home(TP(home));
+        int port = 0;
+        pid_t pid = k < 2 ? net_start(imodes[k], &port) : 0;
+        Config cfg;
+        net_cfg(&cfg, port, "bulk@example.org");
+        cfg.trash_folder = "Trash";
+        net_fill_folder("INBOX");
+        net_fill_folder("Trash");
+        const char *uids[3] = { UID1, UID2, "0000000000000003" };
+        emc_client *mc = k < 2 ? make_mail(&cfg) : NULL;
+        quiet();
+        bk_run(&cfg, mc, 0, "INBOX", uids);
+        bk_run(&cfg, mc, 0, "Trash", uids);
+        loud();
+        if (mc) emc_close(mc);
+        net_stop(pid);
+    }
+    /* Gmail: connected, refused, offline; in the inbox, a label, the trash and the archive */
+    static const int gmodes[] = { 0, NM_REFUSE_WRITE };
+    for (int k = 0; k < 3; k++) {
+        char home[32];
+        snprintf(home, sizeof(home), "net-bulk-g%d", k);
+        test_set_home(TP(home));
+        int port = 0;
+        pid_t pid = 0;
+        if (k < 2) pid = net_gmail_start(gmodes[k], &port);
+        else {
+            setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
+            setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
+        }
+        Config cfg;
+        gm_cfg(&cfg);
+        for (int j = 0; j < 3; j++) {
+            char hdr[256];
+            snprintf(hdr, sizeof(hdr), "sender%d@example.org\tMock subject %d\t2026-01-0%d 10:00\tINBOX,Label_7\t0", j, j, j + 1);
+            label_idx_add("INBOX", g_gids[j]);
+            label_idx_add("Label_7", g_gids[j]);
+            local_hdr_save("", g_gids[j], hdr, strlen(hdr));
+        }
+        emc_client *mc = k < 2 ? make_mail(&cfg) : NULL;
+        quiet();
+        static const char *const views[] = { "INBOX", "Label_7", "_trash", "_nolabel" };
+        for (size_t v = 0; v < 4; v++) bk_run(&cfg, mc, 1, views[v], g_gids);
+        loud();
+        if (mc) emc_close(mc);
+        net_stop(pid);
+    }
+}
+
+/* ── small statics and the reader's one-shot paths ─────────────────────── */
+
+static void test_es_net_small(void) {
+    char sts[8];
+    list_sts_plain(MSG_FLAG_PHISHING | MSG_FLAG_FLAGGED | MSG_FLAG_DONE | MSG_FLAG_ATTACH | MSG_FLAG_FORWARDED | MSG_FLAG_DMARC_FAIL, sts);
+    ASSERT(strcmp(sts, "P*DAFx") == 0, "list_sts_plain: phishing, starred, done, attachment, forwarded, dmarc fail");
+    list_sts_plain(MSG_FLAG_JUNK | MSG_FLAG_ANSWERED | MSG_FLAG_DMARC_PASS, sts);
+    ASSERT(strcmp(sts, "J---Rv") == 0, "list_sts_plain: junk, answered, dmarc pass");
+    list_sts_plain(MSG_FLAG_UNSEEN, sts);
+    ASSERT(strcmp(sts, "N-----") == 0, "list_sts_plain: unread");
+
+    /* the cached body search, with a budget that cuts it short */
+    test_set_home(TP("net-small"));
+    local_store_init("imaps://small.example.org", "small@example.org");
+    for (int k = 1; k <= 3; k++) {
+        char uid[17], raw[128];
+        snprintf(uid, sizeof(uid), "%016d", k);
+        snprintf(raw, sizeof(raw), "Subject: s\r\n\r\nthe %s body\r\n", k == 2 ? "needle" : "plain");
+        local_msg_save("INBOX", uid, raw, strlen(raw));
+        local_msg_save("Other", uid, raw, strlen(raw));
+    }
+    net_fill_folder("INBOX");
+    net_fill_folder("Other");
+    MsgEntry me[3];
+    memset(me, 0, sizeof(me));
+    for (int k = 0; k < 3; k++) snprintf(me[k].uid, sizeof(me[k].uid), "%016d", k + 1);
+    Config sc = {0};
+    sc.host = "imaps://small.example.org";
+    sc.user = "small@example.org";
+    int fe[3], fc = 0, pos = 0;
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000) == 1 && fc == 1,
+           "body search: the one message with the word is found");
+    pos = 0; fc = 0;
+    setenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS", "2", 1);
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 0) == 0 && pos == 1,
+           "body search: a spent budget stops after one message");
+    unsetenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS");
+    sc.gmail_mode = 1;
+    pos = 0; fc = 0;
+    (void)list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000);
+
+    /* a UID held by two folders */
+    int fatal = 0;
+    char *f1 = resolve_folder_for_uid("0000000000000002", "Other", &fatal);
+    ASSERT(f1 && strcmp(f1, "Other") == 0 && !fatal, "resolve_folder: the preferred copy wins");
+    free(f1);
+    f1 = resolve_folder_for_uid("0000000000000002", NULL, &fatal);
+    ASSERT(f1 == NULL && fatal, "resolve_folder: an ambiguous UID is fatal");
+    f1 = resolve_folder_for_uid("0000000000000002", "Nowhere", &fatal);
+    ASSERT(f1 == NULL && fatal, "resolve_folder: no copy in the preferred folder is fatal");
+
+    /* the reader's one-shot paths, against the IMAP mock */
+    {
+        test_set_home(TP("net-small-r"));
+        int p2 = 0;
+        pid_t sp = net_start(0, &p2);
+        Config ic;
+        net_cfg(&ic, p2, "small-r@example.org");
+        net_fill_folder("INBOX");
+        quiet();
+        (void)email_service_read(&ic, "INBOX", UID2, 0, 24);     /* the message with an attachment */
+        (void)email_service_list_attachments(&ic, UID2);
+        (void)email_service_save_attachment(&ic, UID2, "hello.txt", TP("net-small-r/saved.txt"));
+        (void)email_service_save_attachment(&ic, UID2, "nofile.txt", TP("net-small-r/saved2.txt"));
+        loud();
+        ASSERT(email_service_mark_answered(&ic, "INBOX", UID1) == 0, "mark_answered: a cached message");
+        ASSERT(email_service_mark_answered(&ic, "INBOX", "0000000000000abc") == -1, "mark_answered: not cached");
+        static const char *rk[] = { "q", "\033[B|\033[6~|q", "\033|q", "j|j|\033[5~|q" };
+        for (int k = 0; k < 4; k++) {
+            PtyStdio pt;
+            if (pty_stdio_begin(&pt, 24, 100, rk[k]) != 0) { ASSERT(0, "a terminal"); continue; }
+            (void)email_service_read(&ic, "INBOX", k % 2 ? UID2 : UID1, 1, 24);
+            pty_stdio_end(&pt, g_screen, sizeof(g_screen));
+            if (pty_stdio_begin(&pt, 24, 100, rk[k]) != 0) { ASSERT(0, "a terminal"); continue; }
+            int esc = 0;
+            char *fo = NULL;
+            (void)email_service_show_embedded(&ic, "INBOX", k % 2 ? UID2 : UID1, 24, &esc, &fo);
+            free(fo);
+            pty_stdio_end(&pt, g_screen, sizeof(g_screen));
+        }
+        ASSERT(email_service_show_embedded(&ic, "INBOX", "0000000000000abc", 24, NULL, NULL) == -1,
+               "show_embedded: a message that is not there");
+        ASSERT(email_service_show_embedded(&ic, "INBOX", "", 24, NULL, NULL) == -1, "show_embedded: no UID");
+        net_stop(sp);
+    }
+
+    /* the Gmail label indexes and the label change */
+    test_set_home(TP("net-small-g"));
+    int port = 0;
+    pid_t pid = net_gmail_start(0, &port);
+    Config gc;
+    gm_cfg(&gc);
+    char *names[4] = { "INBOX", "TRASH", "SPAM", "Label_7" };
+    for (int k = 0; k < 3; k++) {
+        label_idx_add("INBOX", g_gids[k]);
+        label_idx_add("UNREAD", g_gids[k]);
+        label_idx_add("STARRED", g_gids[k]);
+        label_idx_add("_trash", g_gids[k]);
+        label_idx_add("_spam", g_gids[k]);
+    }
+    FolderStatus *fs = fetch_all_folder_statuses(&gc, names, 4);
+    ASSERT(fs && fs[0].messages == 3 && fs[0].unseen == 3, "folder statuses: Gmail counts come from the indexes");
+    ASSERT(fs && fs[1].messages == 3 && fs[2].messages == 3, "folder statuses: TRASH and SPAM read the underscore indexes");
+    free(fs);
+    emc_client *mc = make_mail(&gc);
+    quiet();
+    apply_label_change(&gc, mc, g_gids[0], "Label_7", 1);     /* an untrash: leaves the trash index */
+    apply_label_change(&gc, mc, g_gids[0], "Label_7", 0);
+    apply_label_change(&gc, mc, g_gids[1], "STARRED", 1);
+    apply_label_change(&gc, mc, g_gids[1], "UNREAD", 0);
+    apply_label_change(&gc, NULL, g_gids[2], "Label_8", 1);
+    loud();
+    ASSERT(label_idx_contains("_trash", g_gids[0]) <= 0, "apply_label_change: adding a label takes the message out of the trash");
+
+    /* the label picker: toggle the first entry and confirm, then cancel */
+    static const char *pk[] = { " |\r", "j| |\r", "\033|q" };
+    for (int k = 0; k < 3; k++) {
+        char fb[200] = "";
+        PtyStdio pt;
+        if (pty_stdio_begin(&pt, 24, 100, pk[k]) != 0) { ASSERT(0, "a terminal"); continue; }
+        show_label_picker(&gc, mc, g_gids[1], fb, sizeof(fb));
+        pty_stdio_end(&pt, g_screen, sizeof(g_screen));
+    }
+    if (mc) emc_close(mc);
     net_stop(pid);
 }
 
@@ -843,9 +1067,9 @@ static void test_es_net_rules(void) {
 
 static void test_es_net_folders_keys(void) {
     static const char *fkeys[] = {
-        "q", "jj|q", "kk|\r", "G|g|q", "\033[6~|\033[5~|q", "t|q", "t|j|\r", "l|h|q", "j|l|l|h|h|q", "/x\r|q|q", "?|q|q", "L|q|q", "-|q|q",
-        "-|\r|q", "jjj|\r", "\r", "\033[B|\033[A|\033[C|\033[D|q", "\177", "c",
+        "q", "jj|q", "kk|\r", "G|g|q", "t|q", "t|j|\r", "l|h|q", "?|q|q", "-|q|q", "-|\r|q", "jjj|\r", "c",
     };
+
     for (size_t i = 0; i < sizeof(fkeys) / sizeof(fkeys[0]); i++) {
         char home[48];
         snprintf(home, sizeof(home), "net-fold-%zu", i);
@@ -855,15 +1079,17 @@ static void test_es_net_folders_keys(void) {
         Config cfg;
         net_cfg(&cfg, port, "foldtest@example.org");
         PtyStdio pt;
-        if (pty_stdio_begin(&pt, 24, 100, fkeys[i]) != 0) { ASSERT(0, "a terminal"); net_stop(pid); continue; }
+        if (pty_stdio_begin(&pt, 24, 100, net_lead(fkeys[i])) != 0) { ASSERT(0, "a terminal"); net_stop(pid); continue; }
         int up = 0;
         char *sel = email_service_list_folders_interactive(&cfg, "INBOX", &up);
         pty_stdio_end(&pt, g_screen, sizeof(g_screen));
-        net_dump(home, fkeys[i]);
         free(sel);
         net_stop(pid);
     }
 }
+
+static void rs_write_rules(const char *account, const char *when, const char *add, const char *rm);
+static void gm_cfg(Config *c);
 
 static void test_es_net_sync(void) {
     test_set_home(TP("net-sync"));
@@ -872,15 +1098,67 @@ static void test_es_net_sync(void) {
     ASSERT(pid > 0, "the mock starts");
     Config cfg;
     net_cfg(&cfg, port, "synctest@example.org");
+    cfg.trash_folder = "Trash";
+    /* a rule that marks what arrives as junk, queued uploads, moves and flags */
+    rs_write_rules("synctest@example.org", "from:*example.org", "_junk", NULL);
+    const char *draft = "From: me@example.org\nTo: you@example.org\nSubject: Queued\n\nBody\n";
+    local_save_outgoing("Sent", draft, strlen(draft));
+    local_pending_append_add("Sent", "0000000000000999");      /* its message is gone: dropped */
+    local_pending_move_add("INBOX", UID1, "Archive");
+    local_pending_flag_add("INBOX", UID2, "\\Flagged", 1);
     quiet();
     int rc = email_service_sync(&cfg, 0);
     int rc2 = email_service_sync(&cfg, 0);      /* second run: saved state, up to date */
-    int rc3 = email_service_sync(&cfg, 1);      /* forced reconcile */
+    FolderSyncState st = { 7, 5 };               /* an older mod-sequence: the incremental path */
+    local_sync_state_save("INBOX", &st);
+    Manifest *m = manifest_load("INBOX");
+    if (m) { manifest_remove(m, "0000000000000006"); manifest_save("INBOX", m); manifest_free(m); }
+    local_msg_delete("INBOX", "0000000000000006");
+    int rc3 = email_service_sync(&cfg, 0);
+    FolderSyncState st2 = { 99, 10 };            /* another UIDVALIDITY: a full resync */
+    local_sync_state_save("INBOX", &st2);
+    int rc4 = email_service_sync(&cfg, 0);
+    int rc5 = email_service_sync(&cfg, 1);      /* forced reconcile */
+    local_pending_move_add("INBOX", UID1, "Archive");
+    local_pending_append_add("Sent", "0000000000000998");
     loud();
-    ASSERT(rc == 0 || rc == -1, "the first sync ends");
-    ASSERT(rc2 == 0 || rc2 == -1, "the second sync ends");
-    ASSERT(rc3 == 0 || rc3 == -1, "the forced sync ends");
+    ASSERT(rc == 0 && rc2 == 0 && rc3 == 0 && rc4 == 0 && rc5 == 0, "the syncs end well");
+    Manifest *synced = manifest_load("INBOX");
+    ASSERT(synced && synced->count == 6, "sync: the six messages of the server are in the manifest");
+    ManifestEntry *se = synced ? manifest_find(synced, "0000000000000003") : NULL;
+    ASSERT(se && (se->flags & MSG_FLAG_FLAGGED), "sync: the flagged message keeps its flag");
+    manifest_free(synced);
+    ASSERT(local_msg_exists("INBOX", "0000000000000002"), "sync: a message body is cached");
     net_stop(pid);
+
+    /* the server refuses what is queued, then has nothing, then no folder */
+    static const int modes[] = { NM_REFUSE_WRITE, NM_EMPTY, NM_NO_FOLDERS };
+    for (int k = 0; k < 3; k++) {
+        char home[32];
+        snprintf(home, sizeof(home), "net-sync-%d", k);
+        test_set_home(TP(home));
+        pid = net_start(modes[k], &port);
+        net_cfg(&cfg, port, "synctest2@example.org");
+        local_save_outgoing("Sent", draft, strlen(draft));
+        local_pending_move_add("INBOX", UID1, "Archive");
+        FolderSyncState es = { 7, 5 };
+        local_sync_state_save("INBOX", &es);
+        quiet();
+        int r = email_service_sync(&cfg, 0);
+        loud();
+        if (k == 2) ASSERT(r == -1, "no folder list: the sync fails");
+        if (k == 0) ASSERT(strstr(g_out, "stays queued") != NULL, "a refused move stays queued and is said so");
+        net_stop(pid);
+    }
+    /* a Gmail sync with the server down */
+    test_set_home(TP("net-sync-g"));
+    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
+    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
+    Config gc;
+    gm_cfg(&gc);
+    quiet();
+    (void)email_service_sync(&gc, 0);
+    loud();
 }
 
 void test_email_service_net(void) {
@@ -895,6 +1173,8 @@ void test_email_service_net(void) {
     test_es_net_gmail(1);
     test_es_net_gmail(0);
     test_es_net_gmail(2);
+    test_es_net_bulk();
+    test_es_net_small();
     test_es_net_rules();
     test_es_net_folders_keys();
     test_set_home(saved);

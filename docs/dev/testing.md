@@ -110,7 +110,7 @@ Each source module has a corresponding test file:
 | `test_email_client.c` | `libemail-client/src/email_client.c` (the public `emc_*` interface) |
 | `test_mime.c` | `libemail/src/core/mime_util.c` |
 | `test_imap_util.c` | `libemail/src/core/imap_util.c` |
-| `test_email_service.c` | `libemail/src/domain/email_service.c` |
+| `test_email_service.c` | `libemail/src/domain/email_service.c`; it includes the source, so the statics are reachable, and at its end `test_email_service_net.inc` (EMAIL-335) |
 | `test_html_parser.c` | `libemail/src/core/html_parser.c` |
 | `test_html_render.c` | `libemail/src/core/html_render.c` |
 | `test_input_line.c` | `libemail/src/core/input_line.c` |
@@ -186,6 +186,27 @@ meaning of every later test in the same process.
 A test that waits for a network peer must also assert *how long* the answer
 took when the point of the branch is that it answers without waiting.  A
 correct value that arrives after a five-minute timeout is not the same answer.
+
+## `email_service.c` against in-process mocks (EMAIL-335)
+
+`tests/unit/test_email_service_net.inc` drives the mail service the way a user does,
+inside the unit runner (`HOME` and the store under the scratch directory, no outside server):
+
+- **A TLS IMAP mock** (a forked child, one process per connection, six messages: a long text, one
+  with an attachment, one HTML; answers LOGIN, LIST, SELECT with UIDVALIDITY and HIGHESTMODSEQ,
+  SEARCH, FETCH incl. CHANGEDSINCE, STORE, COPY, MOVE, EXPUNGE, APPEND, CREATE, DELETE).  Its
+  modes make it refuse every change (`NM_REFUSE_WRITE`), show empty folders (`NM_EMPTY`) or no
+  folder (`NM_NO_FOLDERS`).
+- **A Gmail REST mock** (plain HTTP on loopback, found through `GMAIL_API_BASE_URL`).
+- **The pseudo-terminal** of `pty_stdio.h` for the message list, the reader, the folder and
+  label browsers and the label picker.  A session that starts against a mock is typed a leading
+  pause (`net_lead`): the program waits on the mock while it starts, which the typist takes for
+  waiting on a key, and what is typed before raw mode is set is thrown away.
+- The bulk actions of the list, the label change, the folder statuses and the body search are
+  called directly, because the test file sees the statics.
+
+Each online scenario has an offline twin (the server is gone, or never was) so that the queueing
+paths are tested too.
 
 ## How a test is declared, built and found (EMAIL-19)
 

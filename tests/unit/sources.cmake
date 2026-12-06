@@ -39,7 +39,6 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_store.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_util.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service.c
-    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_net.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_html_parser.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_html_render.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_input_line.c

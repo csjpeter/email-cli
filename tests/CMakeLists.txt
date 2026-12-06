@@ -76,6 +76,9 @@ set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_sync.c
     PROPERTIES COMPILE_DEFINITIONS "main=email_sync_main")
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_import_rules.c
     PROPERTIES COMPILE_DEFINITIONS "main=email_import_rules_main")
+# email-tui's main file and the rules editor (EMAIL-334, tests/unit/test_main_tui.c).
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_tui.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_tui_main")
 # The failing allocator hook (tests/common/fault_alloc.c) replaces the allocators of everything
 # linked into the runner, to test the out-of-memory branches (EMAIL-139).
 target_link_options(test-runner PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)

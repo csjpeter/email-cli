@@ -47,6 +47,7 @@ void test_imap_util(void);
 void test_platform(void);
 void test_platform_identity(void);
 void test_email_service(void);
+void test_email_service_net(void);
 void test_forward_compose(void);
 void test_html_parser(void);
 void test_html_render(void);
@@ -228,6 +229,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_main_cli);
     RUN_TEST(test_main_tools);
     RUN_TEST(test_main_tui);
+    RUN_TEST(test_email_service_net);
 
     printf("\n--- Test Results ---\n");
     printf("Tests Run:    %d\n", g_tests_run);

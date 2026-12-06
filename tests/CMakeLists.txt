@@ -63,7 +63,7 @@ set(PTY_LIBS ${EMAIL_PTYTEST_LIB} util)
 set(PTY_INCLUDES ${CMAKE_SOURCE_DIR}/tests/common)
 set(SCRATCH ${CMAKE_SOURCE_DIR}/tests/common/test_scratch.c)
 
-project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs
+project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs mock-imap-server mock-smtp-server
     DEFINES TEST_CERT_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.crt" TEST_KEY_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.key")
 # email-cli's own main file is part of the runner: its main() is renamed, and
 # tests/unit/test_main_cli.c calls it in a forked child (EMAIL-332).
@@ -76,6 +76,9 @@ set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_sync.c
     PROPERTIES COMPILE_DEFINITIONS "main=email_sync_main")
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_import_rules.c
     PROPERTIES COMPILE_DEFINITIONS "main=email_import_rules_main")
+# email-tui's main file and the rules editor (EMAIL-334, tests/unit/test_main_tui.c).
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main_tui.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_tui_main")
 # The failing allocator hook (tests/common/fault_alloc.c) replaces the allocators of everything
 # linked into the runner, to test the out-of-memory branches (EMAIL-139).
 target_link_options(test-runner PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)

@@ -4333,3 +4333,4 @@ void test_forward_compose(void) {
 
 /* The tests that drive the service against in-process mocks (EMAIL-335); they see the statics above. */
 #include "test_email_service_net.inc"
+#include "test_email_service_ui.h"

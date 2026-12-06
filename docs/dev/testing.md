@@ -118,6 +118,7 @@ Each source module has a corresponding test file:
 | `test_platform.c` | `libemail/src/platform/` |
 | `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
 | `test_main_tools.c` | `src/main_ro.c`, `src/main_sync.c`, `src/main_import_rules.c`: their `main()` (renamed `email_ro_main`, `email_sync_main`, `email_import_rules_main`) in a forked child with a scratch `HOME`; `email-sync cron` runs against a fake `crontab` first in `PATH` (EMAIL-333) |
+| `test_main_tui.c` | `src/main_tui.c` and `src/rules_tui.c`: email-tui's `main()` (renamed `email_tui_main`) and `rules_tui_editor()` in a forked child on a pseudo-terminal (`pty_stdio.h`) of 24x100 that types the keys of the test (`\|` is a pause); stdout and stderr both go to the terminal and the test reads what was drawn (`plain()`) or the cell colours of the screen through libptytest's emulator.  The mock IMAP and SMTP servers (`tests/pty/mock-*-server`, built for the runner) serve the list, the folder browser and the sends; a key a program reads with `fgets` or a masked password needs `\n` or a pause before it (EMAIL-334) |
 
 ### Writing a New Test
 

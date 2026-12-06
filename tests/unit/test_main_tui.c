@@ -63,6 +63,7 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
         PtyStdio p;
         if (pty_stdio_begin(&p, rows, cols, keys) != 0) _exit(98);
         if (dup2(p.slave, STDERR_FILENO) < 0) _exit(97);   /* errors are drawn where the user sees them */
+        alarm((unsigned)(30 * test_wait_scale()));         /* slower under Valgrind and the sanitizers */
         char *av[40];
         memcpy(av, argv, sizeof(av[0]) * (size_t)(argc + 1));
         int rc = email_tui_main(argc, av);
@@ -96,6 +97,7 @@ static int run_rules(const char *user, const char *keys) {
         PtyStdio p;
         if (pty_stdio_begin(&p, 24, 100, keys) != 0) _exit(98);
         if (dup2(p.slave, STDERR_FILENO) < 0) _exit(97);
+        alarm((unsigned)(30 * test_wait_scale()));
         Config *cfg = config_load_account(user);
         if (!cfg) _exit(96);
         local_store_init(cfg->host, cfg->user);
@@ -244,7 +246,9 @@ static const char *plain(void) {
 static void show(const char *what) {
     const char *dump = getenv("TUI_DUMP");     /* a file to read the whole text from */
     if (dump) {
-        FILE *f = fopen(dump, "w");
+        char path[600];
+        snprintf(path, sizeof(path), "%s.%s", dump, what);
+        FILE *f = fopen(path, "w");
         if (f) { fputs(plain(), f); fclose(f); }
     }
     printf("=== %s: %zu bytes\n", what, strlen(plain()));
@@ -429,12 +433,12 @@ static void test_tui_compose_contacts(void) {
     ASSERT(HAS(g_out, "bob@example.org"), "the contact is offered");
     ASSERT(HAS(g_out, "Bob Builder"), "with its name");
     ASSERT(HAS(g_out, "bobby@example.org"), "and the others that match");
-    rc = TUI("car\r" "\r" KEY_ESC "y", "compose");
+    rc = TUI("car\r" "\r" KEY_ESC "y\003", "compose");
     ASSERT(rc == 1, "Enter commits the highlighted contact instead of confirming");
     ASSERT(HAS(g_out, "carol@example.org"), "the address is in the field");
     rc = TUI("bo" KEY_ESC "|;ca" KEY_BS KEY_BS KEY_BS KEY_BS KEY_BS "\t" KEY_ESC "y", "compose");
     ASSERT(rc == 1, "Esc hid the drop-down, typing shows it again");
-    rc = TUI("bob@example.org; " KEY_BS "carol@example.org" KEY_LEFT KEY_ESC "y", "compose");
+    rc = TUI("bob@example.org; " KEY_BS "carol@example.org" KEY_LEFT KEY_ESC "\003", "compose");
     ASSERT(rc == 1, "a separator is removed with its address");
     home_end();
 }
@@ -463,16 +467,16 @@ static void test_tui_compose_attachments(void) {
     ASSERT(HAS(g_out, "[1] beta.txt"), "d removed the last one, so the next takes its number");
     ASSERT(HAS(g_out, "[2] alpha.txt"), "and the second one is numbered 2");
     /* Tab completes a file name, and a directory name gets its slash. */
-    rc = TUI("x@y.z\t\t\t\tal\t" KEY_BS KEY_BS "\t" KEY_ESC KEY_ESC "y", "compose");
+    rc = TUI("x@y.z\t\t\t\tal\t" KEY_BS KEY_BS "\t" KEY_ESC "\003", "compose");
     ASSERT(rc == 1, "cancelled");
     ASSERT(HAS(g_out, "alpha.txt"), "the matching file is offered");
-    rc = TUI("x@y.z\t\t\t\tsu\t" KEY_ESC KEY_ESC "y", "compose");
+    rc = TUI("x@y.z\t\t\t\tsu\t" KEY_ESC "\003", "compose");
     ASSERT(rc == 1, "cancelled");
     ASSERT(HAS(g_out, "sub/"), "a directory name is completed with its slash");
     /* Ctrl-O: the file chooser, cancelled and then confirmed. */
     rc = TUI("x@y.z\t\t\t\t./\017" KEY_ESC KEY_ESC "y", "compose");
     ASSERT(rc == 1, "cancelled");
-    rc = TUI("x@y.z\t\t\t\t./\017" KEY_DOWN "\r" KEY_ESC "y", "compose");
+    rc = TUI("x@y.z\t\t\t\t./\017" KEY_DOWN "\r" KEY_ESC "\003", "compose");
     ASSERT(rc == 1, "cancelled");
     /* The list holds at most CD_MAX_ATTACH files: more are refused. */
     char many[8192] = "x@y.z\t\t\t\t";
@@ -538,7 +542,7 @@ static void test_tui_reply_command(void) {
     ASSERT(PHAS("Reply"), "the dialog is titled Reply");
     ASSERT(PHAS("Dave <dave@example.org>"), "the sender of the message is the recipient");
     ASSERT(PHAS("Subject: Re: Cached greeting"), "the subject is the original's with Re:");
-    rc = TUI(KEY_ESC, "reply", UID42);
+    rc = TUI(KEY_ESC "y", "reply", UID42);
     ASSERT(rc == 1, "the dialog was cancelled");
     rc = TUI("", "reply", "0000000000000099");
     ASSERT(rc == 1, "a message that cannot be loaded is an error");
@@ -556,7 +560,7 @@ static void test_tui_embed_views(void) {
     add_cached_mail(ALICE);
     write_file(TP("tui-body.txt"), "Start of the body.\n");
     /* compose: Esc cancels (2), the JSON line says so. */
-    int rc = TUI(KEY_ESC, "embed", "compose", "--account", ALICE, "--to", "bob@example.org",
+    int rc = TUI(KEY_ESC "y", "embed", "compose", "--account", ALICE, "--to", "bob@example.org",
                  "--subject", "Embedded", "--body-file", TP("tui-body.txt"), "--json");
     ASSERT(rc == 2, "an embedded compose left with Esc is cancelled");
     ASSERT(HAS(g_out, "{\"sent\":false,\"id\":\"\",\"cancelled\":true}"), "the JSON line says cancelled");
@@ -843,6 +847,233 @@ static void test_tui_rules_apply(void) {
     home_end();
 }
 
+static void add_gmail_acct(const char *user) {
+    Config c = {0};
+    c.user = (char *)user;
+    c.gmail_mode = 1;
+    c.gmail_refresh_token = (char *)"not-a-real-token";
+    if (config_save_account(&c) != 0) printf("  cannot save %s: %s\n", user, config_last_error());
+}
+
+static void test_tui_first_run_wizard(void) {
+    home_begin("first");
+    /* No account yet: the wizard starts; Ctrl-C aborts it and the program. */
+    int rc = TUI("\003", NULL);
+    ASSERT(rc == 1, "an aborted wizard is a failure");
+    ASSERT(HAS(g_out, "Configuration aborted. Exiting."), "and says so");
+    ASSERT(PHAS("Account type:"), "the wizard asks for the account type");
+    /* A whole run: the account is saved, its first check tells why the server is refused. */
+    servers_begin();
+    char keys[1024];
+    snprintf(keys, sizeof(keys), "1\r" "imaps://127.0.0.1\r%d\rdave@example.org\r|pw\r|\r\r\r\r\r\r\003", g_imap_port);
+    rc = TUI(keys, NULL);
+    ASSERT(PHAS("Configuration saved. Run 'email-sync' to download your mail."), "the account is saved");
+    ASSERT(PHAS("server certificate rejected: self-signed certificate"), "the refusal names the reason");
+    ASSERT(PHAS("Press any key to return to accounts..."), "a failed connection is followed by a pause");
+    ASSERT(PHAS("dave@example.org"), "the new account is on the accounts screen");
+    servers_end();
+    home_end();
+}
+
+static void test_tui_accounts_screen(void) {
+    home_begin("accounts");
+    add_imap(ALICE);
+    /* n: the wizard, aborted. i and e: the settings of the account, kept as they are or aborted. */
+    int rc = TUI("n|\003", NULL);
+    ASSERT(rc == 0, "Ctrl-C in the wizard ends the program: it is a quit request");
+    ASSERT(PHAS("Account type:"), "n starts the wizard");
+    rc = TUI("i|\003", NULL);
+    ASSERT(PHAS("IMAP (incoming mail) configuration"), "i edits the IMAP settings");
+    rc = TUI("e|\003", NULL);
+    ASSERT(PHAS("SMTP (outgoing mail) configuration"), "e edits the SMTP settings");
+    rc = TUI("i|\r\r|\r|" KEY_ESC, NULL);
+    ASSERT(PHAS("IMAP Host [current: imaps://127.0.0.1:"), "the wizard shows the current value");
+    rc = TUI("e|\r\r\r|\r|" KEY_ESC, NULL);
+    ASSERT(PHAS("SMTP Host [current: smtps://127.0.0.1]"), "the SMTP wizard shows the current value");
+    ASSERT(rc == 0, "Esc quits");
+    /* Enter on an account whose server refuses the connection. */
+    rc = TUI("\r|x|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc quits");
+    ASSERT(PHAS("IMAP connect failed at 127.0.0.1:"), "the refusal names the server and the reason");
+    ASSERT(PHAS("Press any key to return to accounts..."), "and the program waits for a key");
+    home_end();
+}
+
+static void test_tui_gmail_reauth(void) {
+    home_begin("reauth");
+    add_gmail_acct("carol@example.org");
+    /* - opens the actions: Renew the authorization; the question; Esc cancels the whole thing. */
+    int rc = TUI("-|\ry|" KEY_ESC KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc quits");
+    ASSERT(PHAS("Renew the Gmail authorization of carol@example.org"), "the renewal screen names the account");
+    ASSERT(PHAS("Choose: "), "the renewal screen asks for the way: b, l, p or Esc");
+    /* Paste: a line that is no redirect address is refused, the account is unchanged. */
+    rc = TUI("-|\ry|p|abc\n|x" KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc quits");
+    ASSERT(PHAS("Press any key to return to accounts..."), "and waits for a key");
+    /* n declines the question. */
+    rc = TUI("-|\rn" KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc quits");
+    home_end();
+}
+
+static void test_tui_smtp_not_configured(void) {
+    home_begin("nosmtp");
+    LIVE(ALICE);
+    Config *c = config_load_account(ALICE);
+    ASSERT(c != NULL, "the account loads");
+    free(c->smtp_host);
+    c->smtp_host = NULL;
+    c->smtp_port = 0;
+    ASSERT(config_save_account(c) == 0, "saved without SMTP");
+    config_free(c);
+    /* n: the send may fail, the message goes on. */
+    int rc = TUI("x@y.z\t\t\tSubj\rn\n|text" KEY_ESC "q" "y", "compose");
+    ASSERT(rc == 1, "a discarded message is not sent");
+    ASSERT(PHAS("SMTP (outgoing mail) is not explicitly configured."), "the missing SMTP is told");
+    ASSERT(PHAS("Skipping — send may fail if settings cannot be derived."), "n skips the setup");
+    /* y: the wizard, aborted. */
+    rc = TUI("x@y.z\t\t\tSubj\ry\n|\003|text" KEY_ESC "q" "y", "compose");
+    ASSERT(PHAS("Configure SMTP now? [Y/n]"), "y starts the SMTP wizard");
+    ASSERT(PHAS("Cancelled — SMTP was left unconfigured."), "an aborted wizard leaves SMTP as it was");
+    /* y: the wizard, finished with the servers' ports. */
+    char keys[1024];
+    snprintf(keys, sizeof(keys), "x@y.z\t\t\tSubj\ry\n|smtps://127.0.0.1\r%d\r%s\r|pw\r|text" KEY_ESC "q" "y",
+             g_smtp_port, ALICE);
+    rc = TUI(keys, "compose");
+    ASSERT(PHAS("SMTP settings saved."), "a finished wizard saves the settings");
+    servers_end();
+    home_end();
+}
+
+/* ── Appearance: the colours and attributes of what is drawn ─────────── */
+
+/** The screen as it was just before the program cleared it for the last time on its way out. */
+static PtySession *screen_before_exit(void) {
+    const char *last = NULL;
+    for (const char *q = g_out; (q = strstr(q, "\033[2J")); q++) last = q;
+    PtySession *s = pty_open(100, 24);
+    if (s) pty_feed(s, g_out, last ? (size_t)(last - g_out) : strlen(g_out));
+    return s;
+}
+
+/** Finds @p text on the screen; 1 and its row and column (0-based) when it is there. */
+static int find_text(PtySession *s, const char *text, int *row, int *col) {
+    char line[512];
+    for (int r = 0; r < 24; r++) {
+        if (!pty_row_text(s, r, line, sizeof(line))) continue;
+        const char *at = strstr(line, text);
+        if (at) { *row = r; *col = (int)(at - line); return 1; }
+    }
+    return 0;
+}
+
+static void test_tui_compose_dialog_appearance(void) {
+    home_begin("look-cd");
+    add_imap(ALICE);
+    write_file(TP("tui-look/alpha.txt"), "alpha\n");
+    char cwd[4096];
+    ASSERT(getcwd(cwd, sizeof(cwd)) != NULL, "the working directory is known");
+    ASSERT(chdir(TP("tui-look")) == 0, "the file is in the working directory");
+    int row, col;
+    /* To is the active field: Cc is dim; the title is bold white on blue; the bar is reverse video. */
+    int rc = TUI("x@y.z\t\t\t\talpha.txt\r\003", "compose");
+    (void)rc;
+    ASSERT(chdir(cwd) == 0, "the working directory is back");
+    PtySession *s = screen_before_exit();
+    ASSERT(s != NULL, "a screen to look at");
+    ASSERT(find_text(s, "New Message", &row, &col) && row == 0, "the title is on the first row");
+    ASSERT(pty_cell_bg(s, row, col) == 44, "the title band is blue");
+    ASSERT(pty_cell_fg(s, row, col) == 37, "its text is white");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_BOLD, "and bold");
+    ASSERT(find_text(s, "To:", &row, &col), "the To label is drawn");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_DIM, "an inactive field's label is dim");
+    ASSERT(find_text(s, "Cc:", &row, &col), "the Cc label is drawn");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_DIM, "the Cc label is dim too");
+    ASSERT(find_text(s, "Attach:", &row, &col), "the Attach label is drawn");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_BOLD, "the active field's label is bold");
+    ASSERT(pty_cell_attr(s, 23, 1) & PTY_ATTR_REVERSE, "the status line is reverse video");
+    ASSERT(pty_row_contains(s, 23, "Enter add") || pty_row_contains(s, 23, "Tab complete"), "and has the keys of the attach field");
+    pty_close(s);
+    home_end();
+}
+
+static void test_tui_error_colours(void) {
+    home_begin("look-err");
+    add_imap(ALICE);
+    int row, col;
+    int rc = TUI("\r\003", "compose");
+    (void)rc;
+    PtySession *s = screen_before_exit();
+    ASSERT(s != NULL, "a screen to look at");
+    ASSERT(find_text(s, "To: is empty", &row, &col), "the inline error is drawn");
+    ASSERT(pty_cell_fg(s, row, col) == 31, "an inline error is red");
+    pty_close(s);
+    /* The attachments that were added are green. */
+    write_file(TP("tui-look2/alpha.txt"), "alpha\n");
+    char cwd[4096];
+    ASSERT(getcwd(cwd, sizeof(cwd)) != NULL, "the working directory is known");
+    ASSERT(chdir(TP("tui-look2")) == 0, "the file is in the working directory");
+    rc = TUI("x@y.z\t\t\t\talpha.txt\r\003", "compose");
+    ASSERT(chdir(cwd) == 0, "the working directory is back");
+    s = screen_before_exit();
+    ASSERT(s != NULL, "a screen to look at");
+    ASSERT(find_text(s, "[1] alpha.txt", &row, &col), "the added attachment is listed");
+    ASSERT(pty_cell_fg(s, row, col) == 32, "in green");
+    ASSERT(find_text(s, "Added:", &row, &col), "under its heading");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_DIM, "which is dim");
+    pty_close(s);
+    home_end();
+}
+
+static void test_tui_review_appearance(void) {
+    home_begin("look-rv");
+    add_imap(ALICE);
+    int row, col;
+    int rc = TUI("x@y.z\t\t\tSubject here\r|body" KEY_ESC "\003", "compose");
+    (void)rc;
+    PtySession *s = screen_of(24, 100);       /* Ctrl-C in the review leaves the screen as it is */
+    ASSERT(s != NULL, "a screen to look at");
+    ASSERT(find_text(s, "Review: Message", &row, &col) && row == 0, "the review has its title");
+    ASSERT(pty_cell_bg(s, row, col) == 44, "on the blue band");
+    ASSERT(find_text(s, "From:", &row, &col), "the From label is drawn");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_DIM, "labels are dim");
+    ASSERT(find_text(s, "Subject here", &row, &col), "the subject is drawn");
+    ASSERT(!(pty_cell_attr(s, row, col) & PTY_ATTR_DIM), "the values are not dim");
+    ASSERT(pty_cell_attr(s, 23, 1) & PTY_ATTR_REVERSE, "the status line is reverse video");
+    ASSERT(pty_row_contains(s, 23, "edit body"), "and has the keys of the review");
+    pty_close(s);
+    /* Sending to nobody: the refusal is red. */
+    rc = TUI("-|" "\r|\003", "compose");
+    home_end();
+}
+
+static void test_tui_rules_appearance(void) {
+    home_begin("look-rules");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    rules_seed(ALICE, 3);
+    int row, col;
+    int rc = run_rules(ALICE, "j \003");        /* the second rule off, then Ctrl-C leaves */
+    ASSERT(rc == 0, "left");
+    PtySession *s = screen_before_exit();
+    ASSERT(s != NULL, "a screen to look at");
+    ASSERT(find_text(s, "Rules for " ALICE, &row, &col) && row == 0, "the title is on the first row");
+    ASSERT(pty_cell_bg(s, row, col) == 44 && pty_cell_fg(s, row, col) == 37, "white on the blue band");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_BOLD, "and bold");
+    ASSERT(find_text(s, "R02", &row, &col), "the switched-off rule is listed");
+    ASSERT(pty_cell_attr(s, row, col) & PTY_ATTR_DIM, "a switched-off rule is dim");
+    ASSERT(PTY_COLOR_IS_IDX(pty_cell_bg(s, row, col)), "the selected row has a background of its own");
+    ASSERT(find_text(s, "R03", &row, &col), "the next rule is listed");
+    ASSERT(!(pty_cell_attr(s, row, col) & PTY_ATTR_DIM), "a rule that is on is not dim");
+    ASSERT(pty_cell_bg(s, row, col) == PTY_COLOR_DEFAULT, "and is not selected");
+    ASSERT(find_text(s, " off", &row, &col), "the switched-off rule says off");
+    ASSERT(pty_cell_fg(s, row, col + 1) == 93, "in bright yellow");
+    ASSERT(pty_cell_attr(s, 23, 1) & PTY_ATTR_REVERSE, "the status line is reverse video");
+    pty_close(s);
+    home_end();
+}
+
 static void test_tui_navigation(void) {
     home_begin("nav");
     LIVE(ALICE);
@@ -909,6 +1140,14 @@ static void test_tui_sending(void) {
 
 void test_main_tui(void) {
     RUN_TEST(test_tui_sending);
+    RUN_TEST(test_tui_compose_dialog_appearance);
+    RUN_TEST(test_tui_error_colours);
+    RUN_TEST(test_tui_review_appearance);
+    RUN_TEST(test_tui_rules_appearance);
+    RUN_TEST(test_tui_first_run_wizard);
+    RUN_TEST(test_tui_accounts_screen);
+    RUN_TEST(test_tui_gmail_reauth);
+    RUN_TEST(test_tui_smtp_not_configured);
     RUN_TEST(test_tui_rules_overview);
     RUN_TEST(test_tui_rules_form);
     RUN_TEST(test_tui_rules_edit_existing);

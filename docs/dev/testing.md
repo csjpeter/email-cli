@@ -116,6 +116,7 @@ Each source module has a corresponding test file:
 | `test_input_line.c` | `libemail/src/core/input_line.c` |
 | `test_path_complete.c` | `libemail/src/core/path_complete.c` |
 | `test_platform.c` | `libemail/src/platform/` |
+| `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
 
 ### Writing a New Test
 

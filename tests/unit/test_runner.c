@@ -48,6 +48,7 @@ void test_platform(void);
 void test_platform_identity(void);
 void test_email_service(void);
 void test_email_service_net(void);
+void test_email_service_ui(void);
 void test_forward_compose(void);
 void test_html_parser(void);
 void test_html_render(void);
@@ -102,6 +103,7 @@ void test_manifest_dmarc_flags(void);
 void test_main_cli(void);
 void test_main_tools(void);
 void test_main_tui(void);
+void test_main_tui_mail(void);
 
 static void usage(const char *argv0) {
     printf("Usage: %s [NAME]\n"
@@ -181,6 +183,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_platform);
     RUN_TEST(test_platform_identity);
     RUN_TEST(test_email_service);
+    RUN_TEST(test_email_service_ui);
     RUN_TEST(test_forward_compose);
     RUN_TEST(test_html_parser);
     RUN_TEST(test_html_render);
@@ -230,6 +233,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_main_tools);
     RUN_TEST(test_main_tui);
     RUN_TEST(test_email_service_net);
+    RUN_TEST(test_main_tui_mail);
 
     printf("\n--- Test Results ---\n");
     printf("Tests Run:    %d\n", g_tests_run);

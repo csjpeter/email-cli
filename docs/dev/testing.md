@@ -520,6 +520,17 @@ integration scripts are the black-box kinds; the declared functional scripts tha
 build packages are not part of the run, because they would replace the
 instrumented tree (they run in `functional`).
 
+**Unit scope (EMAIL-331, EMAIL-336).**  The target is 80% unit line coverage per
+product file and in total (90.2% in total at EMAIL-336).  The unit tests reach
+the interactive screens of `email_service.c` three ways: keys on a pipe
+(`tests/unit/test_email_service_ui.h`, the list and its bulk actions called
+in-process), email-tui in a child on a pseudo-terminal against the mock IMAP and
+Gmail servers (`tests/unit/test_main_tui_mail.h`), and the service functions
+called against the same mocks.  The one exception is
+`platform/posix/html_medium.c` (3 lines): the unit runner links
+`tests/unit/html_medium_stub.c` in its place, because the real medium asks the
+terminal for the width of a character; the PTY suites run it.
+
 ## The work queue (EMAIL-319)
 
 The functional and PTY steps of `manage.sh` run through one queue each:

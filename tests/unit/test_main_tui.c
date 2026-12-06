@@ -1192,3 +1192,5 @@ void test_main_tui(void) {
     RUN_TEST(test_tui_send);
     RUN_TEST(test_tui_embed_arguments);
 }
+
+#include "test_main_tui_mail.h"

@@ -17,6 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* ── Fixture ─────────────────────────────────────────────────────────── */
 
@@ -240,6 +243,31 @@ static void test_revert_flag(void) {
     ASSERT(!(flags_of("INBOX", "00000000000000a1") & MSG_FLAG_UNSEEN),
            "reverting the revert restores the change");
     ASSERT(nsteps() == before + 3, "three steps");
+}
+
+/* Every flag the history names is a step that can be taken back (EMAIL-336). */
+static void test_revert_every_named_flag(void) {
+    setup();
+    use(&g_imap);
+    static const int bits[] = { MSG_FLAG_FLAGGED, MSG_FLAG_DONE, MSG_FLAG_FORWARDED };
+    static const char *const names[] = { "starred", "done", "forwarded" };
+    for (int i = 0; i < 3; i++) {
+        char uid[17];
+        snprintf(uid, sizeof(uid), "00000000000000c%d", i);
+        put_flags("INBOX", uid, bits[i]);
+        int before = nsteps();
+        email_service_set_flag(&g_imap, uid, "INBOX", bits[i], 0);
+        ASSERT(!(flags_of("INBOX", uid) & bits[i]), "the flag is cleared");
+        ASSERT(nsteps() == before + 1, "the change is a step");
+        char thing[64] = "";
+        OpHistory h = {0};
+        if (op_history_load(NULL, NULL, &h) == 0 && h.count > 0)
+            snprintf(thing, sizeof(thing), "%s", h.steps[h.count - 1].thing);
+        op_history_free(&h);
+        ASSERT(strcmp(thing, names[i]) == 0, "the step names the flag");
+        ASSERT(revert_ok(last_id()) == 0, "revert accepted");
+        ASSERT(flags_of("INBOX", uid) & bits[i], "the flag is taken back");
+    }
 }
 
 static void test_flag_noop_records_nothing(void) {
@@ -1050,12 +1078,71 @@ static void test_view_refusal_shown(void) {
     ASSERT(strstr(g_screen, "reverted step") == NULL, "another user's step is not reverted");
 }
 
+/* ── The default backend against the mock IMAP server (EMAIL-336) ─────── */
+
+static void default_backend_config(Config *c, int port) {
+    static char host[64];
+    snprintf(host, sizeof(host), "imaps://127.0.0.1:%d", port);
+    *c = g_imap;
+    c->host = host;
+    c->pass = "secret-pw";
+    c->folder = "INBOX";
+    c->ssl_no_verify = 1;
+}
+
+static void test_revert_default_backend(void) {
+    setup();
+    history_set_backend(NULL);                 /* the real server calls */
+    Config c;
+    char refusal[512];
+
+    /* No server listens: the refusal says the connection failed. */
+    default_backend_config(&c, test_unused_port());
+    use(&c);
+    ASSERT(history_move_back(&c, "<none@example.org>", "INBOX", "Trash",
+                             refusal, sizeof(refusal)) != 0, "no server: refused");
+    ASSERT(strstr(refusal, "connect") != NULL, "no server: the refusal says it could not connect");
+    history_note_folder(&c, "NoServerBox", "", 1);
+    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0,
+           "no server: a folder revert is refused");
+
+    int port = 0;
+    pid_t pid = test_spawn_mock("./tests/pty/mock-imap-server", "MOCK_IMAP", 0, &port);
+    ASSERT(pid > 0, "the mock IMAP server starts");
+    if (pid > 0) {
+        default_backend_config(&c, port);
+        ASSERT(config_save_account(&c) == 0, "the account points at the mock server");
+        use(&c);
+        ASSERT(history_move_back(&c, "<none@example.org>", "INBOX", "Trash",
+                                 refusal, sizeof(refusal)) != 0, "an unknown mail is refused");
+        ASSERT(refusal[0] != '\0', "with a reason");
+        ASSERT(history_move_back(&c, "<none@example.org>", "NoSuchFolder", "Trash",
+                                 refusal, sizeof(refusal)) != 0, "a missing folder is refused");
+        ASSERT(email_service_create_folder(&c, "HistBox") == 0, "a folder is created on the server");
+        int rv = history_revert(last_id(), refusal, sizeof(refusal));
+        if (rv != 0) printf("  refused: %s\n", refusal);
+        ASSERT(rv == 0 || strstr(refusal, "HistBox") != NULL,
+               "the creation of a folder is reverted on the server, or the refusal names the folder");
+        if (rv == 0)
+            ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) == 0,
+                   "and the revert is reverted: the folder is created again");
+        history_note_move(&c, "move", "INBOX", "00000000000000b9", "Trash", "<mm@example.org>");
+        ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0,
+               "a move of a mail the server does not hold is refused");
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    config_save_account(&g_imap);              /* the account as the other tests know it */
+    history_set_backend(&g_fake);
+}
+
 void test_history(void) {
     RUN_TEST(test_store_records);
     RUN_TEST(test_store_nothing_changed);
     RUN_TEST(test_store_escaping);
     RUN_TEST(test_store_file_mode);
     RUN_TEST(test_revert_flag);
+    RUN_TEST(test_revert_every_named_flag);
     RUN_TEST(test_flag_noop_records_nothing);
     RUN_TEST(test_revert_flag_overtaken);
     RUN_TEST(test_revert_flag_local_store_lacks_mail);
@@ -1077,6 +1164,7 @@ void test_history(void) {
     RUN_TEST(test_revert_gmail_archive);
     RUN_TEST(test_revert_gmail_missing_mail);
     RUN_TEST(test_revert_folder_create);
+    RUN_TEST(test_revert_default_backend);
     RUN_TEST(test_revert_rule_add_edit_delete);
     RUN_TEST(test_revert_rule_overtaken);
     RUN_TEST(test_revert_account_field);

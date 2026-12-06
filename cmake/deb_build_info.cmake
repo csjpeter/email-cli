@@ -25,11 +25,19 @@ if(NOT _rc EQUAL 0 OR _commit STREQUAL "")
     message(FATAL_ERROR "deb_build_info: cannot read the commit of ${CPACK_EMAIL_SOURCE_DIR}")
 endif()
 # A package built from uncommitted changes must not claim a clean commit.
+# `git status` refreshes the index first: a clean tree whose files only carry
+# other stat data (a clone built in a container under another uid or mtime)
+# is not dirty, which a bare `git diff-index` reports (EMAIL-337).  Untracked
+# files (build output) are not changes of the commit.
 execute_process(
-    COMMAND ${_git} diff-index --quiet HEAD --
+    COMMAND ${_git} status --porcelain --untracked-files=no --ignore-submodules=untracked
     WORKING_DIRECTORY "${CPACK_EMAIL_SOURCE_DIR}"
-    RESULT_VARIABLE _dirty)
-if(NOT _dirty EQUAL 0)
+    OUTPUT_VARIABLE _changes
+    RESULT_VARIABLE _rc)
+if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "deb_build_info: git status failed in ${CPACK_EMAIL_SOURCE_DIR}")
+endif()
+if(NOT _changes STREQUAL "")
     set(_commit "${_commit}+dirty")
 endif()
 string(TIMESTAMP _date "%Y-%m-%dT%H:%M:%SZ" UTC)

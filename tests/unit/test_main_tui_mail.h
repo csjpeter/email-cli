@@ -179,7 +179,7 @@ static void test_tui_body_editor_keys(void) {
     add_imap(ALICE);
     add_cached_mail(ALICE);
     /* Ctrl-G opens the help of the editor, Ctrl-S saves and says so, Esc leaves. */
-    int rc = TUI("bob@example.org\t\t\tHi there\r|some text\x07|" KEY_ESC "more\x13|" KEY_ESC "-d|y|", "compose");
+    int rc = TUI("bob@example.org\t\t\tHi there\r|some text|\x07|" KEY_ESC "|more|\x13|" KEY_ESC "-d|y|", "compose");
     ASSERT(rc == 0 || rc == 1 || rc == 2, "the body editor is left");
     ASSERT(PHAS("Save and continue to the review"), "Ctrl-G shows the keys of the editor");
     ASSERT(PHAS("some textmore"), "the text typed around Ctrl-S is kept");

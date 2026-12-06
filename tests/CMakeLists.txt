@@ -65,6 +65,10 @@ set(SCRATCH ${CMAKE_SOURCE_DIR}/tests/common/test_scratch.c)
 
 project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs
     DEFINES TEST_CERT_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.crt" TEST_KEY_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.key")
+# email-cli's own main file is part of the runner: its main() is renamed, and
+# tests/unit/test_main_cli.c calls it in a forked child (EMAIL-332).
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main.c
+    PROPERTIES COMPILE_DEFINITIONS "main=email_cli_main")
 # The failing allocator hook (tests/common/fault_alloc.c) replaces the allocators of everything
 # linked into the runner, to test the out-of-memory branches (EMAIL-139).
 target_link_options(test-runner PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)

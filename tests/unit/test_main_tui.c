@@ -39,21 +39,20 @@ static void slurp(const char *path, char *buf, size_t size) {
  * line discipline hands output over a moment later, so a program that exits at once would
  * lose its last lines.  A marker is written after them and waited for (the order is kept).
  */
+static const char g_marker[] = "\033]777;tui-test-end\007";
+
+static int marker_arrived(void *arg) {
+    const PtyStdio *p = arg;
+    size_t n = p->len, m = sizeof(g_marker) - 1;
+    return p->buf && n >= m && memcmp(p->buf + n - m, g_marker, m) == 0;
+}
+
 static void pty_drain_to_marker(PtyStdio *p) {
-    static const char marker[] = "\033]777;tui-test-end\007";
     fflush(stdout);
     fflush(stderr);
-    if (write(STDOUT_FILENO, marker, sizeof(marker) - 1) < 0) return;
-    for (int i = 0; i < 5000; i++) {
-        size_t n = p->len;
-        if (p->buf && n >= sizeof(marker) - 1 &&
-            memcmp(p->buf + n - (sizeof(marker) - 1), marker, sizeof(marker) - 1) == 0) {
-            p->len = n - (sizeof(marker) - 1);       /* the marker is not part of the output */
-            return;
-        }
-        struct timespec ts = { 0, 1000000L };
-        nanosleep(&ts, NULL);
-    }
+    if (write(STDOUT_FILENO, g_marker, sizeof(g_marker) - 1) < 0) return;
+    if (test_wait_until(marker_arrived, p, 5000 * test_wait_scale()) == 0)
+        p->len -= sizeof(g_marker) - 1;              /* the marker is not part of the output */
 }
 
 /**

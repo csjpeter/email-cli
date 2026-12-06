@@ -68,6 +68,8 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
         memcpy(av, argv, sizeof(av[0]) * (size_t)(argc + 1));
         int rc = email_tui_main(argc, av);
         static char screen[262144];
+        fflush(stdout);
+        tcdrain(p.slave);          /* the line discipline hands output to the master a moment later */
         pty_stdio_end(&p, screen, sizeof(screen));
         FILE *f = fopen(out, "w");
         if (f) { fputs(screen, f); fclose(f); }
@@ -104,6 +106,8 @@ static int run_rules(const char *user, const char *keys) {
         rules_tui_editor(cfg);
         config_free(cfg);
         static char screen[262144];
+        fflush(stdout);
+        tcdrain(p.slave);          /* the line discipline hands output to the master a moment later */
         pty_stdio_end(&p, screen, sizeof(screen));
         FILE *f = fopen(out, "w");
         if (f) { fputs(screen, f); fclose(f); }

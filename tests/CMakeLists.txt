@@ -63,7 +63,7 @@ set(PTY_LIBS ${EMAIL_PTYTEST_LIB} util)
 set(PTY_INCLUDES ${CMAKE_SOURCE_DIR}/tests/common)
 set(SCRATCH ${CMAKE_SOURCE_DIR}/tests/common/test_scratch.c)
 
-project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs
+project_test(unit test-runner SOURCES ${UNIT_TEST_SOURCES} INCLUDES ${UNIT_TEST_INCLUDES} LINK email-client-static ${EMAIL_TUIKIT_LIB} ${EMAIL_PTYTEST_LIB} util NEEDS test-tls-certs mock-imap-server mock-smtp-server
     DEFINES TEST_CERT_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.crt" TEST_KEY_PATH="${CMAKE_BINARY_DIR}/tests/certs/test.key")
 # email-cli's own main file is part of the runner: its main() is renamed, and
 # tests/unit/test_main_cli.c calls it in a forked child (EMAIL-332).

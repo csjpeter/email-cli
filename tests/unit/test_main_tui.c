@@ -16,6 +16,7 @@
 #include "local_store.h"
 #include "mail_rules.h"
 #include "platform/path.h"
+#include "../../src/rules_tui.h"
 #include "pty_stdio.h"
 #include "test_helpers.h"
 
@@ -78,6 +79,38 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
         rc = WEXITSTATUS(status);
     sigaction(SIGCHLD, &old_chld, NULL);
     for (int i = 0; i < argc; i++) free(argv[i]);
+    slurp(out, g_out, sizeof(g_out));
+    return rc;
+}
+
+/** Runs the rules editor of @p user on a pseudo-terminal in a child of its own; the output is left in g_out. */
+static int run_rules(const char *user, const char *keys) {
+    const char *out = TP("tui-stdout");
+    fflush(stdout);
+    struct sigaction dfl, old_chld;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigaction(SIGCHLD, &dfl, &old_chld);
+    pid_t pid = fork();
+    if (pid == 0) {
+        PtyStdio p;
+        if (pty_stdio_begin(&p, 24, 100, keys) != 0) _exit(98);
+        if (dup2(p.slave, STDERR_FILENO) < 0) _exit(97);
+        Config *cfg = config_load_account(user);
+        if (!cfg) _exit(96);
+        local_store_init(cfg->host, cfg->user);
+        rules_tui_editor(cfg);
+        config_free(cfg);
+        static char screen[262144];
+        pty_stdio_end(&p, screen, sizeof(screen));
+        FILE *f = fopen(out, "w");
+        if (f) { fputs(screen, f); fclose(f); }
+        exit(0);
+    }
+    int status = 0, rc = -1;
+    if (pid > 0 && test_wait_child(pid, &status, 60000 * test_wait_scale()) == 0 && WIFEXITED(status))
+        rc = WEXITSTATUS(status);
+    sigaction(SIGCHLD, &old_chld, NULL);
     slurp(out, g_out, sizeof(g_out));
     return rc;
 }
@@ -160,20 +193,61 @@ static int screen_has(const char *text) {
     return r;
 }
 
-/** g_out with the escape sequences taken out, for reading while a test is written. */
-static void show(const char *what) {
-    printf("=== %s\n", what);
-    for (const char *p = g_out; *p; p++) {
+/**
+ * g_out as the text that was drawn, in the order it was drawn: the escape sequences are
+ * taken out; a move of the cursor forward or to a column of the same row becomes the blanks
+ * it skipped, a move to another row a line break.
+ */
+static const char *plain(void) {
+    static char buf[262144];
+    size_t n = 0;
+    int row = 0, col = 0;
+    for (const char *p = g_out; *p && n < sizeof(buf) - 8; p++) {
         if (*p == 033) {
             p++;
-            if (*p == '[') { p++; while (*p && !(*p >= '@' && *p <= '~')) p++; }
+            if (*p == '[' || *p == '(') {
+                int is_csi = *p == '[';
+                p++;
+                int args[4] = {0, 0, 0, 0}, na = 0, has = 0;
+                while (*p && !(*p >= '@' && *p <= '~')) {
+                    if (*p >= '0' && *p <= '9') { if (na < 4) args[na] = args[na] * 10 + (*p - '0'); has = 1; }
+                    else if (*p == ';') { na++; has = 0; }
+                    p++;
+                }
+                if (has || na) na++;
+                if (is_csi && *p == 'C') {                       /* cursor forward */
+                    for (int k = na ? args[0] : 1; k > 0 && n < sizeof(buf) - 8; k--) { buf[n++] = ' '; col++; }
+                } else if (is_csi && (*p == 'H' || *p == 'f')) {  /* cursor position */
+                    int r = na > 0 && args[0] ? args[0] : 1, c = na > 1 && args[1] ? args[1] : 1;
+                    if (r != row) { if (n && buf[n - 1] != '\n') buf[n++] = '\n'; }
+                    else for (; col < c && n < sizeof(buf) - 8; col++) buf[n++] = ' ';
+                    row = r;
+                    col = c;
+                }
+            }
             if (!*p) break;
             continue;
         }
-        if (*p == '\r') continue;
-        putchar(*p);
+        if (*p == '\r') { col = 1; continue; }
+        if (*p == '\n') { buf[n++] = '\n'; row++; col = 1; continue; }
+        buf[n++] = *p;
+        if (((unsigned char)*p & 0xC0) != 0x80) col++;
     }
-    printf("\n===\n");
+    buf[n] = '\0';
+    return buf;
+}
+
+/** 1 when the text was drawn at some point (escape sequences between its letters do not matter). */
+#define PHAS(text) (strstr(plain(), text) != NULL)
+
+/** Prints the plain text of the output, for reading while a test is written. */
+static void show(const char *what) {
+    const char *dump = getenv("TUI_DUMP");     /* a file to read the whole text from */
+    if (dump) {
+        FILE *f = fopen(dump, "w");
+        if (f) { fputs(plain(), f); fclose(f); }
+    }
+    printf("=== %s: %zu bytes\n", what, strlen(plain()));
 }
 
 #define EXPECT(call, status, text) do { \
@@ -411,7 +485,441 @@ static void test_tui_compose_attachments(void) {
     home_end();
 }
 
+#define TO_BODY "bob@example.org\t\t\tHi there\r|body text" KEY_ESC
+
+static void test_tui_review_screen(void) {
+    home_begin("review");
+    add_imap(ALICE);
+    /* ? shows the help; b edits the body again; e the headers; q asks, n stays, y discards. */
+    int rc = TUI(TO_BODY "?" KEY_ESC "b|more" KEY_ESC "e|\r|" "q" "n" "q" "y", "compose");
+    ASSERT(rc == 1, "a discarded message is not sent");
+    ASSERT(HAS(g_out, "Review help"), "? shows the review's shortcuts");
+    ASSERT(PHAS("Discard draft? To: bob@example.org, Subject: Hi there, 1 line(s), 0 attachment(s) [y/n]"),
+           "the discard question names what is thrown away");
+    ASSERT(HAS(g_out, "Cancelled. Draft discarded."), "and the answer is told");
+    /* From, To, Subject and the body line count are on the review screen. */
+    ASSERT(PHAS("From:    alice@example.org"), "the sender is shown");
+    ASSERT(PHAS("Body:    1 line"), "the body is counted in lines");
+    /* The actions menu: send to nobody is refused, the menu closes with Esc. */
+    rc = TUI("x@y.z\t\t\ts\r|text" KEY_ESC "-" KEY_ESC "q" "y", "compose");
+    ASSERT(rc == 1, "cancelled");
+    ASSERT(HAS(g_out, "Actions"), "the actions menu is drawn");
+    home_end();
+}
+
+static void test_tui_review_quit_keeps_the_draft(void) {
+    home_begin("draft");
+    add_imap(ALICE);
+    /* Ctrl-C in the review quits and leaves the draft for the next session. */
+    int rc = TUI(TO_BODY "\003", "compose");
+    ASSERT(rc == 1, "the compose was left without a send");
+    /* The next compose offers it, after its dialog; y resumes it: the subject is on the review screen. */
+    rc = TUI("a@b.c\ry" "y" KEY_ESC "\003", "compose");
+    ASSERT(PHAS("Unsent draft found"), "the unsent draft is offered");
+    ASSERT(PHAS("To: bob@example.org"), "with its recipient");
+    ASSERT(PHAS("Subject: Hi there"), "the resumed draft's subject is on the review screen");
+    ASSERT(rc == 1, "left without a send");
+    /* n starts afresh: the review shows the new dialog's recipient. */
+    rc = TUI("a@b.c\ry" "n" KEY_ESC "\003", "compose");
+    ASSERT(PHAS("Unsent draft found"), "the draft is offered again");
+    ASSERT(PHAS("To:      a@b.c"), "n starts a new message");
+    ASSERT(rc == 1, "left without a send");
+    home_end();
+}
+
+static void test_tui_reply_command(void) {
+    home_begin("reply");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    EXPECT(TUI("", "reply"), 1, "reply requires a UID argument.");
+    /* The dialog is prefilled with the sender and the subject; the review ends it. */
+    int rc = TUI("\r" KEY_ESC "q" "y", "reply", UID42);
+    ASSERT(rc == 1, "a discarded reply is not sent");
+    ASSERT(PHAS("Reply"), "the dialog is titled Reply");
+    ASSERT(PHAS("Dave <dave@example.org>"), "the sender of the message is the recipient");
+    ASSERT(PHAS("Subject: Re: Cached greeting"), "the subject is the original's with Re:");
+    rc = TUI(KEY_ESC, "reply", UID42);
+    ASSERT(rc == 1, "the dialog was cancelled");
+    rc = TUI("", "reply", "0000000000000099");
+    ASSERT(rc == 1, "a message that cannot be loaded is an error");
+    ASSERT(HAS(g_out, "Could not load message UID 0000000000000099."), "and the error names the UID");
+    /* The reply sent to a server that refuses: kept as a draft. */
+    rc = TUI("\r" KEY_ESC "-sy", "reply", UID42);
+    ASSERT(rc == 1, "a refused send is an error");
+    ASSERT(PHAS("Send failed. Saving to Drafts..."), "the failure is told");
+    home_end();
+}
+
+static void test_tui_embed_views(void) {
+    home_begin("embed");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    write_file(TP("tui-body.txt"), "Start of the body.\n");
+    /* compose: Esc cancels (2), the JSON line says so. */
+    int rc = TUI(KEY_ESC, "embed", "compose", "--account", ALICE, "--to", "bob@example.org",
+                 "--subject", "Embedded", "--body-file", TP("tui-body.txt"), "--json");
+    ASSERT(rc == 2, "an embedded compose left with Esc is cancelled");
+    ASSERT(HAS(g_out, "{\"sent\":false,\"id\":\"\",\"cancelled\":true}"), "the JSON line says cancelled");
+    /* compose: through the editor, a refused send is an error (1). */
+    rc = TUI("\r" KEY_ESC "-sy", "embed", "compose", "--account", ALICE, "--to", "bob@example.org",
+             "--subject", "Embedded", "--body-file", TP("tui-body.txt"));
+    ASSERT(rc == 1, "a refused send is an error");
+    ASSERT(HAS(g_out, "Error: the new message was not sent."), "the error is told");
+    ASSERT(PHAS("Start of the body."), "the body of the file is in the editor");
+    /* compose: discarded in the review is cancelled. */
+    rc = TUI("\r" KEY_ESC "q" "y", "embed", "compose", "--account", ALICE, "--to", "bob@example.org",
+             "--subject", "Embedded", "--json");
+    ASSERT(rc == 2, "a discarded message is cancelled");
+    /* reply and reply --all. */
+    rc = TUI("\r" KEY_ESC "q" "y", "embed", "reply", UID42, "--account", ALICE, "--json");
+    ASSERT(rc == 2, "a discarded reply is cancelled");
+    ASSERT(HAS(g_out, "\"cancelled\":true"), "the JSON line says cancelled");
+    ASSERT(HAS(g_out, "\"uid\":\"" UID42 "\""), "and names the message");
+    rc = TUI("\r" KEY_ESC "q" "y", "embed", "reply", UID42, "--all", "--account", ALICE);
+    ASSERT(rc == 2, "a discarded reply to all is cancelled");
+    rc = TUI("\r" KEY_ESC "-sy", "embed", "reply", UID42, "--account", ALICE, "--folder", "INBOX");
+    ASSERT(rc == 1, "a refused send is an error");
+    ASSERT(HAS(g_out, "Error: the reply to UID " UID42 " in folder INBOX was not sent."),
+           "the error names the message and the folder");
+    /* show: q leaves with 0, Esc with 2. */
+    rc = TUI("q", "embed", "show", UID42, "--account", ALICE, "--json");
+    ASSERT(rc == 0, "q leaves the embedded view");
+    ASSERT(HAS(g_out, "{\"viewed\":true,\"uid\":\"" UID42 "\",\"folder\":\"INBOX\",\"cancelled\":false}"),
+           "the JSON line names the view");
+    ASSERT(PHAS("Hello from the cache."), "the message text is shown");
+    rc = TUI(KEY_ESC, "embed", "show", UID42, "--account", ALICE, "--json");
+    ASSERT(rc == 2, "Esc cancels the embedded view");
+    ASSERT(HAS(g_out, "\"cancelled\":true"), "the JSON line says cancelled");
+    rc = TUI("q", "embed", "show", "0000000000000077", "--account", ALICE);
+    ASSERT(rc == 1, "a message that does not exist is an error");
+    home_end();
+}
+
+/* ── Mock servers ────────────────────────────────────────────────────── */
+
+static pid_t g_imap_pid = -1, g_smtp_pid = -1;
+static int g_imap_port, g_smtp_port;
+
+static void servers_end(void) {
+    pid_t *pids[2] = { &g_imap_pid, &g_smtp_pid };
+    for (int i = 0; i < 2; i++)
+        if (*pids[i] > 0) {
+            kill(*pids[i], SIGKILL);
+            waitpid(*pids[i], NULL, 0);
+            *pids[i] = -1;
+        }
+}
+
+/** Starts the mock IMAP and SMTP servers (tests/functional/mock_*_server.c) on ports of their own. */
+static void servers_begin(void) {
+    servers_end();
+    g_imap_port = g_smtp_port = 0;
+    g_imap_pid = test_spawn_mock("./tests/pty/mock-imap-server", "MOCK_IMAP", 0, &g_imap_port);
+    g_smtp_pid = test_spawn_mock("./tests/pty/mock-smtp-server", "MOCK_SMTP", 0, &g_smtp_port);
+    if (g_imap_pid < 0 || g_smtp_pid < 0) printf("  the mock servers did not start\n");
+}
+
+/** Starts the servers and an account of them; 0 when a server did not start. */
+#define LIVE(user) do { servers_begin(); ASSERT(g_imap_pid > 0 && g_smtp_pid > 0, "the mock servers start"); \
+                        add_live(user); } while (0)
+
+/** An account of the running mock servers. */
+static void add_live(const char *user) {
+    char host[64];
+    snprintf(host, sizeof(host), "imaps://127.0.0.1:%d", g_imap_port);
+    Config c = {0};
+    c.host = host;
+    c.user = (char *)user;
+    c.pass = (char *)"secret-pw";
+    c.folder = (char *)"INBOX";
+    c.smtp_host = (char *)"smtps://127.0.0.1";
+    c.smtp_port = g_smtp_port;
+    c.smtp_user = (char *)user;
+    c.smtp_pass = (char *)"secret-pw";
+    c.ssl_no_verify = 1;
+    c.sync_interval = 5;
+    if (config_save_account(&c) != 0) printf("  cannot save %s: %s\n", user, config_last_error());
+}
+
+/** Keys that open the account and the INBOX row of its folder browser. */
+#define OPEN_INBOX "\r|jjjjjj\r|"
+
+static void rules_seed(const char *user, int n) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/.config/email-cli/accounts/%s/rules.ini", getenv("HOME"), user);
+    if (n == 0) { unlink(path); return; }
+    char text[4096] = "";
+    for (int i = 1; i <= n; i++) {
+        char one[512];
+        if (i == 1)
+            snprintf(one, sizeof(one), "[rule \"R%02d\"]\nwhen = from:*@one.example.org or "
+                     "subject:\"*two*\" or to:*@three.example.org\nthen-add-label = L%02d\n\n", i, i);
+        else
+            snprintf(one, sizeof(one), "[rule \"R%02d\"]\nwhen = from:*@r%02d.example.org\n"
+                     "then-add-label = L%02d\n\n", i, i, i);
+        strncat(text, one, sizeof(text) - strlen(text) - 1);
+    }
+    write_file(path, text);
+}
+
+/** The text of the account's rules file. */
+static char *rules_text(const char *user) {
+    static char buf[16384];
+    char path[600];
+    snprintf(path, sizeof(path), "%s/.config/email-cli/accounts/%s/rules.ini", getenv("HOME"), user);
+    slurp(path, buf, sizeof(buf));
+    return buf;
+}
+
+static void test_tui_rules_overview(void) {
+    home_begin("rules-ov");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    /* No rules: the empty list says how to add one; ? shows the help; a opens the form, q leaves it. */
+    int rc = run_rules(ALICE, "?|" KEY_ESC "a|q|" KEY_ESC);
+    ASSERT(rc == 0, "Esc leaves the editor");
+    ASSERT(PHAS("(no rules -- press 'a' to add one)"), "an empty list says how to add a rule");
+    ASSERT(PHAS("Rules for " ALICE " (0 rules)"), "the title counts the rules");
+    ASSERT(PHAS("Rules help"), "? opens the help");
+    ASSERT(PHAS("New rule for " ALICE), "a opens the form of a new rule");
+    /* Three rules: navigation keys, and what Space, J, K, c and d write to the file. */
+    rules_seed(ALICE, 3);
+    rc = run_rules(ALICE, "j" "k" "G" "g" KEY_END KEY_HOME KEY_DOWN KEY_UP KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("Rules for " ALICE " (3 rules)"), "the title counts three rules");
+    ASSERT(PHAS("R01") && PHAS("R02") && PHAS("R03"), "the rules are listed");
+    ASSERT(PHAS("from contains") || PHAS("from matches"), "with what they do");
+    rc = run_rules(ALICE, " ");
+    ASSERT(strstr(rules_text(ALICE), "enabled = no") != NULL, "Space switches a rule off in the file");
+    ASSERT(PHAS("off"), "and the list says so");
+    rc = run_rules(ALICE, " " KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "enabled") == NULL, "Space again switches it on: no enabled line");
+    rc = run_rules(ALICE, "J" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "R01") > strstr(rules_text(ALICE), "R02"), "J moves R01 below R02");
+    rc = run_rules(ALICE, "jK" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "R01") < strstr(rules_text(ALICE), "R02"), "K moves it back");
+    rc = run_rules(ALICE, "K" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "R01") < strstr(rules_text(ALICE), "R02"), "K on the first rule moves nothing");
+    rc = run_rules(ALICE, "c" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "R01 (copy)") != NULL, "c adds a copy of the rule");
+    rules_seed(ALICE, 3);
+    rc = run_rules(ALICE, "dn" "d" "\r" "d" KEY_ESC "d" "y" KEY_ESC);
+    ASSERT(PHAS("Delete the rule \"R01\"?"), "d asks before it deletes, naming the rule");
+    ASSERT(strstr(rules_text(ALICE), "R01") == NULL, "y deletes the rule");
+    ASSERT(strstr(rules_text(ALICE), "R02") != NULL, "and only that one");
+    ASSERT(rc == 0, "left");
+    home_end();
+}
+
+static void test_tui_rules_form(void) {
+    home_begin("rules-form");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    /* A new rule: the name, a condition, a second condition, labels, saved. */
+    int rc = run_rules(ALICE,
+        "a|s|\r|"                         /* the empty form refuses to save */
+        "\r|Acme mails\r|"                /* the name */
+        "s|\r|"                            /* no condition yet */
+        "jj\r|\r|"                         /* add a condition: the empty value is refused */
+        "example.com\r|"                   /* the value */
+        "a|" KEY_UP KEY_UP KEY_UP KEY_RIGHT KEY_RIGHT KEY_DOWN KEY_RIGHT KEY_DOWN KEY_DOWN "zzz\r|"
+        "jjja|\r|"                         /* add an action: labels */
+        "j" " " KEY_END " " "\r|Work, Clients\r|"
+        "s|" KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("The rule needs a name."), "an empty form is refused: the name");
+    ASSERT(PHAS("The rule needs a condition."), "a rule without a condition is refused");
+    ASSERT(PHAS("The value is empty."), "an empty value is refused with a reason");
+    ASSERT(PHAS("from contains example.com"), "the clause is a row");
+    ASSERT(PHAS("from:*example.com*"), "and the text view shows the expression");
+    ASSERT(PHAS("not subject contains zzz"), "the second clause is negated");
+    ASSERT(PHAS("Rules for " ALICE " (1 rule)"), "s saves the rule and the overview counts it");
+    ASSERT(strstr(rules_text(ALICE), "[rule \"Acme mails\"]") != NULL, "the rule is in the file");
+    ASSERT(strstr(rules_text(ALICE), "from:*example.com* and !subject:*zzz*") != NULL, "with its condition");
+    ASSERT(strstr(rules_text(ALICE), "Work") != NULL, "and its labels");
+    home_end();
+}
+
+static void test_tui_rules_edit_existing(void) {
+    home_begin("rules-edit");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    rules_seed(ALICE, 3);
+    /* A condition is deleted, Esc asks, n stays, y leaves and the file is untouched. */
+    int rc = run_rules(ALICE, "\r|jjd" KEY_ESC "n" KEY_ESC "y" KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("Edit rule for " ALICE), "Enter opens the rule in the form");
+    ASSERT(PHAS("Throw away the changes of this rule?"), "Esc after a change asks before it is thrown away");
+    ASSERT(strstr(rules_text(ALICE), "one.example.org") != NULL, "Yes leaves the file untouched");
+    /* The label is renamed, s saves the rule in its place. */
+    rc = run_rules(ALICE, "\r|jjjjjjj\r|" KEY_BS KEY_BS KEY_BS KEY_BS "Renamed\r|s|" KEY_ESC);
+    ASSERT(PHAS("Label to add"), "Enter on a label row asks for the label");
+    ASSERT(strstr(rules_text(ALICE), "= Renamed") != NULL, "s saves the renamed label");
+    ASSERT(strstr(rules_text(ALICE), "= L01") == NULL, "in place of the old one");
+    /* The condition as text: a valid addition, an invalid one, one with grouping. */
+    rules_seed(ALICE, 3);
+    char wipe[1024] = "";
+    for (int i = 0; i < 120; i++) strcat(wipe, KEY_BS);
+    char keys[4096];
+    snprintf(keys, sizeof(keys),
+             "\r|jjjjjj\r|" KEY_END " and from:x\r|"
+             "\r|" KEY_END " and colour:red\r|\r|"
+             "\r|%sfrom:a and (subject:b or to:c)\r|"
+             "a|\r|s|" KEY_ESC, wipe);
+    rc = run_rules(ALICE, keys);
+    ASSERT(PHAS("The condition as text"), "Enter on the text row edits the text");
+    ASSERT(PHAS("Not a valid condition"), "an invalid text is refused with the reason");
+    ASSERT(PHAS("edit it as text"), "a condition with grouping says it is kept as text");
+    ASSERT(strstr(rules_text(ALICE), "from:a and (subject:b or to:c)") != NULL, "and is saved as typed");
+    /* Help, the name clash, the Enabled row and the discard key. */
+    rules_seed(ALICE, 3);
+    rc = run_rules(ALICE, "j\r|?|" KEY_ESC "\r|" KEY_BS KEY_BS KEY_BS "R01\r|s|\r|" KEY_ESC "y" KEY_ESC);
+    ASSERT(PHAS("Another rule has this name."), "a name that another rule has is refused");
+    rc = run_rules(ALICE, "j\r|j\r|s|" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "enabled = no") != NULL, "Enter on the Enabled row switches the rule off");
+    home_end();
+}
+
+static void test_tui_rules_actions(void) {
+    home_begin("rules-act");
+    add_imap(ALICE);
+    add_cached_mail(ALICE);
+    rules_seed(ALICE, 2);
+    /* On the action row, a offers the actions as a list: a folder to move to and an address to forward to. */
+    int rc = run_rules(ALICE, "\r|jjjjjjja|jj\r|Archive\r|"          /* Move to a folder */
+                              "a|jjj\r|fwd@example.org\r|"            /* Forward to an address */
+                              "s|" KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("Add an action"), "a on an action row offers the actions");
+    ASSERT(PHAS("Move to a folder"), "among them the folder");
+    ASSERT(PHAS("Forward to an address"), "and the address");
+    ASSERT(strstr(rules_text(ALICE), "Archive") != NULL, "the folder is written to the file");
+    ASSERT(strstr(rules_text(ALICE), "fwd@example.org") != NULL, "and so is the address");
+    /* Both are rows now: Enter edits them, d clears them, the label rows are removed with d. */
+    rc = run_rules(ALICE, "\r|jjjjjjjj\r|" KEY_BS KEY_BS KEY_BS KEY_BS KEY_BS KEY_BS KEY_BS "Spam\r|"
+                          "j\r|\r|"
+                          "s|" KEY_ESC);
+    ASSERT(strstr(rules_text(ALICE), "Spam") != NULL, "Enter on the folder row edits it");
+    rc = run_rules(ALICE, "\r|jjjjjjjd" "jd" "jd" "s|" KEY_ESC);
+    ASSERT(rc == 0, "left");
+    /* Labels from a list: tick one, a new one. */
+    rules_seed(ALICE, 2);
+    rc = run_rules(ALICE, "\r|jjjjjjja|\r|j " KEY_END " \r|Fresh\r|s|" KEY_ESC);
+    ASSERT(PHAS("Labels to add"), "the labels are a list to pick from");
+    ASSERT(PHAS("(a new label...)"), "with an entry for a new one");
+    ASSERT(strstr(rules_text(ALICE), "Fresh") != NULL, "a new label is written");
+    rules_seed(ALICE, 2);
+    rc = run_rules(ALICE, "\r|jjjjjjja|j\r|\r|s|" KEY_ESC);
+    ASSERT(PHAS("Labels to remove"), "the second action removes labels");
+    home_end();
+}
+
+static void test_tui_rules_apply(void) {
+    home_begin("rules-apply");
+    LIVE(ALICE);
+    add_cached_mail(ALICE);
+    write_file(TP("tui-home-rules-apply/.config/email-cli/accounts/" ALICE "/rules.ini"),
+               "[rule \"Tag\"]\nwhen = from:*example*\nthen-add-label = Tagged\n\n"
+               "[rule \"Never\"]\nwhen = from:*@nowhere.invalid\nthen-add-label = Nothing\n\n");
+    /* p: the dry run changes nothing. */
+    int rc = run_rules(ALICE, "p|" KEY_ESC KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("Rules preview (dry run, nothing changed)"), "p shows the dry run");
+    ASSERT(PHAS("[dry-run]"), "the report says it is a dry run");
+    /* A: the preview, y, the question; n changes nothing. */
+    rc = run_rules(ALICE, "A|y|n|" KEY_ESC);
+    ASSERT(PHAS("Change 1 message now?"), "after the preview, y asks before changing");
+    /* A: yes, yes: the report and the offer to undo, n keeps it; u takes it back. */
+    rc = run_rules(ALICE, "A|y|y|" KEY_ESC "n|" "u|y|" KEY_ESC KEY_ESC);
+    ASSERT(PHAS("Rules applied: " ALICE " (1 message changed)"), "y applies and shows the report");
+    ASSERT(PHAS("Undo this apply now?"), "the undo is offered");
+    ASSERT(PHAS("Take back the last rules apply"), "u asks first");
+    ASSERT(PHAS("Undo of the last apply"), "and shows what it restored");
+    /* The offer right after an apply: Yes undoes it at once; u with n takes nothing back. */
+    rc = run_rules(ALICE, "A|y|y|" KEY_ESC "y|" KEY_ESC "u|n|" KEY_ESC);
+    ASSERT(rc == 0, "left");
+    ASSERT(PHAS("restored"), "Yes at the offer takes the apply back");
+    servers_end();
+    home_end();
+}
+
+static void test_tui_navigation(void) {
+    home_begin("nav");
+    LIVE(ALICE);
+    add_cached_mail(ALICE);
+    /* Accounts: help, the log, back out of the help; Esc quits. */
+    int rc = TUI("?|" KEY_ESC "L|" KEY_ESC KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc on the accounts screen quits");
+    ASSERT(PHAS("Email Accounts (1)"), "the accounts screen is titled with the count");
+    ASSERT(PHAS(ALICE), "the account is listed");
+    ASSERT(PHAS("Send via"), "with its sending server");
+    /* Folders: back to the accounts with q, open the account again, quit from the list. */
+    rc = TUI("\r|q|\r|jjjjjj\r|q|q|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "Esc on the accounts screen quits after the round trip");
+    ASSERT(PHAS("Folders — " ALICE), "the folder browser is titled with the account");
+    ASSERT(PHAS("Cached greeting") || PHAS("(empty)"), "the INBOX list was drawn");
+    /* Backspace in the folder browser is also a way back to the accounts. */
+    rc = TUI("\r|" KEY_BS "|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "Backspace leaves the folder browser");
+    servers_end();
+    home_end();
+}
+
+static void test_tui_list_actions(void) {
+    home_begin("listact");
+    LIVE(ALICE);
+    add_cached_mail(ALICE);
+    /* c, r, F and A open the compose dialog; Esc cancels it and the list is back. */
+    int rc = TUI(OPEN_INBOX "c" KEY_ESC "r" KEY_ESC "y|F" KEY_ESC "y|A" KEY_ESC "y|q|q|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "the keys of the list and Esc leave the program");
+    ASSERT(PHAS("New Message"), "c opens the new message dialog");
+    ASSERT(PHAS("Reply"), "r opens the reply dialog");
+    ASSERT(PHAS("Forward"), "F opens the forward dialog");
+    ASSERT(PHAS("Reply All"), "A opens the reply-all dialog");
+    servers_end();
+    home_end();
+}
+
+static void test_tui_sending(void) {
+    home_begin("sending");
+    LIVE(ALICE);
+    add_cached_mail(ALICE);
+    /* A new message sent to the mock server: sent, and kept in the local Sent folder. */
+    int rc = TUI(TO_BODY "-sy", "compose");
+    ASSERT(rc == 0, "a sent message ends the compose with success");
+    ASSERT(PHAS("Sending..."), "the send screen says it is sending");
+    ASSERT(PHAS("Message sent."), "and that the message was sent");
+    ASSERT(PHAS("Saved locally."), "and that a copy was kept");
+    /* The same from the list: compose, reply, forward and reply-all each end with a key press. */
+    rc = TUI(OPEN_INBOX "c" "bob@example.org\t\t\tFrom list\r|text" KEY_ESC "-sy|x"
+             "r\r|reply text" KEY_ESC "-sy|x"
+             "F" "carol@example.org\r|fwd text" KEY_ESC "-sy|x"
+             "A\r|all text" KEY_ESC "-sy|x"
+             "q|q|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "the keys of the list and Esc leave the program");
+    ASSERT(PHAS("[Press any key to return to inbox]"), "a send is followed by a pause to read its result");
+    ASSERT(PHAS("Subject: Re: Cached greeting"), "the reply has the subject of the message");
+    ASSERT(PHAS("Subject: Fwd: Cached greeting"), "the forward has its own subject");
+    /* A reply that is discarded in the review: the list returns after the pause. */
+    rc = TUI(OPEN_INBOX "r\r|" KEY_ESC "q" "y|x" "q|q|" KEY_ESC, NULL);
+    ASSERT(rc == 0, "left");
+    servers_end();
+    home_end();
+}
+
 void test_main_tui(void) {
+    RUN_TEST(test_tui_sending);
+    RUN_TEST(test_tui_rules_overview);
+    RUN_TEST(test_tui_rules_form);
+    RUN_TEST(test_tui_rules_edit_existing);
+    RUN_TEST(test_tui_rules_actions);
+    RUN_TEST(test_tui_rules_apply);
+    RUN_TEST(test_tui_navigation);
+    RUN_TEST(test_tui_list_actions);
+    RUN_TEST(test_tui_reply_command);
+    RUN_TEST(test_tui_embed_views);
+    RUN_TEST(test_tui_review_screen);
+    RUN_TEST(test_tui_review_quit_keeps_the_draft);
     RUN_TEST(test_tui_compose_dialog_errors);
     RUN_TEST(test_tui_compose_dialog_editing);
     RUN_TEST(test_tui_compose_contacts);

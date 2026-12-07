@@ -6955,6 +6955,7 @@ int email_service_sync(const Config *cfg, int force_reconcile) {
     }
 
     MailRules *imap_rules = mail_rules_load(local_store_account_name());
+    const time_t rules_now = time(NULL);   /* the age conditions of this run (EMAIL-338) */
     mail_rules_report_errors(stderr, local_store_account_name(), imap_rules);   /* EMAIL-314 */
 
     for (int fi = 0; fi < folder_count; fi++) {
@@ -7180,7 +7181,7 @@ int email_service_sync(const Config *cfg, int force_reconcile) {
                     /* Apply sorting rules to new message */
                     if (imap_rules && imap_rules->count > 0) {
                         MailMsgCtx mctx;
-                        mail_msg_ctx_from_raw(&mctx, raw);   /* EMAIL-313 */
+                        mail_msg_ctx_from_raw(&mctx, raw, rules_now);   /* EMAIL-313 */
                         char **add_labels = NULL; int add_count = 0;
                         char **rm_labels  = NULL; int rm_count  = 0;
                         int fired_count = mail_rules_apply_ctx(imap_rules, &mctx,
@@ -7848,14 +7849,15 @@ static void count_rule_matches(const MailRules *rules, int *counts,
  * when the local store has it (body and date included), else the cached
  * decoded From and Subject. */
 static void apply_ctx_for(MailMsgCtx *ctx, const char *folder, const char *uid,
-                          const char *from, const char *subject) {
+                          const char *from, const char *subject, time_t now) {
     char *raw = local_msg_load(folder, uid);
     if (raw) {
-        mail_msg_ctx_from_raw(ctx, raw);
+        mail_msg_ctx_from_raw(ctx, raw, now);
         free(raw);
         return;
     }
     memset(ctx, 0, sizeof(*ctx));
+    ctx->now     = now;
     ctx->from    = from    ? strdup(from)    : NULL;
     ctx->subject = subject ? strdup(subject) : NULL;
 }
@@ -7910,6 +7912,7 @@ static void print_rule_matches(FILE *out, const MailRules *rules,
 
 int email_service_apply_rules_to(FILE *out, const char *only_account,
                                  int dry_run, int verbose) {
+    const time_t rules_now = time(NULL);   /* the age conditions of this run (EMAIL-338) */
     int count = 0;
     AccountEntry *accounts = config_list_accounts(&count);
     if (!accounts || count == 0) {
@@ -7973,7 +7976,7 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
                 char **add_out = NULL; int add_count = 0;
                 char **rm_out  = NULL; int rm_count  = 0;
                 MailMsgCtx mctx;
-                apply_ctx_for(&mctx, "", uid, fields[0], fields[1]);
+                apply_ctx_for(&mctx, "", uid, fields[0], fields[1], rules_now);
                 char *lnames = gmail_label_names_csv(fields[3]);
                 int fired_idx[64];
                 int fired = mail_rules_apply_ctx_trace(rules, &mctx, lnames,
@@ -8093,7 +8096,7 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
                 char **add_out = NULL; int add_count = 0;
                 char **rm_out  = NULL; int rm_count  = 0;
                 MailMsgCtx mctx;
-                apply_ctx_for(&mctx, imap_folder, e->uid, e->from, e->subject);
+                apply_ctx_for(&mctx, imap_folder, e->uid, e->from, e->subject, rules_now);
                 int fired_idx[64];
                 int fired = mail_rules_apply_ctx_trace(rules, &mctx, existing,
                                                        &add_out, &add_count,
@@ -8308,11 +8311,11 @@ static int rule_name_is(const char *name, size_t len, void *vctx) {
     return strlen(c->name) == len && strncmp(c->name, name, len) == 0;
 }
 
-typedef struct { const MailRules *rules; RuleStat *stats; } StatsCtx;
+typedef struct { const MailRules *rules; RuleStat *stats; time_t now; } StatsCtx;
 static int stats_cb(const RuleScanMsg *m, void *vctx) {
     StatsCtx *c = vctx;
     MailMsgCtx mc;
-    apply_ctx_for(&mc, m->folder, m->uid, m->from, m->subject);
+    apply_ctx_for(&mc, m->folder, m->uid, m->from, m->subject, c->now);
     for (int r = 0; r < c->rules->count; r++) {
         MailRule probe = c->rules->rules[r];
         probe.disabled = 0;           /* an off rule shows what it would match */
@@ -8325,7 +8328,7 @@ static int stats_cb(const RuleScanMsg *m, void *vctx) {
 
 int email_service_rules_stats(const char *account, const MailRules *rules, RuleStat *stats) {
     memset(stats, 0, (size_t)rules->count * sizeof(RuleStat));
-    StatsCtx c = { rules, stats };
+    StatsCtx c = { rules, stats, time(NULL) };
     if (email_service_rules_scan(account, stats_cb, &c) < 0) return -1;
     OpHistory h = {0};
     if (op_history_load(account, NULL, &h) == 0) {
@@ -8350,13 +8353,14 @@ typedef struct {
     MailRule rule;
     int total, count, max_first;
     RulePreviewMsg *first;
+    time_t now;
 } PreviewCtx;
 
 static int preview_cb(const RuleScanMsg *m, void *vctx) {
     PreviewCtx *c = vctx;
     c->total++;
     MailMsgCtx mc;
-    apply_ctx_for(&mc, m->folder, m->uid, m->from, m->subject);
+    apply_ctx_for(&mc, m->folder, m->uid, m->from, m->subject, c->now);
     int hit = mail_rule_matches_ctx(&c->rule, &mc, m->labels);
     mail_msg_ctx_free(&mc);
     if (!hit)
@@ -8377,7 +8381,7 @@ int email_service_rules_preview(const char *account, const char *when, int *tota
     WhenNode *t = when_parse(when);
     if (!t) return -1;
     when_node_free(t);
-    PreviewCtx c = { {0}, 0, 0, max_first, first };
+    PreviewCtx c = { {0}, 0, 0, max_first, first, time(NULL) };
     c.rule.when = (char *)when;
     if (email_service_rules_scan(account, preview_cb, &c) < 0) return -1;
     *total = c.total;
@@ -8460,7 +8464,8 @@ int email_service_rules_test(FILE *out, const char *account, const char *key) {
     int na = 0, nr = 0, fired = 0;
     char *move = NULL;
     MailMsgCtx mc;
-    apply_ctx_for(&mc, fc.folder ? fc.folder : "", fc.uid, fc.from, fc.subject);
+    apply_ctx_for(&mc, fc.folder ? fc.folder : "", fc.uid, fc.from, fc.subject,
+                  time(NULL));
     if (n > 0)
         fired = mail_rules_apply_ctx_trace(rules, &mc, fc.labels,
                                            &add, &na, &rm, &nr, &move, fired_idx, 64);

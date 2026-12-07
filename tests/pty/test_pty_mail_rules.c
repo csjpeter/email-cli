@@ -24,6 +24,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"

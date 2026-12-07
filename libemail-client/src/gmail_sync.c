@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <stddef.h>
 
 /* ── Progress callbacks ───────────────────────────────────────────── */
@@ -124,7 +125,7 @@ static void apply_rules_to_new_message(const MailRules *rules, const char *uid,
     if (!rules || rules->count == 0) return;
 
     MailMsgCtx mctx;   /* EMAIL-313: the same context as rules apply */
-    mail_msg_ctx_from_raw(&mctx, raw_msg);
+    mail_msg_ctx_from_raw(&mctx, raw_msg, time(NULL));   /* the clock of this sync step */
 
     /* Build labels_csv using friendly names where available */
     size_t lcsz = 1;

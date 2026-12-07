@@ -1085,6 +1085,7 @@ static int confirm_irreversible(const char *what) {
     printf("%s\nThis cannot be undone and is not revertable. Continue? [y/N] ", what);
     fflush(stdout);
     char line[64];
+    terminal_idle_mark(STDIN_FILENO);
     if (!fgets(line, sizeof(line), stdin)) {
         printf("\n");
         return 0;
@@ -1100,6 +1101,7 @@ static int confirm_irreversible_or_revert(const char *what) {
     printf("%s\nContinue? [y/N] ", what);
     fflush(stdout);
     char line[64];
+    terminal_idle_mark(STDIN_FILENO);
     if (!fgets(line, sizeof(line), stdin)) {
         printf("\n");
         return 0;

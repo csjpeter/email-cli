@@ -100,7 +100,7 @@ static int menu_letters_ok(const MenuRow *rows, int n) {
     do {                                                                                   \
         pty_send_str((s), "-");                                                            \
         ASSERT_WAIT_FOR((s), "Actions", WAIT_MS);                                          \
-        pty_settle((s), 300);                                                              \
+        pty_keys_done(s);                                                              \
         (n) = menu_read((s), (rows), (screen_rows));                                       \
         if ((n) != (nwant) + 0 && (n) != -2) menu_dump((rows), (n));                       \
         ASSERT((n) >= (nwant), what ": the menu has the expected number of entries");      \

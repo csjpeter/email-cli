@@ -18,6 +18,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -159,19 +160,19 @@ static PtySession *at_dialog(int ncontacts) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "c");
     if (pty_wait_for(s, "New Message", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -196,13 +197,13 @@ static void press(PtySession *s, const char *k) {
     else if (strcmp(k, "F1") == 0)    pty_send_key(s, PTY_KEY_F1);
     else if (strcmp(k, "^C") == 0)    pty_send_key(s, PTY_KEY_CTRL_C);
     else                              pty_send_str(s, k);
-    pty_settle(s, 250);
+    pty_keys_done(s);
 }
 
 /* Types text into the active field, one settle at the end. */
 static void typed(PtySession *s, const char *text) {
     pty_send_str(s, text);
-    pty_settle(s, 300);
+    pty_keys_done(s);
 }
 
 /* The field the caret is in: 0 To .. 4 Attach (the row of the caret - ROW_TO). */

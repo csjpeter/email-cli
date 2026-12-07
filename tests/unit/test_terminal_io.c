@@ -164,6 +164,33 @@ static void test_term_resize_returns_ignored(void) {
     ASSERT(k == TERM_KEY_IGNORE, "a resize wakes the wait and asks the caller to redraw");
 }
 
+/* EMAIL-338: the key log says the program waits for input, and only then. */
+static void test_term_idle_mark(void) {
+    const char *log = TP("idle-mark.log");
+    unlink(log);
+    int fd[2];
+    ASSERT(pipe(fd) == 0, "idle mark: a pipe as the input");
+    unsetenv("EMAIL_TUI_KEY_LOG");
+    terminal_idle_mark(fd[0]);
+    ASSERT(access(log, F_OK) != 0, "idle mark: nothing is written without the variable");
+    setenv("EMAIL_TUI_KEY_LOG", log, 1);
+    long long before = test_now_ns();
+    terminal_idle_mark(fd[0]);
+    long long first = test_key_log_last(log);
+    ASSERT(first >= before && first <= test_now_ns(), "idle mark: an idle input is recorded with its time");
+    ASSERT(write(fd[1], "k", 1) == 1, "idle mark: a key is waiting");
+    terminal_idle_mark(fd[0]);
+    ASSERT(test_key_log_last(log) == first, "idle mark: no record while input waits");
+    char c;
+    ASSERT(read(fd[0], &c, 1) == 1, "idle mark: the key is read");
+    terminal_idle_mark(fd[0]);
+    ASSERT(test_key_log_last(log) > first, "idle mark: a later record once it is read");
+    ASSERT(test_log_count(log, "idle ") == 2, "idle mark: two records in all");
+    unsetenv("EMAIL_TUI_KEY_LOG");
+    close(fd[0]);
+    close(fd[1]);
+}
+
 void test_terminal_io(void) {
     RUN_TEST(test_term_line_typed_and_erased);
     RUN_TEST(test_term_line_masked);
@@ -175,4 +202,5 @@ void test_terminal_io(void) {
     RUN_TEST(test_term_size_and_quit_flag);
     RUN_TEST(test_term_raw_exit_shows_cursor);
     RUN_TEST(test_term_resize_returns_ignored);
+    RUN_TEST(test_term_idle_mark);
 }

@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -41,11 +42,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
     pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -194,10 +195,10 @@ static PtySession *tui_open_to_folders(void) {
     PtySession *s = tui_run();
     if (!s) return NULL;
     if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -208,12 +209,12 @@ static PtySession *tui_open_to_inbox(void) {
     PtySession *s = tui_open_to_folders();
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_HOME);
-    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_settle(s, 50); }
+    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
     if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -285,7 +286,7 @@ static void test_successful_send_saves_locally(void) {
     /* Press 'c' to open compose dialog */
     pty_send_str(s, "c");
     ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     /* Fill To: field and Tab to Subject */
     pty_send_str(s, "recipient@example.com");
@@ -304,7 +305,7 @@ static void test_successful_send_saves_locally(void) {
     ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Message sent.", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     ASSERT_SEND_SCREEN_WHOLE(s, "Saved locally.");
     ASSERT_ROW_CONTAINS(s, 3, "  Message sent.");
 
@@ -327,7 +328,7 @@ static void test_failed_send_saves_to_drafts(void) {
 
     pty_send_str(s, "c");
     ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     pty_send_str(s, "recipient@example.com");
     pty_send_key(s, PTY_KEY_TAB);
@@ -344,7 +345,7 @@ static void test_failed_send_saves_to_drafts(void) {
     REVIEW_SEND(s);
     ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Saved to Drafts", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     ASSERT_SEND_SCREEN_WHOLE(s, "Saved to Drafts");
     ASSERT_ROW_CONTAINS(s, 3, "  Send failed. Saving to Drafts...");
 
@@ -367,7 +368,7 @@ static void test_sync_uploads_pending_and_clears_queue(void) {
 
     pty_send_str(s, "c");
     ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "recipient@example.com");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
@@ -407,7 +408,7 @@ static void test_pending_queue_survives_restart(void) {
 
     pty_send_str(s, "c");
     ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "recipient@example.com");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);

@@ -156,22 +156,15 @@ void mail_rules_free(MailRules *rules);
  * The label sets from earlier rules are visible to later rules' if-label checks.
  *
  * @param rules        Rule set to apply.
- * @param from         Decoded From display string (may be NULL).
- * @param subject      Decoded Subject string (may be NULL).
- * @param to           Decoded To string (may be NULL).
- * @param labels_csv   Current comma-separated label string (may be NULL).
- * @param body         Plain-text body (may be NULL — body conditions are skipped).
- * @param message_date Unix timestamp of the message Date header (0 = unknown, age conditions skipped).
+ * @param f            The message and the time its age is counted to (WhenFacts);
+ *                     a date of 0 skips the legacy age conditions.
  * @param add_out      Heap-allocated array of label strings to add. Caller frees.
  * @param add_count    Number of entries in *add_out.
  * @param rm_out       Heap-allocated array of label strings to remove. Caller frees.
  * @param rm_count     Number of entries in *rm_out.
  * @return Number of rules that fired (0 = no action needed).
  */
-int mail_rules_apply(const MailRules *rules,
-                     const char *from, const char *subject,
-                     const char *to, const char *labels_csv,
-                     const char *body, time_t message_date,
+int mail_rules_apply(const MailRules *rules, const WhenFacts *f,
                      char ***add_out, int *add_count,
                      char ***rm_out,  int *rm_count);
 
@@ -180,10 +173,7 @@ int mail_rules_apply(const MailRules *rules,
  * @param move_folder_out  Set to a strdup'd copy of then_move_folder (caller frees),
  *                         or NULL if no fired rule has then_move_folder.
  */
-int mail_rules_apply_ex(const MailRules *rules,
-                        const char *from, const char *subject,
-                        const char *to, const char *labels_csv,
-                        const char *body, time_t message_date,
+int mail_rules_apply_ex(const MailRules *rules, const WhenFacts *f,
                         char ***add_out, int *add_count,
                         char ***rm_out,  int *rm_count,
                         char **move_folder_out);
@@ -193,10 +183,7 @@ int mail_rules_apply_ex(const MailRules *rules,
  * @param fired_idx  Receives the indexes of the fired rules in order (may be NULL).
  * @param fired_max  Capacity of @p fired_idx.
  */
-int mail_rules_apply_trace(const MailRules *rules,
-                           const char *from, const char *subject,
-                           const char *to, const char *labels_csv,
-                           const char *body, time_t message_date,
+int mail_rules_apply_trace(const MailRules *rules, const WhenFacts *f,
                            char ***add_out, int *add_count,
                            char ***rm_out,  int *rm_count,
                            char **move_folder_out,
@@ -205,19 +192,11 @@ int mail_rules_apply_trace(const MailRules *rules,
 /**
  * @brief Returns 1 if all conditions of the rule match the message, 0 otherwise.
  *
- * @param rule       Rule to test (NULL → returns 0).
- * @param from       Decoded From string (may be NULL).
- * @param subject    Decoded Subject string (may be NULL).
- * @param to         Decoded To string (may be NULL).
- * @param labels_csv Comma-separated label string (may be NULL).
- * @param body       Plain-text body (may be NULL — if-body skipped).
- * @param message_date Unix timestamp (0 = unknown — age conditions skipped).
+ * @param rule  Rule to test (NULL → returns 0).
+ * @param f     The message and the time its age is counted to.
  * @return 1 if all conditions match, 0 otherwise.
  */
-int mail_rule_matches(const MailRule *rule,
-                      const char *from, const char *subject,
-                      const char *to, const char *labels_csv,
-                      const char *body, time_t message_date);
+int mail_rule_matches(const MailRule *rule, const WhenFacts *f);
 
 /**
  * @brief What the rules see of one message (EMAIL-313): the decoded headers,
@@ -230,13 +209,15 @@ typedef struct {
     char   *to;       /**< Decoded To header */
     char   *body;     /**< Plain-text body (NULL when unavailable) */
     time_t  date;     /**< Unix time of the Date header (0 = unknown) */
+    time_t  now;      /**< Time the age is counted to; the caller's, read once */
 } MailMsgCtx;
 
 /**
  * @brief Fills a context from a raw RFC 5322 message.
  * @param raw  Raw message (NULL gives an empty context).
+ * @param now  The time the age of the message is counted to.
  */
-void mail_msg_ctx_from_raw(MailMsgCtx *ctx, const char *raw);
+void mail_msg_ctx_from_raw(MailMsgCtx *ctx, const char *raw, time_t now);
 
 /** @brief Releases the strings of a context. */
 void mail_msg_ctx_free(MailMsgCtx *ctx);

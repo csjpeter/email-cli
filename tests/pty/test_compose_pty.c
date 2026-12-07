@@ -10,6 +10,7 @@
  */
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -30,11 +31,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
     pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -256,7 +257,7 @@ static void test_send_no_smtp_config(void) {
     ASSERT(s != NULL, "no smtp cfg: opens");
     /* Should still attempt; derives SMTP from IMAP host */
     /* We just check it exits (doesn't hang) */
-    pty_settle(s, SETTLE_MS * 5);
+    pty_keys_done(s);
     pty_close(s);
 }
 
@@ -456,7 +457,7 @@ static PtySession *open_password_prompt(void) {
     if (pty_wait_for(s, "IMAP Username", WAIT_MS) != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "IMAP Password", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -492,7 +493,7 @@ static void test_password_backspace(void) {
     PtySession *s = open_password_prompt();
     ASSERT(s != NULL, "password backspace: prompt reached");
     pty_send_str(s, "abcXX");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_BACK);
     pty_send_key(s, PTY_KEY_BACK);
     pty_send_str(s, "d");
@@ -546,7 +547,7 @@ static void test_password_ctrl_c_cancels(void) {
     PtySession *s = open_password_prompt();
     ASSERT(s != NULL, "password ctrl-c: prompt reached");
     pty_send_str(s, "half");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_C);
     ASSERT_WAIT_FOR(s, "Cancelled", WAIT_MS);
     PTY_AWAIT(s, !pty_screen_contains(s, "Check logs"));

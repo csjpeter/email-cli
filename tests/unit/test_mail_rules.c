@@ -13,6 +13,21 @@
 
 /* ── Helpers ─────────────────────────────────────────────────────── */
 
+/** The time the ages of these tests are counted to: fixed, so the result never moves. */
+#define TEST_NOW ((time_t)1800000000)
+
+/* The rule calls with the facts spelled out, judged at TEST_NOW. */
+#define T_FACTS(from, subject, to, labels, body, date) \
+    (&(WhenFacts){ (from), (subject), (to), (labels), (body), (date), TEST_NOW })
+#define t_rule_matches(r, from, subject, to, labels, body, date) \
+    mail_rule_matches((r), T_FACTS(from, subject, to, labels, body, date))
+#define t_rules_apply(r, from, subject, to, labels, body, date, a, ac, d, dc) \
+    mail_rules_apply((r), T_FACTS(from, subject, to, labels, body, date), a, ac, d, dc)
+#define t_rules_apply_ex(r, from, subject, to, labels, body, date, a, ac, d, dc, mv) \
+    mail_rules_apply_ex((r), T_FACTS(from, subject, to, labels, body, date), a, ac, d, dc, mv)
+#define t_rules_apply_trace(r, from, subject, to, labels, body, date, a, ac, d, dc, mv, idx, max) \
+    mail_rules_apply_trace((r), T_FACTS(from, subject, to, labels, body, date), a, ac, d, dc, mv, idx, max)
+
 static MailRules *make_rules(void) {
     return calloc(1, sizeof(MailRules));
 }
@@ -44,7 +59,7 @@ static MailRules *parse_one(const char *body) {
 static int never_fires(const MailRules *r) {
     char **a = NULL, **d = NULL;
     int ac = 0, dc = 0;
-    int n = mail_rules_apply(r, "x@y.org", "s", "me@z.org", "INBOX", "b", 0, &a, &ac, &d, &dc);
+    int n = t_rules_apply(r, "x@y.org", "s", "me@z.org", "INBOX", "b", 0, &a, &ac, &d, &dc);
     for (int i = 0; i < ac; i++) free(a[i]);
     for (int i = 0; i < dc; i++) free(d[i]);
     free(a); free(d);
@@ -85,7 +100,7 @@ static void test_314_when_all_is_explicit_match_all(void) {
     ASSERT(r && r->rules[0].error == NULL, "314.8 'when = all' is valid");
     char **a = NULL, **d = NULL;
     int ac = 0, dc = 0;
-    ASSERT(mail_rules_apply(r, "x@y.org", "s", "t", "", "b", 0, &a, &ac, &d, &dc) == 1,
+    ASSERT(t_rules_apply(r, "x@y.org", "s", "t", "", "b", 0, &a, &ac, &d, &dc) == 1,
            "314.9 'when = all' fires");
     for (int i = 0; i < dc; i++) free(d[i]);
     free(a); free(d);
@@ -116,7 +131,7 @@ static void test_glob_match_basic(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "noreply@github.com", "PR review", NULL, "INBOX",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "rule should fire for *@github.com");
@@ -137,7 +152,7 @@ static void test_glob_no_match(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "user@example.com", "Hello", NULL, "INBOX",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "rule should NOT fire for non-github address");
@@ -154,7 +169,7 @@ static void test_subject_glob(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "billing@acme.com", "Invoice April 2026", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "subject glob should match 'Invoice April 2026'");
@@ -173,7 +188,7 @@ static void test_case_insensitive(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "noreply@github.com", "PR", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "glob match should be case-insensitive");
@@ -192,7 +207,7 @@ static void test_remove_label(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "promo@marketing.example.com", "Big Sale!", NULL,
                                   "INBOX,UNREAD",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
@@ -222,7 +237,7 @@ static void test_multiple_rules_chained(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r,
+    int fired = t_rules_apply(r,
                                   "ceo@acme.com", "Quarterly results", NULL, "INBOX",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 2,   "both rules should fire");
@@ -246,7 +261,7 @@ static void test_no_rules(void) {
     MailRules *r = make_rules();
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    int fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "empty rule set fires 0 rules");
     mail_rules_free(r);
@@ -260,7 +275,7 @@ static void test_no_condition_matches_all(void) {
 
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
-    int fired = mail_rules_apply(r, "any@example.com", "Whatever", NULL, "",
+    int fired = t_rules_apply(r, "any@example.com", "Whatever", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "rule with no conditions should always fire");
     ASSERT(ac == 1,    "should add Processed label");
@@ -279,7 +294,7 @@ static void test_body_condition(void) {
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
 
-    int fired = mail_rules_apply(r, "news@example.com", "Weekly", NULL, "",
+    int fired = t_rules_apply(r, "news@example.com", "Weekly", NULL, "",
                                   "Please unsubscribe here if needed", (time_t)0,
                                   &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-body should match");
@@ -287,11 +302,11 @@ static void test_body_condition(void) {
     for (int i = 0; i < ac; i++) free(add[i]);
     free(add); free(rm); add = NULL; rm = NULL; ac = 0; rc2 = 0;
 
-    fired = mail_rules_apply(r, "news@example.com", "Weekly", NULL, "",
+    fired = t_rules_apply(r, "news@example.com", "Weekly", NULL, "",
                               "Hello world", (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-body should not match");
 
-    fired = mail_rules_apply(r, "news@example.com", "Weekly", NULL, "",
+    fired = t_rules_apply(r, "news@example.com", "Weekly", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-body with NULL body should not fire");
 
@@ -307,21 +322,21 @@ static void test_age_condition(void) {
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
 
-    time_t now     = time(NULL);
+    time_t now     = TEST_NOW;
     time_t recent  = now - (1  * 86400);
     time_t old_msg = now - (60 * 86400);
 
-    int fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    int fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                                   NULL, recent, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-age-gt=30 should not fire for 1-day-old message");
 
-    fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                               NULL, old_msg, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-age-gt=30 should fire for 60-day-old message");
     for (int i = 0; i < ac; i++) free(add[i]);
     free(add); free(rm); add = NULL; rm = NULL; ac = 0; rc2 = 0;
 
-    fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-age-gt with unknown date should fire (age check skipped)");
     for (int i = 0; i < ac; i++) free(add[i]);
@@ -339,17 +354,17 @@ static void test_age_lt_condition(void) {
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
 
-    time_t now     = time(NULL);
+    time_t now     = TEST_NOW;
     time_t new_msg = now - (1  * 86400);
     time_t old_msg = now - (30 * 86400);
 
-    int fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    int fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                                   NULL, new_msg, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-age-lt=7 should fire for 1-day-old message");
     for (int i = 0; i < ac; i++) free(add[i]);
     free(add); free(rm); add = NULL; rm = NULL; ac = 0; rc2 = 0;
 
-    fired = mail_rules_apply(r, "x@y.com", "Hi", NULL, "",
+    fired = t_rules_apply(r, "x@y.com", "Hi", NULL, "",
                               NULL, old_msg, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-age-lt=7 should not fire for 30-day-old message");
 
@@ -366,12 +381,12 @@ static void test_negation_if_not_from(void) {
     int ac = 0, rc2 = 0;
 
     /* Should NOT match spam sender */
-    int fired = mail_rules_apply(r, "bad@spam.example.com", "Hi", NULL, "",
+    int fired = t_rules_apply(r, "bad@spam.example.com", "Hi", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-not-from should reject matching sender");
 
     /* Should match non-spam sender */
-    fired = mail_rules_apply(r, "good@legit.example.com", "Hi", NULL, "",
+    fired = t_rules_apply(r, "good@legit.example.com", "Hi", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-not-from should pass non-matching sender");
     ASSERT(ac == 1,    "should add Legit label");
@@ -389,11 +404,11 @@ static void test_negation_if_not_subject(void) {
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
 
-    int fired = mail_rules_apply(r, "x@y.com", "Weekly newsletter digest", NULL, "",
+    int fired = t_rules_apply(r, "x@y.com", "Weekly newsletter digest", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "if-not-subject should reject matching subject");
 
-    fired = mail_rules_apply(r, "x@y.com", "Hello world", NULL, "",
+    fired = t_rules_apply(r, "x@y.com", "Hello world", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "if-not-subject should pass non-matching subject");
     for (int i = 0; i < ac; i++) free(add[i]);
@@ -413,19 +428,19 @@ static void test_negation_combined_with_positive(void) {
     int ac = 0, rc2 = 0;
 
     /* Matches: legit domain, non-spam subject */
-    int fired = mail_rules_apply(r, "user@legit.com", "Hello", NULL, "",
+    int fired = t_rules_apply(r, "user@legit.com", "Hello", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "positive+negation: should match");
     for (int i = 0; i < ac; i++) free(add[i]);
     free(add); free(rm); add = NULL; rm = NULL; ac = 0; rc2 = 0;
 
     /* Fails positive: wrong domain */
-    fired = mail_rules_apply(r, "user@other.com", "Hello", NULL, "",
+    fired = t_rules_apply(r, "user@other.com", "Hello", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "positive+negation: wrong domain should not match");
 
     /* Fails negation: spam subject */
-    fired = mail_rules_apply(r, "user@legit.com", "Big spam offer", NULL, "",
+    fired = t_rules_apply(r, "user@legit.com", "Big spam offer", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "positive+negation: spam subject should not match");
     mail_rules_free(r);
@@ -512,11 +527,11 @@ static void test_rules_space_in_glob_fires(void) {
     unlink(tmppath);
     ASSERT(r != NULL && r->count == 2, "space glob: 2 rules loaded");
     if (r && r->count == 2) {
-        ASSERT(mail_rule_matches(&r->rules[0], "a@x", "Message 1", "", "", NULL, 0) == 1,
+        ASSERT(t_rule_matches(&r->rules[0], "a@x", "Message 1", "", "", NULL, 0) == 1,
                "space glob: if-subject = *Message 1* fires");
-        ASSERT(mail_rule_matches(&r->rules[1], "a@x", "Message 1", "", "", NULL, 0) == 1,
+        ASSERT(t_rule_matches(&r->rules[1], "a@x", "Message 1", "", "", NULL, 0) == 1,
                "space glob: when = subject:\"*Message 1*\" fires");
-        ASSERT(mail_rule_matches(&r->rules[0], "a@x", "Message 2", "", "", NULL, 0) == 0,
+        ASSERT(t_rule_matches(&r->rules[0], "a@x", "Message 2", "", "", NULL, 0) == 0,
                "space glob: flat rule does not match another subject");
     }
     mail_rules_free(r);
@@ -531,21 +546,21 @@ static void test_rules_when_expression(void) {
     char **add = NULL, **rm = NULL;
     int ac = 0, rc2 = 0;
 
-    int fired = mail_rules_apply(r, "boss@corp.com", "Hello", NULL, "",
+    int fired = t_rules_apply(r, "boss@corp.com", "Hello", NULL, "",
                                   NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 1, "when expr: fires for matching from");
     ASSERT(ac == 1, "when expr: adds 1 label");
     for (int i = 0; i < ac; i++) free(add[i]);
     free(add); free(rm); add = NULL; rm = NULL; ac = 0; rc2 = 0;
 
-    fired = mail_rules_apply(r, "other@example.com", "Hi", NULL, "",
+    fired = t_rules_apply(r, "other@example.com", "Hi", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "when expr: does not fire for non-matching from");
 
     /* Invalid when expression → rule skipped */
     free(rule->when);
     rule->when = strdup("!!!invalid!!!");
-    fired = mail_rules_apply(r, "boss@corp.com", "Hello", NULL, "",
+    fired = t_rules_apply(r, "boss@corp.com", "Hello", NULL, "",
                               NULL, (time_t)0, &add, &ac, &rm, &rc2);
     ASSERT(fired == 0, "when expr: invalid expr → rule skipped");
 
@@ -562,7 +577,7 @@ static void test_rules_then_move_folder(void) {
     char *move_folder = NULL;
     int ac = 0, rc2 = 0;
 
-    int fired = mail_rules_apply_ex(r, "x@move.test", "Msg", NULL, "",
+    int fired = t_rules_apply_ex(r, "x@move.test", "Msg", NULL, "",
                                      NULL, (time_t)0, &add, &ac, &rm, &rc2,
                                      &move_folder);
     ASSERT(fired == 1, "move_folder rule: fired");
@@ -780,7 +795,7 @@ static void test_318_add_remove_resolved_in_rule_order(void) {
     ASSERT(r != NULL, "318: rules parse");
     char **a = NULL, **d = NULL;
     int ac = 0, dc = 0;
-    int n = mail_rules_apply(r, "x@y.org", "s", "t", "", "b", 0, &a, &ac, &d, &dc);
+    int n = t_rules_apply(r, "x@y.org", "s", "t", "", "b", 0, &a, &ac, &d, &dc);
     ASSERT(n == 4, "318: all four rules fired");
     int add_x = 0, rm_x = 0, add_g = 0, rm_g = 0, keep = 0;
     for (int i = 0; i < ac; i++) {
@@ -820,14 +835,14 @@ static void test_313_display_name_from_and_to(void) {
         "[rule \"W\"]\nwhen = from:*@github.com and !to:*@other.org\nthen-add-label = W\n");
     ASSERT(r && r->count == 2, "313: rules parsed");
     char **a = NULL, **d = NULL; int ac = 0, dc = 0;
-    int n = mail_rules_apply(r, "GitHub <noreply@github.com>", "s",
+    int n = t_rules_apply(r, "GitHub <noreply@github.com>", "s",
                              "Me <x@me.org>, Bob <b@z.org>", "", NULL, 0, &a, &ac, &d, &dc);
     ASSERT(n == 2 && ac == 2, "313: a display-name From/To matches the address pattern (flat and when)");
     free_lists(a, ac, d, dc);
-    n = mail_rules_apply(r, "Mallory <m@evil.org>", "s", "x@me.org", "", NULL, 0, &a, &ac, &d, &dc);
+    n = t_rules_apply(r, "Mallory <m@evil.org>", "s", "x@me.org", "", NULL, 0, &a, &ac, &d, &dc);
     ASSERT(n == 0, "313: another sender does not match");
     free_lists(a, ac, d, dc);
-    n = mail_rules_apply(r, "noreply@github.com", "s", "b@z.org", "", NULL, 0, &a, &ac, &d, &dc);
+    n = t_rules_apply(r, "noreply@github.com", "s", "b@z.org", "", NULL, 0, &a, &ac, &d, &dc);
     ASSERT(n == 1 && ac == 1, "313: a bare address still matches; to is checked on its own");
     free_lists(a, ac, d, dc);
     mail_rules_free(r);
@@ -844,7 +859,7 @@ static void test_313_body_and_age_from_raw_message(void) {
         "Date: Tue, 10 Mar 2020 15:07:40 +0000\r\n"
         "Content-Type: text/plain; charset=utf-8\r\n\r\nYour invoice is attached.\r\n";
     MailMsgCtx c;
-    mail_msg_ctx_from_raw(&c, old_msg);
+    mail_msg_ctx_from_raw(&c, old_msg, TEST_NOW);
     ASSERT(c.date > 0 && c.body && strstr(c.body, "invoice"), "313: the context has the body and the date");
     ASSERT(c.from && strstr(c.from, "Shop"), "313: the context has the From header");
     char **a = NULL, **d = NULL; int ac = 0, dc = 0;
@@ -866,7 +881,7 @@ static void test_313_chained_labels_in_rule_order(void) {
         "[rule \"D\"]\nwhen = from:*\nthen-remove-label = Work\n");
     ASSERT(r && r->count == 4, "313: rules parsed");
     char **a = NULL, **d = NULL; int ac = 0, dc = 0;
-    int n = mail_rules_apply(r, "x@y.org", "s", "me@z.org", "INBOX", NULL, 0, &a, &ac, &d, &dc);
+    int n = t_rules_apply(r, "x@y.org", "s", "me@z.org", "INBOX", NULL, 0, &a, &ac, &d, &dc);
     ASSERT(n == 3, "313: B sees A's add (case-insensitive), C no longer sees the removed Inbox");
     int has_work = 0, has_seen = 0;
     for (int i = 0; i < ac; i++) { has_work |= !strcmp(a[i], "Work"); has_seen |= !strcmp(a[i], "Seen"); }
@@ -887,8 +902,8 @@ static void test_312_disabled_rule_never_fires_and_roundtrips(void) {
     ASSERT(r && r->count == 2, "enabled: two rules");
     ASSERT(r->rules[0].disabled == 1 && !r->rules[0].error, "enabled: 'enabled = no' switches the rule off");
     ASSERT(r->rules[1].disabled == 0, "enabled: 'enabled = yes' keeps it on");
-    ASSERT(!mail_rule_matches(&r->rules[0], "a@x.org", "s", NULL, NULL, NULL, 0), "enabled: an off rule matches nothing");
-    ASSERT(mail_rule_matches(&r->rules[1], "a@x.org", "s", NULL, NULL, NULL, 0), "enabled: an on rule matches");
+    ASSERT(!t_rule_matches(&r->rules[0], "a@x.org", "s", NULL, NULL, NULL, 0), "enabled: an off rule matches nothing");
+    ASSERT(t_rule_matches(&r->rules[1], "a@x.org", "s", NULL, NULL, NULL, 0), "enabled: an on rule matches");
     char *t0 = mail_rule_text(&r->rules[0]), *t1 = mail_rule_text(&r->rules[1]);
     ASSERT(t0 && strstr(t0, "enabled = no\n"), "enabled: an off rule is written with 'enabled = no'");
     ASSERT(t1 && !strstr(t1, "enabled"), "enabled: an on rule writes no line for it");
@@ -906,7 +921,7 @@ static void test_312_apply_trace_names_the_rules(void) {
         "[rule \"C\"]\nwhen = label:X\nthen-add-label = Z\n");
     char **add = NULL, **rm = NULL;
     int na = 0, nr = 0, idx[8];
-    int fired = mail_rules_apply_trace(r, "a@x.org", "s", NULL, NULL, NULL, 0, &add, &na, &rm, &nr,
+    int fired = t_rules_apply_trace(r, "a@x.org", "s", NULL, NULL, NULL, 0, &add, &na, &rm, &nr,
                                        NULL, idx, 8);
     ASSERT(fired == 2, "trace: two rules fire (the second sees the label the first added)");
     ASSERT(idx[0] == 0 && idx[1] == 2, "trace: the indexes of the rules that fired, in order");

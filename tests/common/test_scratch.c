@@ -191,6 +191,7 @@ pid_t test_spawn_mock(const char *bin, const char *prefix, int want_port,
     static int seq;
     char portfile[PATH_MAX], logfile[PATH_MAX], var[128], num[16];
     int n = ++seq;
+    if (require_quiet_machine("the start of a mock server") != 0) return -1;
     snprintf(portfile, sizeof(portfile), "%s/mock-%s-%d.port",
              test_scratch_dir(), prefix, n);
     snprintf(logfile, sizeof(logfile), "%s/mock-%s-%d.log",
@@ -380,6 +381,45 @@ int test_unused_port(void)
     return port;
 }
 
+long long test_now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+long long test_key_log_last(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;                       /* the program has not got there yet */
+    char tail[128];
+    if (fseek(f, -(long)(sizeof tail - 1), SEEK_END) != 0) rewind(f);
+    size_t n = fread(tail, 1, sizeof tail - 1, f);
+    fclose(f);
+    tail[n] = '\0';
+    long long ns = 0;
+    for (char *p = strstr(tail, "idle "); p; p = strstr(p + 5, "idle ")) {
+        unsigned long seq;
+        long long v;
+        if (strchr(p, '\n') && sscanf(p, "idle %lu %lld", &seq, &v) == 2) ns = v;
+    }
+    return ns;
+}
+
+typedef struct { const char *path; long long after; } KeyLogWait;
+
+static int key_log_passed(void *arg)
+{
+    const KeyLogWait *w = arg;
+    return test_key_log_last(w->path) > w->after;
+}
+
+int test_key_log_wait(const char *path, long long after_ns, int ms)
+{
+    KeyLogWait w = { path, after_ns };
+    return test_wait_until(key_log_passed, &w, ms);
+}
+
 int g_test_depth;
 int g_test_alarm_s = 900;
 int g_sub_selected;
@@ -427,6 +467,14 @@ int test_wait_scale(void)
     return n > 0 ? n : 1;
 }
 
+/* The 1-minute load wanted below: more than this per core is a machine that is
+ * oversubscribed (a gate with its workers stays at about one per core). */
+static double quiet_limit(void)
+{
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    return (cores > 0 ? cores : 1) * 2.0;
+}
+
 static int machine_is_quiet(void *arg)
 {
     double *load = arg;
@@ -434,20 +482,37 @@ static int machine_is_quiet(void *arg)
     FILE *f = fopen(path ? path : "/proc/loadavg", "r");
     if (!f || fscanf(f, "%lf", load) != 1) *load = 0;   /* unknown passes */
     if (f) fclose(f);
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    return *load <= (cores > 0 ? cores : 1) * 0.5;
+    return *load <= quiet_limit();
+}
+
+static long monotonic_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec;
 }
 
 int wait_for_quiet_machine(const char *why, int max_ms)
 {
     double load = 0;
+    long t0 = monotonic_s();
     int quiet = machine_is_quiet(&load);
-    fprintf(stderr, "quiet-machine: before %s: load %.2f%s\n", why, load,
-            quiet ? "" : ", waiting");
+    fprintf(stderr, "%s a quiet machine before %s: load %.2f, wanted below %.2f\n",
+            quiet ? "found" : "waiting for", why, load, quiet_limit());
     if (!quiet) quiet = test_wait_until(machine_is_quiet, &load, max_ms) == 0;
-    fprintf(stderr, "quiet-machine: %s %s: load %.2f\n",
-            quiet ? "going on with" : "machine stayed busy before", why, load);
+    if (quiet)
+        fprintf(stderr, "quiet after %ld s: load %.2f, going on\n", monotonic_s() - t0, load);
+    else
+        fprintf(stderr, "machine overloaded: load %.2f, wanted below %.2f (%s, after %ld s)\n",
+                load, quiet_limit(), why, monotonic_s() - t0);
     return quiet ? 0 : -1;
+}
+
+int require_quiet_machine(const char *why)
+{
+    double load = 0;
+    if (machine_is_quiet(&load)) return 0;      /* nothing held back, nothing logged */
+    return wait_for_quiet_machine(why, QUIET_WAIT_MS);
 }
 
 int test_selected(const char *name)

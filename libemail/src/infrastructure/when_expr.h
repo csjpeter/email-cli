@@ -66,21 +66,29 @@ WhenNode *when_parse(const char *expr);
 void when_node_free(WhenNode *n);
 
 /**
+ * @brief The facts a condition is judged on (EMAIL-338): the message and the
+ *        time of the judgement.  The caller reads the clock once and passes it.
+ */
+typedef struct {
+    const char *from;     /**< Decoded From header (may be NULL) */
+    const char *subject;  /**< Decoded Subject header (may be NULL) */
+    const char *to;       /**< Decoded To header (may be NULL) */
+    const char *labels;   /**< Comma-separated current labels (may be NULL) */
+    const char *body;     /**< Plain-text body (may be NULL; body: atom fails then) */
+    time_t      date;     /**< Message time (0 = unknown; age atoms fail then) */
+    time_t      now;      /**< The time the age of the message is counted to */
+} WhenFacts;
+
+/**
  * @brief Evaluate a when-expression AST against a message.
  *
- * @param n             AST to evaluate (NULL = always matches).
- * @param from          Decoded From header (may be NULL).
- * @param subject       Decoded Subject header (may be NULL).
- * @param to            Decoded To header (may be NULL).
- * @param labels_csv    Comma-separated current labels (may be NULL).
- * @param body          Plain-text body (may be NULL; body: atom fails if NULL).
- * @param message_date  Message timestamp (0 = unknown; age atoms fail if 0).
+ * The age of a message is the number of whole days between f->date and f->now.
+ *
+ * @param n  AST to evaluate (NULL = always matches).
+ * @param f  The message and the time.
  * @return 1 if condition matches, 0 otherwise.
  */
-int when_eval(const WhenNode *n,
-              const char *from, const char *subject,
-              const char *to, const char *labels_csv,
-              const char *body, time_t message_date);
+int when_eval(const WhenNode *n, const WhenFacts *f);
 
 /**
  * @brief Glob match of an address header (From/To), case-insensitive.

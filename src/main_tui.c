@@ -1183,6 +1183,7 @@ static void ensure_smtp_configured(Config *cfg) {
     fflush(stdout);
 
     char ans[8] = "";
+    terminal_idle_mark(STDIN_FILENO);
     if (!fgets(ans, sizeof(ans), stdin) || ans[0] == 'n' || ans[0] == 'N') {
         printf("  Skipping — send may fail if settings cannot be derived.\n\n");
         return;
@@ -2000,6 +2001,7 @@ static const char *tui_reauth_gmail(Config *cfg) {
         fprintf(stderr, "\n  Press any key to return to accounts...\n");
         fflush(stderr);
         TermRawState *raw = terminal_raw_enter();
+        terminal_idle_mark(STDIN_FILENO);
         char c; ssize_t n = read(STDIN_FILENO, &c, 1); (void)n;
         terminal_raw_exit(&raw);
         return note;
@@ -2009,6 +2011,7 @@ static const char *tui_reauth_gmail(Config *cfg) {
                         " could not be saved.\n  Press any key to return to accounts...\n");
         fflush(stderr);
         TermRawState *raw = terminal_raw_enter();
+        terminal_idle_mark(STDIN_FILENO);
         char c; ssize_t n = read(STDIN_FILENO, &c, 1); (void)n;
         terminal_raw_exit(&raw);
         return "  The new token could not be saved.";
@@ -2028,6 +2031,7 @@ static void pause_return_to_inbox(void)
     fflush(stdout);
     TermRawState *r = terminal_raw_enter();
     char c;
+    terminal_idle_mark(STDIN_FILENO);
     ssize_t n = read(STDIN_FILENO, &c, 1);
     (void)n;
     terminal_raw_exit(&r);
@@ -2460,6 +2464,7 @@ int main(int argc, char *argv[]) {
             fflush(stderr);
             {
                 TermRawState *_r = terminal_raw_enter();
+                terminal_idle_mark(STDIN_FILENO);
                 char _c; ssize_t _n = read(STDIN_FILENO, &_c, 1); (void)_n;
                 terminal_raw_exit(&_r);
             }
@@ -2544,6 +2549,7 @@ int main(int argc, char *argv[]) {
                 fflush(stderr);
                 {
                     TermRawState *_r = terminal_raw_enter();
+                    terminal_idle_mark(STDIN_FILENO);
                     char _c; ssize_t _n = read(STDIN_FILENO, &_c, 1); (void)_n;
                     terminal_raw_exit(&_r);
                 }

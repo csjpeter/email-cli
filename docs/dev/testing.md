@@ -80,8 +80,7 @@ A mock forked by a unit test binds and listens **before** the fork, so the
 client can connect at once: no sleep after the fork.  Absence is shown by a
 later positive signal (a mock still answers), never by waiting a while.  A
 sleep that must stay is a *stand*, not a wait (a mock that is slow or silent
-on purpose, an Esc pause that must outlast the key decoder's timeout, the
-work time of a queue test item, a watchdog ceiling), and its comment says so.
+on purpose, the work time of a queue test item, a watchdog ceiling), and its comment says so.
 The integration scripts poll a container (`lxc-attach`) or a sudo-started
 server at 0.1 to 2 s, the cost of one check there.
 
@@ -89,11 +88,39 @@ A PTY test waits with `PTY_AWAIT(s, condition)` (`tests/common/pty_await.h`)
 for the screen the assertions after it expect.  Where the condition may hold
 before the action (a key that changes nothing), `PTY_AWAIT_REDRAW` waits for
 the program's next output first.  With `PTY_AWAIT_TRACE=1` the waits that were
-over before they began, ran out or saw no output are named.  A burst of keys
-with no visible effect is closed by a key that has one (open and close the help).
-The remaining duration waits are listed in `tests/wait-allow.txt`, per file and
-function, each line with its reason; `run_wait_audit.sh` refuses a new one and a
-line without a reason.
+over before they began, ran out or saw no output are named.
+
+#### The key log: progress the program shows (EMAIL-338)
+
+With `$EMAIL_TUI_KEY_LOG` naming a file, every input loop of the programs
+appends `idle SEQ NS` each time it is about to wait for input with none waiting
+(`terminal_idle_mark()`, `libemail/src/platform/terminal.h`; `NS` is
+`CLOCK_MONOTONIC` taken before the check).  It is a hook of the shipped binaries
+for tests and scripts, like `$EMAIL_TUI_NOTICE_LOG`; without the variable it does
+nothing.  A record later than the moment a key was written means the key is
+handled and drawn, so no test needs a settle time:
+
+- PTY suites include `tests/common/pty_keys.h`, which gives every session its
+  own log, wraps `pty_run`, `pty_send*`, `pty_resize` and `pty_signal` to note
+  the time, and offers `pty_keys_done(s)`.  A wait that runs out prints
+  `[KEYS] file:line`.  The masked password prompt reads inside the library and
+  writes no record: wait for what it draws.
+- Unit tests that type through `tests/unit/pty_stdio.h` mark a step boundary
+  with `|` in the key string: what follows is typed once the unit waits again.
+  So an Esc is never taken for the start of an Alt+key.
+
+The waits left are listed in `tests/wait-allow.txt`, per file and function, each
+line with its reason; `run_wait_audit.sh` counts sleeps, settle times,
+`poll`/`select` calls and the `|` marks, and refuses a new one and a line without
+a real reason.
+
+#### A quiet machine before a timing section
+
+`require_quiet_machine("section")` (`test_scratch.c`) is called at the start of
+every PTY program, mock server and terminal unit, and before a measured time.  It
+is silent while the 1-minute load is at most 2 per core; else it logs the load
+and the level wanted, waits (at most 5 minutes), logs how long it waited, and
+reports `machine overloaded: load X, wanted below Y`, which fails the test.
 
 ## Unit Tests (`tests/unit/`)
 
@@ -118,7 +145,7 @@ Each source module has a corresponding test file:
 | `test_platform.c` | `libemail/src/platform/` |
 | `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
 | `test_main_tools.c` | `src/main_ro.c`, `src/main_sync.c`, `src/main_import_rules.c`: their `main()` (renamed `email_ro_main`, `email_sync_main`, `email_import_rules_main`) in a forked child with a scratch `HOME`; `email-sync cron` runs against a fake `crontab` first in `PATH` (EMAIL-333) |
-| `test_main_tui.c` | `src/main_tui.c` and `src/rules_tui.c`: email-tui's `main()` (renamed `email_tui_main`) and `rules_tui_editor()` in a forked child on a pseudo-terminal (`pty_stdio.h`) of 24x100 that types the keys of the test (`\|` is a pause); stdout and stderr both go to the terminal and the test reads what was drawn (`plain()`) or the cell colours of the screen through libptytest's emulator.  The mock IMAP and SMTP servers (`tests/pty/mock-*-server`, built for the runner) serve the list, the folder browser and the sends; a key a program reads with `fgets` or a masked password needs `\n` or a pause before it (EMAIL-334) |
+| `test_main_tui.c` | `src/main_tui.c` and `src/rules_tui.c`: email-tui's `main()` (renamed `email_tui_main`) and `rules_tui_editor()` in a forked child on a pseudo-terminal (`pty_stdio.h`) of 24x100 that types the keys of the test (`\|` ends a step, see the key log above); stdout and stderr both go to the terminal and the test reads what was drawn (`plain()`) or the cell colours of the screen through libptytest's emulator.  The mock IMAP and SMTP servers (`tests/pty/mock-*-server`, built for the runner) serve the list, the folder browser and the sends; a key a program reads with `fgets` or a masked password needs `\n` or a step mark before it (EMAIL-334) |
 
 ### Writing a New Test
 
@@ -200,7 +227,7 @@ inside the unit runner (`HOME` and the store under the scratch directory, no out
 - **A Gmail REST mock** (plain HTTP on loopback, found through `GMAIL_API_BASE_URL`).
 - **The pseudo-terminal** of `pty_stdio.h` for the message list, the reader, the folder and
   label browsers and the label picker.  A session that starts against a mock is typed a leading
-  pause (`net_lead`): the program waits on the mock while it starts, which the typist takes for
+  step mark (`net_lead`): the program waits on the mock while it starts, which the typist takes for
   waiting on a key, and what is typed before raw mode is set is thrown away.
 - The bulk actions of the list, the label change, the folder statuses and the body search are
   called directly, because the test file sees the statics.
@@ -230,6 +257,13 @@ executable in its `bin/` or an executable there is not declared.
 `build/`.
 
 ## Functional Tests (`tests/functional/`)
+
+`run_functional.sh` calls a program through `cli_run HOME PROGRAM ARGS` (status
+0 wanted), `cli_fail` (a refusal wanted) or `cli_here` (the caller's
+environment); an unexpected status fails the suite and prints the end of the
+output.  Every call of a program runs under `idle_run.c`: killed after 30 s
+without output or 600 s in all (both times `$EMAIL_TEST_WAIT_SCALE`;
+`IDLE_RUN_IDLE_S`/`IDLE_RUN_CEILING_S` for one call).
 
 The mock IMAP server (`mock_imap_server.c`) listens on a loopback TCP port the
 kernel picks (see `MOCK_IMAP_PORT_FILE`) and implements a minimal IMAP state

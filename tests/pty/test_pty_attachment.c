@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -41,11 +42,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
     pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_settle((s), 200); \
+    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -208,7 +209,7 @@ static PtySession *tui_open_to_inbox(void)
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_HOME);
-    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_settle(s, 50); }
+    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s)", WAIT_MS) != 0) { pty_close(s); return NULL; }
     return s;
@@ -221,7 +222,7 @@ static void nav_to_attach_field(PtySession *s)
     pty_send_key(s, PTY_KEY_TAB);   /* Cc → Bcc     */
     pty_send_key(s, PTY_KEY_TAB);   /* Bcc → Subject */
     pty_send_key(s, PTY_KEY_TAB);   /* Subject → Attach */
-    pty_settle(s, 100);
+    pty_keys_done(s);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -288,7 +289,7 @@ static void test_attach_tab_completion_cycles(void)
     char prefix[600];
     snprintf(prefix, sizeof(prefix), "%s/attachments/rep", g_test_home);
     pty_send_str(s, prefix);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_TAB);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     pty_send_key(s, PTY_KEY_ESC);
@@ -377,7 +378,7 @@ static void test_attach_multiple_files(void)
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_str(s, g_attach_file2);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
@@ -396,7 +397,7 @@ static void test_attach_shift_tab_back_to_subject(void)
     ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
     nav_to_attach_field(s);
     pty_send_str(s, SHIFT_TAB);
-    pty_settle(s, 100);
+    pty_keys_done(s);
     pty_send_str(s, "ShiftTabTest");
     ASSERT_SCREEN_CONTAINS(s, "ShiftTabTest");
     pty_send_key(s, PTY_KEY_ESC);
@@ -419,7 +420,7 @@ static void test_attach_shown_in_review(void)
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     /* Confirm: opens the body editor, then the review screen */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
@@ -685,9 +686,9 @@ static void test_review_e_applies_changes(void)
     ASSERT(s != NULL, "edit applies: review reached");
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
-    pty_settle(s, 400);
+    pty_keys_done(s);
     type_first_attach(s, g_attach_file2);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
 
@@ -738,7 +739,7 @@ static void test_review_a_opens_attach_picker(void)
     /* Picker overlay visible */
     ASSERT_SCREEN_CONTAINS(s, "Attach");
     type_first_attach(s, g_attach_file2);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
     pty_send_str(s, "q");
@@ -765,7 +766,7 @@ static void test_review_picker_errors(void)
     pty_send_str(s, "a");                       /* Enter on the empty choice finishes */
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 300);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "(none)");
@@ -784,13 +785,13 @@ static void test_review_picker_tab_and_backspace(void)
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     type_first_attach(s, g_attach_file1);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
     pty_send_str(s, "a");                       /* opens where the last one was */
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     pty_send_str(s, "not");
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_TAB);               /* completes to notes.txt */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
@@ -810,14 +811,14 @@ static void test_review_picker_several(void)
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     type_first_attach(s, g_attach_file1);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");     /* opened in the last attachment's directory */
     pty_send_str(s, "notes.txt");
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
@@ -838,15 +839,15 @@ static void test_review_picker_max_attachments(void)
         ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
         if (i == 0) type_first_attach(s, g_attach_file2);
         else pty_send_str(s, "notes.txt");
-        pty_settle(s, 400);                     /* the listing is asynchronous */
+        pty_keys_done(s);                     /* the listing is asynchronous */
         pty_send_key(s, PTY_KEY_ENTER);
         ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
-        pty_settle(s, 100);
+        pty_keys_done(s);
     }
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     pty_send_str(s, "notes.txt");
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Max attachments (8) reached", WAIT_MS);
     pty_send_str(s, "q");
@@ -866,7 +867,7 @@ static void test_attach_field_max_attachments(void)
     for (int i = 0; i < 8; i++) {
         pty_send_str(s, g_attach_file2);
         pty_send_key(s, PTY_KEY_ENTER);
-        pty_settle(s, 150);
+        pty_keys_done(s);
     }
     pty_send_str(s, g_attach_file2);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -883,9 +884,9 @@ static void test_review_d_removes_attachment(void)
     ASSERT(s != NULL, "TC-PCR-11: review reached");
     /* Add via [a] */
     pty_send_str(s, "a");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     type_first_attach(s, g_attach_file1);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "report.pdf", WAIT_MS);
     /* Remove via the '-' menu */
@@ -913,15 +914,15 @@ static void test_review_help_and_pick_attachment(void)
     PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "Review") && !pty_screen_contains(s, "Review help"));
     ASSERT_SCREEN_CONTAINS(s, "Review");
     pty_send_str(s, "a");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     type_first_attach(s, g_attach_file1);
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     pty_send_str(s, "notes.txt");
-    pty_settle(s, 400);                         /* the listing is asynchronous */
+    pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
     pty_send_str(s, "d");                       /* d does nothing */
@@ -1005,7 +1006,7 @@ static void test_review_reply_uses_review_screen(void)
     ASSERT(s != NULL, "TC-PCR-16: inbox opens");
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 100);
+    pty_keys_done(s);
     pty_send_str(s, "r");
     ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
     pty_send_key(s, PTY_KEY_ENTER);

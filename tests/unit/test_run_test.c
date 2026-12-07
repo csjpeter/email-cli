@@ -111,6 +111,11 @@ static void test_rt_quiet_machine(void) {
     ASSERT(quiet_with_load("9999.00 0 0 1/1 1\n", log, sizeof log) == -1,
            "a busy machine is reported after the limit");
     ASSERT(lines(log) == 2 && strstr(log, "waiting") != NULL, "and the log says it waited");
+    ASSERT(strstr(log, "machine overloaded: load 9999.00, wanted below ") != NULL,
+           "the failure says the load and the level wanted");
+    ASSERT(quiet_with_load("0.00 0 0 1/1 1\n", log, sizeof log) == 0 &&
+           strstr(log, "wanted below ") != NULL && strstr(log, "quiet after 0 s: load 0.00") != NULL,
+           "the log lines say the level wanted and how long it waited");
 }
 
 void test_run_test(void) {

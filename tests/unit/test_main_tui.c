@@ -57,7 +57,7 @@ static void pty_drain_to_marker(PtyStdio *p) {
 
 /**
  * Runs email-tui in a child of its own, on a pseudo-terminal of @p rows x @p cols
- * where @p keys are typed ('|' is a pause).  Everything the program wrote to
+ * where @p keys are typed ('|' ends a step, see pty_stdio.h).  Everything the program wrote to
  * stdout and stderr is left in g_out; returns the exit status, or -1.
  */
 static int run_tui_sized(int rows, int cols, const char *keys, ...) {

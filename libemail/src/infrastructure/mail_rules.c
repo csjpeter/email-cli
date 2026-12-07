@@ -602,10 +602,7 @@ static int str_array_add(char ***arr, int *count, const char *s) {
     return 0;
 }
 
-int mail_rule_matches(const MailRule *rule,
-                      const char *from, const char *subject,
-                      const char *to, const char *labels_csv,
-                      const char *body, time_t message_date)
+int mail_rule_matches(const MailRule *rule, const WhenFacts *f)
 {
     if (!rule) return 0;
     if (rule->error) return 0;   /* EMAIL-314: a rule with an error touches no mail */
@@ -615,25 +612,25 @@ int mail_rule_matches(const MailRule *rule,
     if (rule->when && rule->when[0]) {
         WhenNode *tree = when_parse(rule->when);
         if (!tree) return 0;   /* syntax error → rule skipped */
-        int result = when_eval(tree, from, subject, to, labels_csv, body, message_date);
+        int result = when_eval(tree, f);
         when_node_free(tree);
         return result;
     }
 
     /* Fallback: legacy flat-field AND chain (for in-memory-only rules) */
-    if (rule->if_from && !when_addr_glob(rule->if_from, from)) return 0;
-    if (!glob_match(rule->if_subject, subject)) return 0;
-    if (rule->if_to && !when_addr_glob(rule->if_to, to)) return 0;
-    if (rule->if_label && !csv_label_match(rule->if_label, labels_csv)) return 0;
-    if (rule->if_not_from    && when_addr_glob(rule->if_not_from, from))       return 0;
-    if (rule->if_not_subject && glob_match(rule->if_not_subject, subject)) return 0;
-    if (rule->if_not_to      && when_addr_glob(rule->if_not_to, to))           return 0;
+    if (rule->if_from && !when_addr_glob(rule->if_from, f->from)) return 0;
+    if (!glob_match(rule->if_subject, f->subject)) return 0;
+    if (rule->if_to && !when_addr_glob(rule->if_to, f->to)) return 0;
+    if (rule->if_label && !csv_label_match(rule->if_label, f->labels)) return 0;
+    if (rule->if_not_from    && when_addr_glob(rule->if_not_from, f->from))       return 0;
+    if (rule->if_not_subject && glob_match(rule->if_not_subject, f->subject)) return 0;
+    if (rule->if_not_to      && when_addr_glob(rule->if_not_to, f->to))           return 0;
     if (rule->if_body) {
-        if (!body) return 0;
-        if (!glob_match(rule->if_body, body)) return 0;
+        if (!f->body) return 0;
+        if (!glob_match(rule->if_body, f->body)) return 0;
     }
-    if (message_date > 0) {
-        int age = (int)((time(NULL) - message_date) / 86400);
+    if (f->date > 0) {
+        int age = (int)((f->now - f->date) / 86400);
         if (rule->if_age_gt > 0 && age <= rule->if_age_gt) return 0;
         if (rule->if_age_lt > 0 && age >= rule->if_age_lt) return 0;
     }
@@ -697,23 +694,16 @@ static void csv_del_ci(char *csv, const char *label) {
     *out = '\0';
 }
 
-int mail_rules_apply_ex(const MailRules *rules,
-                        const char *from, const char *subject,
-                        const char *to, const char *labels_csv,
-                        const char *body, time_t message_date,
+int mail_rules_apply_ex(const MailRules *rules, const WhenFacts *f,
                         char ***add_out, int *add_count,
                         char ***rm_out,  int *rm_count,
                         char **move_folder_out)
 {
-    return mail_rules_apply_trace(rules, from, subject, to, labels_csv, body, message_date,
-                                  add_out, add_count, rm_out, rm_count, move_folder_out,
-                                  NULL, 0);
+    return mail_rules_apply_trace(rules, f, add_out, add_count, rm_out, rm_count,
+                                  move_folder_out, NULL, 0);
 }
 
-int mail_rules_apply_trace(const MailRules *rules,
-                           const char *from, const char *subject,
-                           const char *to, const char *labels_csv,
-                           const char *body, time_t message_date,
+int mail_rules_apply_trace(const MailRules *rules, const WhenFacts *f,
                            char ***add_out, int *add_count,
                            char ***rm_out,  int *rm_count,
                            char **move_folder_out,
@@ -725,7 +715,7 @@ int mail_rules_apply_trace(const MailRules *rules,
     if (!rules || rules->count == 0) return 0;
 
     /* Working copy of labels for incremental if-label checks */
-    char *working_labels = labels_csv ? strdup(labels_csv) : strdup("");
+    char *working_labels = f->labels ? strdup(f->labels) : strdup("");
     if (!working_labels) return -1;
 
     int fired = 0;
@@ -733,7 +723,9 @@ int mail_rules_apply_trace(const MailRules *rules,
     for (int i = 0; i < rules->count; i++) {
         const MailRule *r = &rules->rules[i];
 
-        if (!mail_rule_matches(r, from, subject, to, working_labels, body, message_date))
+        WhenFacts seen = *f;
+        seen.labels = working_labels;
+        if (!mail_rule_matches(r, &seen))
             continue;
 
         if (fired_idx && fired < fired_max) fired_idx[fired] = i;
@@ -765,20 +757,16 @@ int mail_rules_apply_trace(const MailRules *rules,
     return fired;
 }
 
-int mail_rules_apply(const MailRules *rules,
-                     const char *from, const char *subject,
-                     const char *to, const char *labels_csv,
-                     const char *body, time_t message_date,
+int mail_rules_apply(const MailRules *rules, const WhenFacts *f,
                      char ***add_out, int *add_count,
                      char ***rm_out,  int *rm_count)
 {
-    return mail_rules_apply_ex(rules, from, subject, to, labels_csv, body,
-                               message_date, add_out, add_count, rm_out, rm_count,
-                               NULL);
+    return mail_rules_apply_ex(rules, f, add_out, add_count, rm_out, rm_count, NULL);
 }
 
-void mail_msg_ctx_from_raw(MailMsgCtx *ctx, const char *raw) {
+void mail_msg_ctx_from_raw(MailMsgCtx *ctx, const char *raw, time_t now) {
     memset(ctx, 0, sizeof(*ctx));
+    ctx->now = now;
     if (!raw) return;
     char *from_r = mime_get_header(raw, "From");
     char *subj_r = mime_get_header(raw, "Subject");
@@ -797,16 +785,21 @@ void mail_msg_ctx_free(MailMsgCtx *ctx) {
     memset(ctx, 0, sizeof(*ctx));
 }
 
+/* The facts of a context: an absent header reads as empty. */
+static WhenFacts ctx_facts(const MailMsgCtx *ctx, const char *labels_csv) {
+    return (WhenFacts){ .from = ctx->from ? ctx->from : "",
+                        .subject = ctx->subject ? ctx->subject : "",
+                        .to = ctx->to ? ctx->to : "", .labels = labels_csv,
+                        .body = ctx->body, .date = ctx->date, .now = ctx->now };
+}
+
 int mail_rules_apply_ctx(const MailRules *rules, const MailMsgCtx *ctx,
                          const char *labels_csv,
                          char ***add_out, int *add_count,
                          char ***rm_out,  int *rm_count,
                          char **move_folder_out) {
-    return mail_rules_apply_ex(rules, ctx->from ? ctx->from : "",
-                               ctx->subject ? ctx->subject : "",
-                               ctx->to ? ctx->to : "", labels_csv,
-                               ctx->body, ctx->date,
-                               add_out, add_count, rm_out, rm_count,
+    WhenFacts f = ctx_facts(ctx, labels_csv);
+    return mail_rules_apply_ex(rules, &f, add_out, add_count, rm_out, rm_count,
                                move_folder_out);
 }
 
@@ -816,20 +809,15 @@ int mail_rules_apply_ctx_trace(const MailRules *rules, const MailMsgCtx *ctx,
                                char ***rm_out,  int *rm_count,
                                char **move_folder_out,
                                int *fired_idx, int fired_max) {
-    return mail_rules_apply_trace(rules, ctx->from ? ctx->from : "",
-                                  ctx->subject ? ctx->subject : "",
-                                  ctx->to ? ctx->to : "", labels_csv,
-                                  ctx->body, ctx->date,
-                                  add_out, add_count, rm_out, rm_count,
+    WhenFacts f = ctx_facts(ctx, labels_csv);
+    return mail_rules_apply_trace(rules, &f, add_out, add_count, rm_out, rm_count,
                                   move_folder_out, fired_idx, fired_max);
 }
 
 int mail_rule_matches_ctx(const MailRule *rule, const MailMsgCtx *ctx,
                           const char *labels_csv) {
-    return mail_rule_matches(rule, ctx->from ? ctx->from : "",
-                             ctx->subject ? ctx->subject : "",
-                             ctx->to ? ctx->to : "", labels_csv,
-                             ctx->body, ctx->date);
+    WhenFacts f = ctx_facts(ctx, labels_csv);
+    return mail_rule_matches(rule, &f);
 }
 
 /* ── Editing helpers of the rules overview (EMAIL-312) ───────────────── */

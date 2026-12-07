@@ -17,6 +17,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
 #include "test_scratch.h"
@@ -132,19 +133,19 @@ static PtySession *at_rules(int n) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "l");
     if (pty_wait_for(s, "Rules for", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -154,7 +155,7 @@ static PtySession *at_form(int n) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Edit rule for testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -178,7 +179,7 @@ static void press(PtySession *s, const char *k) {
     else if (strcmp(k, "F1") == 0)    pty_send_key(s, PTY_KEY_F1);
     else if (strcmp(k, "^C") == 0)    pty_send_key(s, PTY_KEY_CTRL_C);
     else                              pty_send_str(s, k);
-    pty_settle(s, 250);
+    pty_keys_done(s);
 }
 
 #define CHECK(s, cond, ...) do { \
@@ -195,7 +196,7 @@ static PtySession *at_accounts(void) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -204,7 +205,7 @@ static PtySession *at_folders(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -213,10 +214,10 @@ static PtySession *at_list(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -225,7 +226,7 @@ static PtySession *at_reader(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "From:", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 

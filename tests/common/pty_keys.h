@@ -22,7 +22,9 @@
  * calls that give the program something to do (pty_run, pty_send*,
  * pty_resize, pty_signal) are wrapped here and remember when they were made;
  * pty_keys_done() reads the program's output until a record later than that
- * appears, or the program ends.  Include it after ptytest.h and before any
+ * appears, or the program ends.  The time is noted before the bytes are
+ * written: a test that is held up after the write must not miss the record of
+ * a program that was quicker.  Include it after ptytest.h and before any
  * other helper that sends keys.
  *
  * A prompt that reads inside a library (the masked password prompt) writes no
@@ -35,7 +37,7 @@
 typedef struct {
     PtySession *s;
     char log[PATH_MAX];
-    long long sent;                 /**< CLOCK_MONOTONIC ns of the last action */
+    long long sent;                 /**< CLOCK_MONOTONIC ns of the start of the last action */
 } PtyKeysSlot;
 
 static PtyKeysSlot g_pty_keys[PTY_KEYS_SESSIONS];
@@ -111,21 +113,15 @@ static inline int pty_keys_done_(PtySession *s, const char *file, int line) {
     return 0;
 }
 
-/** @brief Notes the time after an action; returns the action's result. */
-static inline int pty_keys_after_(PtySession *s, int rc) {
-    pty_keys_sent(s);
-    return rc;
-}
-
 #define pty_keys_done(s) pty_keys_done_((s), __FILE__, __LINE__)
 
 #define pty_open(cols, rows)    pty_keys_open((cols), (rows))
 #define pty_close(s)            pty_keys_close(s)
 #define pty_run(s, argv)        (pty_keys_sent(s), pty_run((s), (argv)))
-#define pty_send(s, b, n)       pty_keys_after_((s), pty_send((s), (b), (n)))
-#define pty_send_key(s, key)    pty_keys_after_((s), pty_send_key((s), (key)))
-#define pty_send_str(s, str)    pty_keys_after_((s), pty_send_str((s), (str)))
-#define pty_resize(s, c, r)     pty_keys_after_((s), pty_resize((s), (c), (r)))
-#define pty_signal(s, sig)      pty_keys_after_((s), pty_signal((s), (sig)))
+#define pty_send(s, b, n)       (pty_keys_sent(s), pty_send((s), (b), (n)))
+#define pty_send_key(s, key)    (pty_keys_sent(s), pty_send_key((s), (key)))
+#define pty_send_str(s, str)    (pty_keys_sent(s), pty_send_str((s), (str)))
+#define pty_resize(s, c, r)     (pty_keys_sent(s), pty_resize((s), (c), (r)))
+#define pty_signal(s, sig)      (pty_keys_sent(s), pty_signal((s), (sig)))
 
 #endif /* TESTS_COMMON_PTY_KEYS_H */

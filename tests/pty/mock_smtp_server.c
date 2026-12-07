@@ -131,6 +131,7 @@ static void handle_client(SSL *ssl) {
 }
 
 int main(void) {
+    mock_die_with_parent();
     signal(SIGPIPE, SIG_IGN);
 
     int port = mock_requested_port("MOCK_SMTP_PORT");   /* 0: the kernel picks */

@@ -6,10 +6,12 @@
 #define MOCK_PORT_H
 
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -23,6 +25,21 @@
  * file sees the number).  The test that started the mock waits for that file
  * and reads the port from it; there is no fixed port to collide on.
  */
+
+/**
+ * @brief The mock is killed when the process that started it ends (EMAIL-339).
+ *
+ * Every mock calls this first in main().  A test or runner stops its mocks
+ * itself; this covers the run that cannot: a failed check that returns early,
+ * a crash, a ceiling or a SIGKILL.
+ */
+static inline void mock_die_with_parent(void)
+{
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
+        perror("prctl(PR_SET_PDEATHSIG)");
+        exit(EXIT_FAILURE);
+    }
+}
 
 /** @brief Port requested in @p env, 0 when unset, empty or not a port. */
 static inline int mock_requested_port(const char *env)

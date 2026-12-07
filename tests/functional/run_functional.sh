@@ -213,12 +213,16 @@ cleanup_mocks() {
 # The work directory goes too, after the mocks that write into it are gone.
 # A literal prefix with only the suffix expanded, as the testing model asks.
 cleanup_run() {
+    local left=0
     cleanup_mocks
+    # A mock of this run that survived the cleanup fails the run (EMAIL-339).
+    no_mocks_left "$PROJECT_ROOT/build/tests/functional/work-$$/mock_" || left=1
     case "$WORK_DIR" in
         "$PROJECT_ROOT"/build/tests/functional/work-*) ;;
         *) echo "ERROR: refusing unsafe path '$WORK_DIR'" >&2; return 1 ;;
     esac
     rm -rf "$PROJECT_ROOT/build/tests/functional/work-${WORK_DIR##*/work-}"
+    [ "$left" -eq 0 ] || exit 1
 }
 trap cleanup_run EXIT
 

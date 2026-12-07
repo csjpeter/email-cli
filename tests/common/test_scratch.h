@@ -73,6 +73,21 @@ void test_set_home(const char *home);
 pid_t test_spawn_mock(const char *bin, const char *prefix, int want_port,
                       int *port_out);
 
+/**
+ * @brief The check that a test left nothing running (EMAIL-339).
+ *
+ * Waits up to @p ms for every child of this process to end; one that still
+ * runs is named on stderr, killed and counted.  It runs by itself when a test
+ * program exits (a leftover makes the program fail), and every child the test
+ * program forks is also killed when the program dies (a crashed or killed run).
+ *
+ * @return the number of processes that were left.
+ */
+int test_children_left(int ms);
+
+/** @brief Make the calling process, a forked one, a test program of its own: both guards. */
+void test_guard_children(void);
+
 /** @brief The log file of a mock started by test_spawn_mock(), by its pid (NULL if unknown). */
 const char *test_mock_log(pid_t pid);
 

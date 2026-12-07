@@ -57,6 +57,13 @@ No test uses `/tmp` and no test has a fixed port.
   process ends (the unit and PTY suites through `tests/common/test_scratch.h`,
   the functional and integration scripts through their exit trap).  A killed run
   leaves its directory under `build/`, and `./manage.sh clean` takes it.
+- **Nothing a test starts outlives it** (EMAIL-339).  A test stops its mocks
+  itself.  For the run that cannot (an early return, a crash, a SIGKILL), every
+  mock server and every child a C test program forks is killed when its starter
+  dies (`PR_SET_PDEATHSIG`: `mock_die_with_parent()` in `mock_port.h`, a fork
+  handler in `test_scratch.c`).  At the end a leftover fails the run: a C test
+  program that exits with a running child (`test_children_left()`), a shell
+  runner with a mock of its own (`no_mocks_left` in `wait.sh`).
 - Every mock binds a loopback port the kernel picks (`MOCK_*_PORT` unset or 0)
   and writes the port it got to the file named by `MOCK_*_PORT_FILE`; the unit
   tests bind port 0 before they fork; the integration Dovecot listens on a

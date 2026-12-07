@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <spawn.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -151,6 +152,112 @@ static void test_wait_child_reaped_by_handler(void) {
     sigaction(SIGCHLD, &old, NULL);
 }
 
+/* ── No mock server outlives its test (EMAIL-339) ───────────────────────── */
+
+extern char **environ;
+
+/* Gone, or only waiting to be reaped by whoever inherited it. */
+static int wh_gone(void *arg) {
+    char path[64], buf[512];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)*(pid_t *)arg);
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    const char *p = strrchr(buf, ')');
+    return p && p[1] == ' ' && p[2] == 'Z';
+}
+
+/* How the killed starter of wh_orphan() starts the process under test. */
+enum wh_how { WH_FORKED, WH_IMAP, WH_SMTP, WH_GMAIL };
+
+/* A starter that is killed without stopping what it started: that process. */
+static pid_t wh_orphan(enum wh_how how) {
+    static const char *bin[] = { NULL, "./tests/pty/mock-imap-server",
+                                 "./tests/pty/mock-smtp-server", "./tests/pty/mock-gmail-server" };
+    static const char *var[] = { NULL, "MOCK_IMAP_PORT_FILE",
+                                 "MOCK_SMTP_PORT_FILE", "MOCK_GMAIL_PORT_FILE" };
+    const char *portfile = TP("orphan.port");
+    int fd[2];
+    if ((unlink(portfile) != 0 && errno != ENOENT) || pipe(fd) != 0) return -1;
+    fflush(NULL);
+    pid_t starter = fork();
+    if (starter == 0) {
+        pid_t pid = -1;
+        test_guard_children();
+        if (how == WH_FORKED) {
+            pid = fork();
+            if (pid == 0) { alarm(60); for (;;) pause(); }
+        } else {
+            /* posix_spawn runs no fork handler: the mock's own guard alone. */
+            char *argv[] = { (char *)bin[how], NULL };
+            setenv(var[how], portfile, 1);
+            unsetenv("MOCK_IMAP_PORT");
+            unsetenv("MOCK_SMTP_PORT");
+            unsetenv("MOCK_GMAIL_PORT");
+            if (posix_spawn(&pid, bin[how], NULL, NULL, argv, environ) != 0 ||
+                test_wait_file(portfile, 10000) != 0) _exit(1);
+        }
+        if (write(fd[1], &pid, sizeof(pid)) != sizeof(pid)) _exit(1);
+        raise(SIGKILL);
+        _exit(1);
+    }
+    close(fd[1]);
+    pid_t pid = -1;
+    if (read(fd[0], &pid, sizeof(pid)) != sizeof(pid)) pid = -1;
+    close(fd[0]);
+    test_wait_child(starter, NULL, 20000);
+    return pid;
+}
+
+static void test_wh_nothing_outlives_a_killed_test(void) {
+    for (int how = WH_FORKED; how <= WH_GMAIL; how++) {
+        pid_t pid = wh_orphan((enum wh_how)how);
+        ASSERT(pid > 0, "orphan: the process was started");
+        int gone = test_wait_until(wh_gone, &pid, 5000) == 0;
+        if (!gone) kill(pid, SIGKILL);
+        ASSERT(gone, "orphan: it dies with the test that started it");
+    }
+}
+
+/* A test program that exits with a mock still running fails, and the mock is
+ * killed; one that stopped its mock passes. */
+static void test_wh_left_mock_fails_the_test(void) {
+    for (int stop = 0; stop <= 1; stop++) {
+        int fd[2];
+        ASSERT(pipe(fd) == 0, "left: pipe");
+        fflush(NULL);
+        pid_t test = fork();
+        if (test == 0) {
+            int port = 0;
+            if (!freopen(TP("left.log"), "w", stderr)) _exit(4);   /* the verdict is read, not shown */
+            test_guard_children();
+            pid_t mock = test_spawn_mock("./tests/pty/mock-imap-server", "MOCK_IMAP", 0, &port);
+            if (mock <= 0 || write(fd[1], &mock, sizeof(mock)) != sizeof(mock)) _exit(3);
+            if (stop) { kill(mock, SIGKILL); waitpid(mock, NULL, 0); }
+            exit(0);
+        }
+        close(fd[1]);
+        pid_t mock = -1;
+        ssize_t got = read(fd[0], &mock, sizeof(mock));
+        close(fd[0]);
+        int st = -1;
+        test_wait_child(test, &st, 20000);
+        ASSERT(got == sizeof(mock), "left: the mock was started");
+        int gone = test_wait_until(wh_gone, &mock, 5000) == 0;
+        if (!gone) kill(mock, SIGKILL);     /* a failing run leaves none either */
+        ASSERT(gone, "left: no mock stays");
+        if (stop) {
+            ASSERT(WIFEXITED(st) && WEXITSTATUS(st) == 0, "left: a stopped mock passes");
+        } else {
+            ASSERT(WIFEXITED(st) && WEXITSTATUS(st) == EXIT_FAILURE, "left: a running mock fails the test");
+            ASSERT(test_log_count(TP("left.log"), "mock-imap-server (killed)") == 1,
+                   "left: the message names what was left");
+        }
+    }
+}
+
 void test_wait_helpers(void) {
     /* Earlier suites leave a reaping SIGCHLD handler behind (email_service):
      * the status tests need the default, the handler case is tested below. */
@@ -166,6 +273,8 @@ void test_wait_helpers(void) {
     RUN_TEST(test_wh_port);
     RUN_TEST(test_wh_file);
     RUN_TEST(test_wh_sleeping);
+    RUN_TEST(test_wh_nothing_outlives_a_killed_test);
+    RUN_TEST(test_wh_left_mock_fails_the_test);
     RUN_TEST(test_wait_child_reaped_by_handler);
     sigaction(SIGCHLD, &old, NULL);
 }

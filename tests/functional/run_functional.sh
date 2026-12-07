@@ -326,7 +326,8 @@ check_empty() {
 #   cli_here PROGRAM [ARG...]        in the caller's environment, status 0
 #   cli_here_fail PROGRAM [ARG...]   in the caller's environment, a refusal
 # CLI_WANT=fail in front of a phase's own helper that ends in cli_run says that
-# this one call is to be refused.
+# this one call is to be refused; CLI_WANT=any in front of cli_run leaves the
+# status to the checks after it (cli_rc).
 # CLI_CONFIG=, CLI_DATA=, CLI_CACHE= in front of cli_run/cli_fail set the
 # XDG_*_HOME of the call; without them the three are unset.
 cli_exec() {  # cli_exec ok|fail HOME|- PROGRAM [ARG...]
@@ -958,14 +959,12 @@ if phase_wanted 16; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 16: mark-read / mark-unread ---"
-MARKR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 1 2>&1 ; echo "exit-code=$?") )
+MARKR=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch mark-read 1 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of MARKR is 0" "exit-code=0" "$MARKR"
 # Should not error
 check_not "16.1 mark-read: no error"  "Error\|error\|failed" "$MARKR"
 
-MARKUR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-unread 1 2>&1 ; echo "exit-code=$?") )
+MARKUR=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch mark-unread 1 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of MARKUR is 0" "exit-code=0" "$MARKUR"
 check_not "16.2 mark-unread: no error"  "Error\|error\|failed" "$MARKUR"
 
@@ -977,13 +976,11 @@ if phase_wanted 17; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 17: mark-starred / remove-starred ---"
-STARS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-starred 1 2>&1 ; echo "exit-code=$?") )
+STARS=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch mark-starred 1 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of STARS is 0" "exit-code=0" "$STARS"
 check_not "17.1 mark-starred: no error"  "Error\|error\|failed" "$STARS"
 
-UNSTAR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$IDLE" "$BIN_DIR/email-cli" --batch remove-starred 1 2>&1 ; echo "exit-code=$?") )
+UNSTAR=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch remove-starred 1 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of UNSTAR is 0" "exit-code=0" "$UNSTAR"
 check_not "17.2 remove-starred: no error"  "Error\|error\|failed" "$UNSTAR"
 
@@ -1815,9 +1812,7 @@ check "28.10 mark-read garbage UID rejected"  "invalid UID\|Error" "$BAD28"
 # 28.11 Regression: IMAP decimal UID still accepted (main.c)
 H28_IMAP="./build/tests/functional/work-$$/homes/hex28-$$"
 make_home "$H28_IMAP" "alpha@test.local" $IMAP1_PORT
-DEC28=$( (export HOME="$H28_IMAP"
-    unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 42 2>&1 ; echo "exit-code=$?") )
+DEC28=$(CLI_WANT=any cli_run "$H28_IMAP" email-cli --batch mark-read 42 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of DEC28 is 0" "exit-code=0" "$DEC28"
 check_not "28.11 mark-read decimal UID (IMAP): no parse error"  "invalid UID\|positive integer" "$DEC28"
 rm -rf "./build/tests/functional/work-$$/homes/hex28-$$"
@@ -2456,16 +2451,13 @@ RINI
 BAD_LIST=$(cli_run "$H_BAD" email-cli rules list 2>&1)
 check "34.20 rules list: unknown key is an ERROR" "ERROR.*unknown key 'if-form'" "$BAD_LIST"
 check "34.21 rules list: empty when is an ERROR"  "ERROR.*empty value" "$BAD_LIST"
-BAD_CHECK=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" rules check 2>&1; echo "exit=$?") )
+BAD_CHECK=$(CLI_WANT=any cli_run "$H_BAD" email-cli rules check 2>&1; echo "exit=$(cli_rc)")
 check "34.22 rules check: names the line"   "line 2: unknown key" "$BAD_CHECK"
 check "34.23 rules check: second problem"   "line 6: 'when' has an empty value" "$BAD_CHECK"
 check "34.24 rules check: exit status 1"    "exit=1" "$BAD_CHECK"
-BAD_ADD=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" rules add --name Z --if-from "" --remove-label INBOX 2>&1; echo "exit=$?") )
+BAD_ADD=$(CLI_WANT=any cli_run "$H_BAD" email-cli rules add --name Z --if-from "" --remove-label INBOX 2>&1; echo "exit=$(cli_rc)")
 check "34.25 rules add: an empty pattern is refused" "non-empty pattern" "$BAD_ADD"
-BAD_ADD2=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" rules add --name Z --remove-label INBOX 2>&1; echo "exit=$?") )
+BAD_ADD2=$(CLI_WANT=any cli_run "$H_BAD" email-cli rules add --name Z --remove-label INBOX 2>&1; echo "exit=$(cli_rc)")
 check "34.26 rules add: no condition is refused" "match-all" "$BAD_ADD2"
 rm -rf "./build/tests/functional/work-$$/homes/rlbad-$$"
 rm -rf "./build/tests/functional/work-$$/homes/rl-$$"
@@ -4167,20 +4159,17 @@ echo ""
 echo "--- Phase 67: IMAP mark-read/starred with --folder ---"
 
 # mark-read with explicit --folder option
-MR67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+MR67=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch mark-read 1 --folder INBOX 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of MR67 is 0" "exit-code=0" "$MR67"
 check_not "67.1 mark-read --folder: no crash" "Segmentation\|Abort" "$MR67"
 
 # mark-starred with explicit --folder option
-MS67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" --batch mark-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+MS67=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch mark-starred 1 --folder INBOX 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of MS67 is 0" "exit-code=0" "$MS67"
 check_not "67.2 mark-starred --folder: no crash" "Segmentation\|Abort" "$MS67"
 
 # remove-starred with explicit --folder option
-RS67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" --batch remove-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+RS67=$(CLI_WANT=any cli_run "$H_ALPHA" email-cli --batch remove-starred 1 --folder INBOX 2>&1; echo "exit-code=$(cli_rc)")
 check "exit status of RS67 is 0" "exit-code=0" "$RS67"
 check_not "67.3 remove-starred --folder: no crash" "Segmentation\|Abort" "$RS67"
 
@@ -4280,11 +4269,10 @@ condition="AND (from,contains,newsletter@)"
 TBFILTER
 
 # Import with --dry-run: the rule is shown, nothing is written
-DRYRUN69=$( (export HOME="$H_IMPRT"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-import-rules" \
+DRYRUN69=$(CLI_WANT=any cli_run "$H_IMPRT" email-import-rules \
         --thunderbird-path "$TB_PROFILE" \
         --account "$ACCT_IMPRT" \
-        --dry-run 2>&1; echo "exit-code=$?") )
+        --dry-run 2>&1; echo "exit-code=$(cli_rc)")
 check     "69.2 import-rules --dry-run shows the rule"  "Found 1 rule(s)" "$DRYRUN69"
 check     "69.4 --dry-run shows the converted when"     "when *= from:\*newsletter@\*" "$DRYRUN69"
 check     "69.5 --dry-run says nothing was saved"       "\[dry-run\] Rules NOT saved" "$DRYRUN69"
@@ -5808,8 +5796,7 @@ f89() {
 }
 
 # The two subcommands must be discoverable, or they are no repair path at all.
-OUT89_HELP=$( (export HOME="$H_F89"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-cli" config --help 2>&1; echo "exit-code=$?") )
+OUT89_HELP=$(CLI_WANT=any cli_run "$H_F89" email-cli config --help 2>&1; echo "exit-code=$(cli_rc)")
 check "89.1 help lists 'password'"  "password  Change nothing but the password" "$OUT89_HELP"
 check "89.2 help lists 'reauth'"    "reauth    Renew a Gmail account"           "$OUT89_HELP"
 
@@ -6049,8 +6036,7 @@ check_not "91.8 and nothing is rejected" "rejected the login"        "$OUT91_GOO
 # generic "could not retrieve folder list" with no cause given.
 sed -i 's/^EMAIL_PASS=.*/EMAIL_PASS=stale-again/' \
     "$H_F91/.config/email-cli/accounts/f91@test.local/config.ini"
-OUT91_SYNC=$( (export HOME="$H_F91"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$IDLE" "$BIN_DIR/email-sync" 2>&1; echo "exit-code=$?") )
+OUT91_SYNC=$(CLI_WANT=any cli_run "$H_F91" email-sync 2>&1; echo "exit-code=$(cli_rc)")
 check "91.9 sync names the rejection"  "rejected the login" "$OUT91_SYNC"
 check "91.10 sync names the repair"    "config password"    "$OUT91_SYNC"
 check "91.11 sync fails"               "exit-code=1"        "$OUT91_SYNC"
@@ -6342,7 +6328,7 @@ run_gf99() {
      export HOME="$H_GF99"
      export GMAIL_TEST_TOKEN=testtoken99
      export GMAIL_API_BASE_URL="http://localhost:$port/gmail/v1/users/me"
-     "$BIN_DIR/$bin" "$@" 2>&1 && echo "exit-code=0" || echo "exit-code=$?")
+     "$IDLE" "$BIN_DIR/$bin" "$@" 2>&1 && echo "exit-code=0" || echo "exit-code=$?")
 }
 
 wait_listen GF99_PORT
@@ -6954,8 +6940,7 @@ s116() {
      "$IDLE" "$BIN_DIR/email-sync" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
-OUT=$( (export HOME="$H116E"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$IDLE" "$BIN_DIR/email-sync" cron setup </dev/null 2>&1; echo "exit-code=$?") )
+OUT=$(CLI_WANT=any cli_run "$H116E" email-sync cron setup </dev/null 2>&1; echo "exit-code=$(cli_rc)")
 check "116.47 cron setup without an account"     "No configuration found"             "$OUT"
 check "116.48 fails"                             "exit-code=1"                        "$OUT"
 OUT=$(s116 cron setup)
@@ -7016,8 +7001,7 @@ OUT=$(ir116 --bogus)
 check "116.68 an unknown option"                 "Unknown option '--bogus'"           "$OUT"
 OUT=$(ir116 --version)
 check "116.69 --version"                         "email-import-rules "                "$OUT"
-OUT=$( (export HOME="$H116E"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$IDLE" "$BIN_DIR/email-import-rules" </dev/null 2>&1; echo "exit-code=$?") )
+OUT=$(CLI_WANT=any cli_run "$H116E" email-import-rules </dev/null 2>&1; echo "exit-code=$(cli_rc)")
 check "116.70 no profile at all"                 "No Thunderbird profile found"       "$OUT"
 OUT=$(ir116)
 check "116.71 all accounts at once"              "Thunderbird profile: "              "$OUT"
@@ -7077,7 +7061,7 @@ j122() {
     (export HOME="$H122"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_TOKEN=testtoken
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL122_PORT/gmail/v1/users/me"
-     "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>"$H122/stderr"
+     "$IDLE" "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>"$H122/stderr"
      echo "exit-code=$?")
 }
 # jv122 <what-to-print-from-python-expression-of-d> <output>: parse the JSON part
@@ -7236,7 +7220,7 @@ check "124.25 Gmail mark-junk moves to SPAM out of INBOX"       'addLabelIds":\[
 OUT=$(w124 $IM create-label X)
 check "124.26 create-label on IMAP is refused with a reason"    "Gmail-only" "$OUT"
 for bin in email-cli email-cli-ro; do
-    OUT=$("$BIN_DIR/$bin" --help 2>&1)
+    OUT=$("$IDLE" "$BIN_DIR/$bin" --help 2>&1)
     check "124.28 $bin --help names --version and --help" "\-\-version" "$OUT"
 done
 OUT=$(w124 $GM create-folder X)
@@ -7309,7 +7293,7 @@ w132() {
     (export HOME="$H132"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_TOKEN=testtoken
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL132_PORT/gmail/v1/users/me"
-     "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 IM=w132@example.org
@@ -7395,7 +7379,7 @@ chmod 0600 "$H133"/.config/email-cli/accounts/*/config.ini
 
 w133() {
     (export HOME="$H133"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/$1" w133@example.org "${@:2}" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/$1" w133@example.org "${@:2}" </dev/null 2>&1
      echo "exit-code=$?")
 }
 smtp133() { cat "$SMTP133_LOG"; }
@@ -7507,7 +7491,7 @@ chmod 0600 "$H134"/.config/email-cli/accounts/*/config.ini
 w134() {
     local bin="$1"; shift
     (export HOME="$H134"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/$bin" w134@example.org "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/$bin" w134@example.org "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 
@@ -7775,7 +7759,7 @@ c150() {
     (export HOME="$H150"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_TOKEN=testtoken
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL150_PORT/gmail/v1/users/me"
-     "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>"$H150/stderr"
+     "$IDLE" "$BIN_DIR/$bin" "$acc" "$@" </dev/null 2>"$H150/stderr"
      echo "exit-code=$?")
 }
 # p150 <python expression of d> <output>: evaluate on the JSON part

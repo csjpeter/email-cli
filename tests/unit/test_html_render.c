@@ -1391,14 +1391,15 @@ void test_html_render_flat_siblings_linear(void) {
     for (int i = 0; i < N; i++) memcpy(html + (size_t)i * 4, "<br>", 4);
     html[(size_t)N * 4] = '\0';
     struct timespec t0, t1;
-    /* a timing section; on a machine that stays busy the 3 s still judge */
-    (void)wait_for_quiet_machine("the 100k siblings render", 60000);
+    ASSERT(require_quiet_machine("the 100k siblings render") == 0, "flat: machine overloaded");
     clock_gettime(CLOCK_MONOTONIC, &t0);
     char *r = html_render(html, 80, 0);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
     ASSERT(r != NULL, "flat: rendered");
-    ASSERT(secs < 3.0, "flat: 100k siblings render in linear time");
+    char took[96];
+    snprintf(took, sizeof took, "flat: 100k siblings render in linear time (%.2f s, wanted below 3)", secs);
+    ASSERT(secs < 3.0, took);
     free(r);
     free(html);
 }

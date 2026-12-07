@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -161,19 +162,19 @@ static PtySession *at_rules(int n) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "l");
     if (pty_wait_for(s, "Rules for", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -212,7 +213,7 @@ static void press(PtySession *s, const char *k) {
     else if (strcmp(k, "F1") == 0)    pty_send_key(s, PTY_KEY_F1);
     else if (strcmp(k, "^C") == 0)    pty_send_key(s, PTY_KEY_CTRL_C);
     else                              pty_send_str(s, k);
-    pty_settle(s, 250);
+    pty_keys_done(s);
 }
 
 #define CHECK(s, cond, ...) do { \
@@ -412,14 +413,14 @@ static void test_rk_overview_columns_and_counts(void) {
     write_rules_mixed();
     PtySession *s = tui_open();
     ASSERT(s != NULL, "overview: opens");
-    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Folders", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Folders", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_str(s, "l");
     ASSERT(pty_wait_for(s, "Rules for", WAIT_MS) == 0, "overview: the rules screen opens");
     PTY_AWAIT(s, pty_screen_contains(s, "What it does") && pty_screen_contains(s, "Matches") && pty_screen_contains(s, "On"));
@@ -545,16 +546,16 @@ static void test_rk_preview_apply_undo(void) {
     write_rules_mixed();
     PtySession *s = tui_open();
     ASSERT(s != NULL, "apply: opens");
-    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Folders", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Folders", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_str(s, "l");
-    pty_wait_for(s, "Rules for", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Rules for", WAIT_MS); pty_keys_done(s);
 
     press(s, "p");
     CHECK(s, pty_wait_for(s, "Rules preview (dry run, nothing changed)", WAIT_MS) == 0
@@ -602,16 +603,16 @@ static void test_rk_preview_apply_undo(void) {
     /* the offer right after an apply: Yes undoes at once */
     s = tui_open();
     ASSERT(s != NULL, "apply yes: opens");
-    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Folders", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Folders", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_str(s, "l");
-    pty_wait_for(s, "Rules for", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Rules for", WAIT_MS); pty_keys_done(s);
     press(s, "A"); pty_wait_for(s, "Rules preview", WAIT_MS);
     press(s, "y"); pty_wait_for(s, "Change 3 messages now?", WAIT_MS);
     press(s, "y"); pty_wait_for(s, "Rules applied", WAIT_MS);
@@ -663,7 +664,7 @@ static void test_rk_form_new_rule(void) {
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "Rule name", WAIT_MS) == 0, "Enter on the name row asks for the name");
     pty_send_str(s, "Acme mails");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "Acme mails", WAIT_MS) == 0 && !pty_screen_contains(s, "(not named yet)"),
           "the name is on the row");
@@ -681,7 +682,7 @@ static void test_rk_form_new_rule(void) {
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "The value is empty.", WAIT_MS) == 0, "an empty value is refused with a reason");
     pty_send_str(s, "example.com");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "from contains example.com", WAIT_MS) == 0
              && pty_screen_contains(s, "from:*example.com*"), "the clause is a row and the text view shows the expression");
@@ -698,7 +699,7 @@ static void test_rk_form_new_rule(void) {
     press(s, "Right");                     /* Not: yes */
     press(s, "Down"); press(s, "Down");    /* Operator -> Value */
     pty_send_str(s, "zzz");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "not subject contains zzz", WAIT_MS) == 0
              && pty_row_contains(s, row_of(s, "not subject contains zzz"), "and")
@@ -723,7 +724,7 @@ static void test_rk_form_new_rule(void) {
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "New labels", WAIT_MS) == 0, "a new label is asked for");
     pty_send_str(s, "Work, Clients, Urgent, Four");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "Four", WAIT_MS) == 0 && pty_screen_contains(s, "Clients") && pty_screen_contains(s, "Urgent")
              && pty_screen_contains(s, "add label"), "more than three labels are kept: [Work Clients Urgent Four]");
@@ -770,7 +771,7 @@ static void test_rk_form_text_view(void) {
     press(s, "Enter");
     pty_wait_for(s, "The condition as text", WAIT_MS);
     for (int i = 0; i < 200; i++) pty_send_key(s, PTY_KEY_BACK);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_str(s, "from:a and (subject:b or to:c)");
     press(s, "Enter");
     CHECK(s, pty_wait_for(s, "has parentheses or 'all': edit it as text", WAIT_MS) == 0
@@ -812,10 +813,10 @@ static void test_rk_form_edit_existing(void) {
     CHECK(s, pty_wait_for(s, "Label to add", WAIT_MS) == 0, "Enter on a label row edits the label");
     for (int i = 0; i < 10; i++) pty_send_key(s, PTY_KEY_BACK);
     pty_send_str(s, "Renamed");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     press(s, "s");
-    CHECK(s, notice_wait("Rule saved: R01", WAIT_MS) && pty_settle(s, 200) >= 0 && file_has("= Renamed")
+    CHECK(s, notice_wait("Rule saved: R01", WAIT_MS) && pty_keys_done(s) >= 0 && file_has("= Renamed")
              && !file_has("= L01") && rules_in_file() == 3 && cursor_no(s) == 1,
           "s saves the edited rule in its place");
     pty_close(s);
@@ -837,7 +838,7 @@ static void test_rk_form_help_and_clash(void) {
     pty_wait_for(s, "Rule name", WAIT_MS);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_BACK);
     pty_send_str(s, "R02");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     press(s, "Enter");
     press(s, "s");
     CHECK(s, pty_wait_for(s, "Another rule has this name.", WAIT_MS) == 0 && file_has("[rule \"R01\"]"),
@@ -859,16 +860,16 @@ static void test_rk_form_long_term(void) {
     fclose(fp);
     PtySession *s = tui_open();
     ASSERT(s != NULL, "long: tui");
-    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Folders", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Folders", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_str(s, "l");
-    pty_wait_for(s, "Rules for", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Rules for", WAIT_MS); pty_keys_done(s);
     press(s, "Enter");
     pty_wait_for(s, "Edit rule for testuser", WAIT_MS);
     press(s, "Enter");                     /* name: rename so that a save really writes */
@@ -895,16 +896,16 @@ static void test_rk_reader_rules_and_why(void) {
     write_rules_mixed();
     PtySession *s = tui_open();
     ASSERT(s != NULL, "reader: opens");
-    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Email Accounts", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Folders", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Folders", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);                     /* read the first message */
-    pty_wait_for(s, "Message ", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Message ", WAIT_MS); pty_keys_done(s);
     press(s, "?");
     CHECK(s, pty_wait_for(s, "which rules match, and why", WAIT_MS) == 0, "the reader's help names R");
     press(s, "Esc");
@@ -919,18 +920,18 @@ static void test_rk_reader_rules_and_why(void) {
     CHECK(s, pty_wait_for(s, "Message ", WAIT_MS) == 0 && !pty_screen_contains(s, "Rules for this message"),
           "Esc goes back to the message");
     press(s, "q");                                      /* to the list */
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_str(s, "l");
-    pty_wait_for(s, "Rules for", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Rules for", WAIT_MS); pty_keys_done(s);
     press(s, "A"); pty_wait_for(s, "Rules preview", WAIT_MS);
     press(s, "y"); pty_wait_for(s, "Change 3 messages now?", WAIT_MS);
     press(s, "y"); pty_wait_for(s, "Rules applied", WAIT_MS);
     press(s, "Esc"); pty_wait_for(s, "Undo this apply now?", WAIT_MS);
     press(s, "n"); pty_wait_for(s, "(3 rules)", WAIT_MS);
     press(s, "Esc");
-    pty_wait_for(s, "message(s) in", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "message(s) in", WAIT_MS); pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_wait_for(s, "Message ", WAIT_MS); pty_settle(s, SETTLE_MS);
+    pty_wait_for(s, "Message ", WAIT_MS); pty_keys_done(s);
     press(s, "R");
     CHECK(s, pty_wait_for(s, "Changed by an earlier apply:", WAIT_MS) == 0 && pty_screen_contains(s, "rule \"R01\" gave +Tagged"),
           "after an apply the reader says which rule gave the label");

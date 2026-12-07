@@ -113,68 +113,78 @@ static void test_parse_error_missing_rparen(void) {
     ASSERT(n == NULL, "missing ) → parse error → NULL");
 }
 
+/** The time the ages of these tests are counted to: fixed, so the result never moves. */
+#define TEST_NOW ((time_t)1800000000)
+
+/** when_eval() with the facts spelled out, judged at TEST_NOW. */
+static int eval_at(const WhenNode *n, const char *from, const char *subject, const char *to,
+                   const char *labels, const char *body, time_t date) {
+    WhenFacts f = { from, subject, to, labels, body, date, TEST_NOW };
+    return when_eval(n, &f);
+}
+
 /* ── when_eval tests ──────────────────────────────────────────────── */
 
 static void test_eval_null_ast_always_matches(void) {
-    int r = when_eval(NULL, "a@b.com", "Hi", NULL, NULL, NULL, 0);
+    int r = eval_at(NULL, "a@b.com", "Hi", NULL, NULL, NULL, 0);
     ASSERT(r == 1, "NULL AST matches everything");
 }
 
 static void test_eval_from(void) {
     WhenNode *n = when_parse("from:*@github.com");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, "notifications@github.com", "PR", NULL, NULL, NULL, 0) == 1, "from match");
-    ASSERT(when_eval(n, "user@gmail.com",           "PR", NULL, NULL, NULL, 0) == 0, "from no match");
+    ASSERT(eval_at(n, "notifications@github.com", "PR", NULL, NULL, NULL, 0) == 1, "from match");
+    ASSERT(eval_at(n, "user@gmail.com",           "PR", NULL, NULL, NULL, 0) == 0, "from no match");
     when_node_free(n);
 }
 
 static void test_eval_subject(void) {
     WhenNode *n = when_parse("subject:*URGENT*");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, NULL, "This is URGENT", NULL, NULL, NULL, 0) == 1, "subject match");
-    ASSERT(when_eval(n, NULL, "Normal mail",    NULL, NULL, NULL, 0) == 0, "subject no match");
+    ASSERT(eval_at(n, NULL, "This is URGENT", NULL, NULL, NULL, 0) == 1, "subject match");
+    ASSERT(eval_at(n, NULL, "Normal mail",    NULL, NULL, NULL, 0) == 0, "subject no match");
     when_node_free(n);
 }
 
 static void test_eval_label(void) {
     WhenNode *n = when_parse("label:UNREAD");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, NULL, NULL, NULL, "INBOX,UNREAD",  NULL, 0) == 1, "label present");
-    ASSERT(when_eval(n, NULL, NULL, NULL, "INBOX,GitHub",  NULL, 0) == 0, "label absent");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL,            NULL, 0) == 0, "NULL labels csv");
+    ASSERT(eval_at(n, NULL, NULL, NULL, "INBOX,UNREAD",  NULL, 0) == 1, "label present");
+    ASSERT(eval_at(n, NULL, NULL, NULL, "INBOX,GitHub",  NULL, 0) == 0, "label absent");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL,            NULL, 0) == 0, "NULL labels csv");
     when_node_free(n);
 }
 
 static void test_eval_not(void) {
     WhenNode *n = when_parse("!from:*@spam.com*");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, "user@legit.org", NULL, NULL, NULL, NULL, 0) == 1, "NOT: non-spam matches");
-    ASSERT(when_eval(n, "ad@spam.com",    NULL, NULL, NULL, NULL, 0) == 0, "NOT: spam rejected");
+    ASSERT(eval_at(n, "user@legit.org", NULL, NULL, NULL, NULL, 0) == 1, "NOT: non-spam matches");
+    ASSERT(eval_at(n, "ad@spam.com",    NULL, NULL, NULL, NULL, 0) == 0, "NOT: spam rejected");
     when_node_free(n);
 }
 
 static void test_eval_and(void) {
     WhenNode *n = when_parse("from:*@a.hu* and subject:*news*");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, "x@a.hu", "*news* report", NULL, NULL, NULL, 0) == 1, "AND: both match");
-    ASSERT(when_eval(n, "x@a.hu", "hello",         NULL, NULL, NULL, 0) == 0, "AND: subj fails");
-    ASSERT(when_eval(n, "x@b.hu", "*news*",        NULL, NULL, NULL, 0) == 0, "AND: from fails");
+    ASSERT(eval_at(n, "x@a.hu", "*news* report", NULL, NULL, NULL, 0) == 1, "AND: both match");
+    ASSERT(eval_at(n, "x@a.hu", "hello",         NULL, NULL, NULL, 0) == 0, "AND: subj fails");
+    ASSERT(eval_at(n, "x@b.hu", "*news*",        NULL, NULL, NULL, 0) == 0, "AND: from fails");
     when_node_free(n);
 }
 
 static void test_eval_or(void) {
     WhenNode *n = when_parse("from:*@a.hu* or from:*@b.hu*");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, "x@a.hu", NULL, NULL, NULL, NULL, 0) == 1, "OR: first branch");
-    ASSERT(when_eval(n, "x@b.hu", NULL, NULL, NULL, NULL, 0) == 1, "OR: second branch");
-    ASSERT(when_eval(n, "x@c.hu", NULL, NULL, NULL, NULL, 0) == 0, "OR: neither");
+    ASSERT(eval_at(n, "x@a.hu", NULL, NULL, NULL, NULL, 0) == 1, "OR: first branch");
+    ASSERT(eval_at(n, "x@b.hu", NULL, NULL, NULL, NULL, 0) == 1, "OR: second branch");
+    ASSERT(eval_at(n, "x@c.hu", NULL, NULL, NULL, NULL, 0) == 0, "OR: neither");
     when_node_free(n);
 }
 
 static void test_eval_case_insensitive(void) {
     WhenNode *n = when_parse("from:*@GITHUB.com");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, "notifications@github.com", NULL, NULL, NULL, NULL, 0) == 1,
+    ASSERT(eval_at(n, "notifications@github.com", NULL, NULL, NULL, NULL, 0) == 1,
            "case-insensitive match");
     when_node_free(n);
 }
@@ -182,39 +192,58 @@ static void test_eval_case_insensitive(void) {
 static void test_eval_age_gt(void) {
     WhenNode *n = when_parse("age-gt:10");
     ASSERT(n != NULL, "parse ok");
-    time_t old  = time(NULL) - 15 * 86400;
-    time_t fresh = time(NULL) - 5  * 86400;
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, old)   == 1, "age > 10 days matches");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, fresh) == 0, "age < 10 days no match");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, 0)     == 0, "unknown date no match");
+    time_t old  = TEST_NOW - 15 * 86400;
+    time_t fresh = TEST_NOW - 5  * 86400;
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, old)   == 1, "age > 10 days matches");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, fresh) == 0, "age < 10 days no match");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, 0)     == 0, "unknown date no match");
     when_node_free(n);
 }
 
 static void test_eval_age_lt(void) {
     WhenNode *n = when_parse("age-lt:7");
     ASSERT(n != NULL, "parse ok");
-    time_t fresh = time(NULL) - 3 * 86400;
-    time_t old   = time(NULL) - 9 * 86400;
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, fresh) == 1, "age < 7 days matches");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, old)   == 0, "age > 7 days no match");
+    time_t fresh = TEST_NOW - 3 * 86400;
+    time_t old   = TEST_NOW - 9 * 86400;
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, fresh) == 1, "age < 7 days matches");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, old)   == 0, "age > 7 days no match");
     when_node_free(n);
+}
+
+/* EMAIL-338: the age is whole days from the date to the time passed in; the
+ * table pins both boundaries to the second. */
+static void test_eval_age_boundaries(void) {
+    static const struct { const char *expr; long age_s; int want; const char *what; } t[] = {
+        { "age-gt:10", 10 * 86400,     0, "age-gt: exactly 10 days is not over 10" },
+        { "age-gt:10", 11 * 86400 - 1, 0, "age-gt: one second under 11 days is still 10" },
+        { "age-gt:10", 11 * 86400,     1, "age-gt: exactly 11 days is over 10" },
+        { "age-lt:10", 10 * 86400 - 1, 1, "age-lt: one second under 10 days is under 10" },
+        { "age-lt:10", 10 * 86400,     0, "age-lt: exactly 10 days is not under 10" },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        WhenNode *n = when_parse(t[i].expr);
+        ASSERT(n != NULL, t[i].what);
+        WhenFacts f = { .date = TEST_NOW - t[i].age_s, .now = TEST_NOW };
+        ASSERT(when_eval(n, &f) == t[i].want, t[i].what);
+        when_node_free(n);
+    }
 }
 
 static void test_eval_body_null(void) {
     WhenNode *n = when_parse("body:*password*");
     ASSERT(n != NULL, "parse ok");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, "please enter your password", 0) == 1, "body match");
-    ASSERT(when_eval(n, NULL, NULL, NULL, NULL, NULL, 0) == 0, "NULL body no match");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, "please enter your password", 0) == 1, "body match");
+    ASSERT(eval_at(n, NULL, NULL, NULL, NULL, NULL, 0) == 0, "NULL body no match");
     when_node_free(n);
 }
 
 static void test_eval_complex(void) {
     WhenNode *n = when_parse("(from:*@a.hu* or from:*@b.hu*) and !label:UNREAD");
     ASSERT(n != NULL, "complex parse ok");
-    ASSERT(when_eval(n, "x@a.hu", NULL, NULL, "INBOX",       NULL, 0) == 1, "from-a, no UNREAD");
-    ASSERT(when_eval(n, "x@b.hu", NULL, NULL, "INBOX",       NULL, 0) == 1, "from-b, no UNREAD");
-    ASSERT(when_eval(n, "x@a.hu", NULL, NULL, "INBOX,UNREAD",NULL, 0) == 0, "from-a, has UNREAD");
-    ASSERT(when_eval(n, "x@c.hu", NULL, NULL, "INBOX",       NULL, 0) == 0, "other from");
+    ASSERT(eval_at(n, "x@a.hu", NULL, NULL, "INBOX",       NULL, 0) == 1, "from-a, no UNREAD");
+    ASSERT(eval_at(n, "x@b.hu", NULL, NULL, "INBOX",       NULL, 0) == 1, "from-b, no UNREAD");
+    ASSERT(eval_at(n, "x@a.hu", NULL, NULL, "INBOX,UNREAD",NULL, 0) == 0, "from-a, has UNREAD");
+    ASSERT(eval_at(n, "x@c.hu", NULL, NULL, "INBOX",       NULL, 0) == 0, "other from");
     when_node_free(n);
 }
 
@@ -300,9 +329,9 @@ static void test_roundtrip_or_eval(void) {
     ASSERT(w != NULL, "roundtrip: conds → string ok");
     WhenNode *tree = when_parse(w);
     ASSERT(tree != NULL, "roundtrip: parse ok");
-    ASSERT(when_eval(tree, "x@a.hu", NULL, NULL, NULL, NULL, 0) == 1, "roundtrip: a matches");
-    ASSERT(when_eval(tree, "x@b.hu", NULL, NULL, NULL, NULL, 0) == 1, "roundtrip: b matches");
-    ASSERT(when_eval(tree, "x@c.hu", NULL, NULL, NULL, NULL, 0) == 0, "roundtrip: c no match");
+    ASSERT(eval_at(tree, "x@a.hu", NULL, NULL, NULL, NULL, 0) == 1, "roundtrip: a matches");
+    ASSERT(eval_at(tree, "x@b.hu", NULL, NULL, NULL, NULL, 0) == 1, "roundtrip: b matches");
+    ASSERT(eval_at(tree, "x@c.hu", NULL, NULL, NULL, NULL, 0) == 0, "roundtrip: c no match");
     when_node_free(tree);
 }
 
@@ -313,9 +342,9 @@ static void test_roundtrip_or_eval(void) {
 static void test_quoted_pattern_with_space(void) {
     WhenNode *n = when_parse("subject:\"*Message 1*\"");
     ASSERT(n != NULL, "quoted: parses");
-    ASSERT(when_eval(n, "a@x", "Hello Message 1 here", "", "", NULL, 0) == 1,
+    ASSERT(eval_at(n, "a@x", "Hello Message 1 here", "", "", NULL, 0) == 1,
            "quoted: matches a subject with a space");
-    ASSERT(when_eval(n, "a@x", "Message 2", "", "", NULL, 0) == 0,
+    ASSERT(eval_at(n, "a@x", "Message 2", "", "", NULL, 0) == 0,
            "quoted: does not match another subject");
     when_node_free(n);
 }
@@ -323,7 +352,7 @@ static void test_quoted_pattern_with_space(void) {
 static void test_quoted_pattern_with_paren_and_escape(void) {
     WhenNode *n = when_parse("subject:\"*(a \\\"b\\\")*\" and from:*@x");
     ASSERT(n != NULL, "quoted escape: parses");
-    ASSERT(when_eval(n, "u@x", "re (a \"b\") ok", "", "", NULL, 0) == 1,
+    ASSERT(eval_at(n, "u@x", "re (a \"b\") ok", "", "", NULL, 0) == 1,
            "quoted escape: paren and embedded quote match");
     when_node_free(n);
 }
@@ -344,7 +373,7 @@ static void test_from_flat_quotes_space(void) {
            "from_flat: pattern with a space is quoted");
     WhenNode *n = when_parse(w);
     ASSERT(n != NULL, "from_flat: quoted result parses");
-    ASSERT(when_eval(n, "", "Message 1", "", "", NULL, 0) == 1,
+    ASSERT(eval_at(n, "", "Message 1", "", "", NULL, 0) == 1,
            "from_flat: rule with a space fires");
     when_node_free(n);
     free(w);
@@ -359,7 +388,7 @@ static void test_from_conds_quotes_space_and_roundtrips(void) {
     ASSERT(w != NULL, "from_conds quoting: built");
     WhenNode *n = when_parse(w);
     ASSERT(n != NULL, "from_conds quoting: built expression parses");
-    ASSERT(when_eval(n, "u@x", "see a \"b\" now", "", "", NULL, 0) == 1,
+    ASSERT(eval_at(n, "u@x", "see a \"b\" now", "", "", NULL, 0) == 1,
            "from_conds quoting: embedded quote round-trips");
     when_node_free(n);
     free(w);
@@ -371,10 +400,10 @@ static void test_314_empty_pattern_and_all(void) {
     ASSERT(when_parse("from:*a* and to:") == NULL, "314 when: empty pattern in an and is an error");
     WhenNode *n = when_parse("all");
     ASSERT(n != NULL && n->type == WN_ALL, "314 when: 'all' parses");
-    ASSERT(when_eval(n, "a", "b", "c", "", NULL, 0) == 1, "314 when: 'all' matches");
+    ASSERT(eval_at(n, "a", "b", "c", "", NULL, 0) == 1, "314 when: 'all' matches");
     when_node_free(n);
     n = when_parse("!all");
-    ASSERT(n != NULL && when_eval(n, "a", "b", "c", "", NULL, 0) == 0, "314 when: '!all' matches nothing");
+    ASSERT(n != NULL && eval_at(n, "a", "b", "c", "", NULL, 0) == 0, "314 when: '!all' matches nothing");
     when_node_free(n);
 }
 
@@ -498,6 +527,7 @@ void test_when_expr(void) {
     RUN_TEST(test_eval_case_insensitive);
     RUN_TEST(test_eval_age_gt);
     RUN_TEST(test_eval_age_lt);
+    RUN_TEST(test_eval_age_boundaries);
     RUN_TEST(test_eval_body_null);
     RUN_TEST(test_eval_complex);
 

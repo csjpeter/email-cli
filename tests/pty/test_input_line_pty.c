@@ -16,6 +16,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -184,10 +185,10 @@ static void test_utf8_backspace_deletes_code_point(void)
     ASSERT_WAIT_FOR(s, "Path:", WAIT_MS);
 
     pty_send_str(s, "árvíz");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_BACK);   /* remove 'z' */
     pty_send_key(s, PTY_KEY_BACK);   /* remove 'í' (two bytes) */
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "RESULT:", WAIT_MS);
@@ -204,10 +205,10 @@ static void test_utf8_insert_in_middle(void)
     ASSERT_WAIT_FOR(s, "Path:", WAIT_MS);
 
     pty_send_str(s, "őz");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_LEFT);        /* between ő and z */
     pty_send_str(s, "é");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "RESULT:", WAIT_MS);
@@ -252,7 +253,7 @@ static void test_backspace_deletes_char(void)
     ASSERT_WAIT_FOR(s, "Path:", WAIT_MS);
 
     pty_send_str(s, "abc");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_BACK);
     PTY_AWAIT(s, (pty_row_contains(s, 0, "ab")) && (pty_row_contains(s, 0, "abc") == 0));
 
@@ -312,7 +313,7 @@ static void test_arrow_keys_move_cursor(void)
 
     pty_send_key(s, PTY_KEY_LEFT);
     pty_send_key(s, PTY_KEY_LEFT);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     /* Insert 'X' before last char: should produce 'aXbc' */
     pty_send_str(s, "X");
@@ -502,7 +503,7 @@ static void test_slash_enters_subdirectory(void)
 
     /* Append '/' */
     pty_send_str(s, "/");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     /* Next Tab scans inside docs/ → guide.pdf */
     pty_send_key(s, PTY_KEY_TAB);
@@ -538,7 +539,7 @@ static void test_suffix_preserved(void)
     size_t steps = strlen(g_root) + 1;
     for (size_t i = 0; i < steps; i++)
         pty_send_key(s, PTY_KEY_RIGHT);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 
     /* Tab with empty prefix → first alphabetical match; suffix stays */
     pty_send_key(s, PTY_KEY_TAB);

@@ -111,6 +111,11 @@ gcc $MOCK_CFLAGS "$MOCK_SMTP_SRC"   -o "$MOCK_SMTP_BIN"   -lssl -lcrypto
 gcc $MOCK_CFLAGS "$MOCK_GMAIL_SRC"  -o "$MOCK_GMAIL_BIN"
 FREE_PORT_BIN="$PROJECT_ROOT/build/tests/functional/free_port"
 gcc "$PROJECT_ROOT/tests/functional/free_port.c" -o "$FREE_PORT_BIN"
+IDLE="$WORK_DIR/idle_run"
+gcc "$PROJECT_ROOT/tests/functional/idle_run.c" -o "$IDLE"
+exec 97>&2                     # the console, for the reports of cli_exec
+CLI_FAILS="$WORK_DIR/cli-status-failures"
+: > "$CLI_FAILS"
 
 # alloc_port VAR: put in VAR a loopback port the kernel has just said is free,
 # never the same one twice in this run.  No port number is written in this
@@ -308,6 +313,67 @@ check_empty() {
     fi
 }
 
+# ── Running the programs ─────────────────────────────────────────────────────
+# Every call of a program runs under the idle limit of idle_run.c.  The status
+# is asserted: a program that was expected to succeed (cli_run, cli_here) or to
+# refuse (cli_fail) and did not is a failure of the suite, reported on the
+# console (fd 7, never into a captured output) with the end of its output.
+# The calls return 0, so a capture goes on to its text checks; cli_rc prints
+# the status of the last one.
+#
+#   cli_run  HOME PROGRAM [ARG...]   $BIN_DIR/PROGRAM in the fixture HOME, status 0
+#   cli_fail HOME PROGRAM [ARG...]   the same, status 1..123 wanted
+#   cli_here PROGRAM [ARG...]        in the caller's environment, status 0
+#   cli_here_fail PROGRAM [ARG...]   in the caller's environment, a refusal
+# CLI_WANT=fail in front of a phase's own helper that ends in cli_run says that
+# this one call is to be refused.
+# CLI_CONFIG=, CLI_DATA=, CLI_CACHE= in front of cli_run/cli_fail set the
+# XDG_*_HOME of the call; without them the three are unset.
+cli_exec() {  # cli_exec ok|fail HOME|- PROGRAM [ARG...]
+    local want="${CLI_WANT:-$1}" home="$2" prog="$3" rc=0
+    shift 3
+    ( if [ "$home" != - ]; then
+          export HOME="$home"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+          if [ -n "${CLI_CONFIG:-}" ]; then export XDG_CONFIG_HOME="$CLI_CONFIG"; fi
+          if [ -n "${CLI_DATA:-}" ]; then export XDG_DATA_HOME="$CLI_DATA"; fi
+          if [ -n "${CLI_CACHE:-}" ]; then export XDG_CACHE_HOME="$CLI_CACHE"; fi
+      fi
+      IDLE_RUN_TAIL="$WORK_DIR/cli.tail" exec "$IDLE" "$BIN_DIR/$prog" "$@" ) || rc=$?
+    echo "$rc" > "$WORK_DIR/cli.rc"
+    if { [ "$want" = ok ] && [ "$rc" -ne 0 ]; } ||
+       { [ "$want" = fail ] && { [ "$rc" -eq 0 ] || [ "$rc" -ge 124 ]; }; }; then
+        {   echo "  [FAIL] line ${BASH_LINENO[1]}: $prog $* ended with status $rc (wanted: $want)"
+            sed 's/^/         | /' "$WORK_DIR/cli.tail"
+        } >&97
+        echo "line ${BASH_LINENO[1]}: $prog status $rc" >> "$CLI_FAILS"
+    fi
+    return 0
+}
+cli_run()  { cli_exec ok "$@"; }
+cli_fail() { cli_exec fail "$@"; }
+cli_here() { cli_exec ok - "$@"; }
+cli_here_fail() { cli_exec fail - "$@"; }
+cli_rc()   { cat "$WORK_DIR/cli.rc"; }
+
+# read_file FILE: its content; nothing, with a note on the console, when absent.
+read_file() {
+    if [ -f "$1" ]; then cat "$1"; else echo "  note: no file $1" >&97; fi
+}
+wc_file() {  # wc_file -c|-l FILE: the count, 0 when the file is absent
+    if [ -f "$2" ]; then wc "$1" < "$2"; else echo 0; fi
+}
+# stop_proc PID...: end the processes this script started and reap them; one
+# that has already gone is fine, any other trouble of kill is reported.
+stop_proc() {
+    local pid rc
+    for pid in "$@"; do
+        [ -n "$pid" ] || continue
+        if [ -d "/proc/$pid" ]; then kill "$pid" || echo "  note: kill $pid failed" >&97; fi
+        wait "$pid" && rc=0 || rc=$?      # death by SIGTERM is not a verdict
+    done
+}
+
 # Create an isolated HOME directory with one account config.
 #   make_home <home_path> <email_address> <imap_port>
 make_home() {
@@ -362,10 +428,7 @@ run_list() {
     local home="$1" data_home="$2" folder="${3:-INBOX}"
     local args=("--batch" "list")
     [ "$folder" != "INBOX" ] && args+=("--folder" "$folder")
-    (export HOME="$home"
-     [ -n "$data_home" ] && export XDG_DATA_HOME="$data_home" || unset XDG_DATA_HOME
-     unset XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "${args[@]}" 2>&1 || true)
+    CLI_DATA="$data_home" cli_run "$home" email-cli "${args[@]}" 2>&1
 }
 
 # Run `email-cli <account> list` — explicit account selection (multi-account homes).
@@ -373,29 +436,20 @@ run_list_as() {
     local account="$1" home="$2" data_home="$3" folder="${4:-INBOX}"
     local args=("$account" "--batch" "list")
     [ "$folder" != "INBOX" ] && args+=("--folder" "$folder")
-    (export HOME="$home"
-     [ -n "$data_home" ] && export XDG_DATA_HOME="$data_home" || unset XDG_DATA_HOME
-     unset XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "${args[@]}" 2>&1 || true)
+    CLI_DATA="$data_home" cli_run "$home" email-cli "${args[@]}" 2>&1
 }
 
 # Run `email-cli show <uid>` with the given HOME and optional XDG_DATA_HOME.
 run_show() {
     local home="$1" data_home="$2" uid="${3:-1}"
-    (export HOME="$home"
-     [ -n "$data_home" ] && export XDG_DATA_HOME="$data_home" || unset XDG_DATA_HOME
-     unset XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" show "$uid" 2>&1 || true)
+    CLI_DATA="$data_home" cli_run "$home" email-cli show "$uid" 2>&1
 }
 
 # Run `email-cli folders` with the given HOME.
 run_folders() {
     local home="$1" data_home="$2" extra="${3:-}"
-    (export HOME="$home"
-     [ -n "$data_home" ] && export XDG_DATA_HOME="$data_home" || unset XDG_DATA_HOME
-     unset XDG_CONFIG_HOME XDG_CACHE_HOME
-     # shellcheck disable=SC2086
-     "$BIN_DIR/email-cli" list-folders $extra 2>&1 || true)
+    # shellcheck disable=SC2086
+    CLI_DATA="$data_home" cli_run "$home" email-cli list-folders $extra 2>&1
 }
 
 # ── Account fixtures ──────────────────────────────────────────────────────────
@@ -440,16 +494,15 @@ echo ""
 echo "--- Phase 1: Basic single-account CLI ---"
 
 # 1.1 help
-HELP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME; \
-         "$BIN_DIR/email-cli" 2>&1 || true) )
+HELP=$(cli_run "$H_ALPHA" email-cli 2>&1)
 check "1.1 help: list cmd mentioned"     "list"           "$HELP"
 check "1.1 help: show cmd mentioned"     "show"           "$HELP"
 check "1.1 help: folders cmd mentioned"  "list-folders"        "$HELP"
 
-HELP_LIST=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help list 2>&1 || true) )
+HELP_LIST=$(cli_run "$H_ALPHA" email-cli help list 2>&1)
 check "1.2 help list: usage line"        "email-cli list" "$HELP_LIST"
 
-HELP_SHOW=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help show 2>&1 || true) )
+HELP_SHOW=$(cli_run "$H_ALPHA" email-cli help show 2>&1)
 check "1.3 help show: usage line"        "email-cli show" "$HELP_SHOW"
 
 # 1.2 list
@@ -490,10 +543,9 @@ check_not "1.20 list: no STORE sent to server" "STORE" "$(cat "$MOCK_LOG1")"
 
 # 1.8 login regression
 # The trace is off by default (EMAIL-240): one run asks for it.
-(export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
- "$BIN_DIR/email-cli" --batch --debug list >/dev/null 2>&1 || true)
+cli_run "$H_ALPHA" email-cli --batch --debug list >/dev/null
 SESSION1="$H_ALPHA/.cache/email-cli/logs/session.log"
-SESS1=$(cat "$SESSION1" 2>/dev/null || true)
+SESS1=$(read_file "$SESSION1")
 check_not "1.21 no login rejection in output" "rejected the login" "$L1"
 check     "1.22 LOGIN is in the traffic log" "IMAP \[OUT\] .* LOGIN " "$SESS1"
 check_not "1.22b the password is not in the traffic log" "testpass" "$SESS1"
@@ -599,7 +651,7 @@ echo "--- Phase 5: Two-account HOME (alphabetical first wins) ---"
 rm -rf "./build/tests/functional/work-$$/homes/shared"
 
 # 5.1 H_AB has alpha + beta; explicitly select alpha → must show alpha, not beta.
-run_list "$H_BETA" "$SHARED" >/dev/null 2>&1 || true   # beta cache now warm
+run_list "$H_BETA" "$SHARED" >/dev/null   # beta cache now warm
 
 AB_OUT=$(run_list_as "$ALPHA" "$H_AB" "$SHARED")
 check "5.1 AB home: select alpha (own subject)"   "AlphaAccountMsg"  "$AB_OUT"
@@ -607,14 +659,14 @@ check "5.2 AB home: alpha email in header"        "$ALPHA"           "$AB_OUT"
 check_not "5.3 AB home: beta NOT shown"           "BetaAccountMsg"   "$AB_OUT"
 
 # 5.2 Also warm alpha cache, re-run H_AB → still alpha
-run_list "$H_ALPHA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_ALPHA" "$SHARED" >/dev/null
 
 AB_OUT2=$(run_list_as "$ALPHA" "$H_AB" "$SHARED")
 check "5.4 AB home warm: alpha unchanged"         "AlphaAccountMsg"  "$AB_OUT2"
 check_not "5.5 AB home warm: beta still absent"   "BetaAccountMsg"   "$AB_OUT2"
 
 # 5.3 H_BG has beta + gamma; explicitly select beta → must show beta, not gamma.
-run_list "$H_GAMMA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_GAMMA" "$SHARED" >/dev/null
 
 BG_OUT=$(run_list_as "$BETA" "$H_BG" "$SHARED")
 check "5.6 BG home: select beta (own subject)"    "BetaAccountMsg"   "$BG_OUT"
@@ -684,14 +736,14 @@ check "7.3 alpha show: body present"        "Hello.*Welcome\|Welcome.*Hello"  "$
 check_not "7.4 alpha show: no beta"         "BetaAccountMsg"   "$SA"
 
 # 7.2 Warm alpha, fresh beta
-run_list "$H_ALPHA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_ALPHA" "$SHARED" >/dev/null
 
 SB=$(run_show "$H_BETA" "$SHARED")
 check "7.5 beta show (alpha cached): own"   "BetaAccountMsg"   "$SB"
 check_not "7.6 beta show: no alpha"         "AlphaAccountMsg"  "$SB"
 
 # 7.3 Warm both, show gamma
-run_list "$H_BETA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_BETA" "$SHARED" >/dev/null
 
 SG=$(run_show "$H_GAMMA" "$SHARED")
 check "7.7 gamma show (all cached): own"    "GammaAccountMsg"  "$SG"
@@ -736,9 +788,9 @@ echo ""
 echo "--- Phase 9: Manifest file content inspection ---"
 
 rm -rf "./build/tests/functional/work-$$/homes/shared"
-run_list "$H_ALPHA" "$SHARED" >/dev/null 2>&1 || true
-run_list "$H_BETA"  "$SHARED" >/dev/null 2>&1 || true
-run_list "$H_GAMMA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_ALPHA" "$SHARED" >/dev/null
+run_list "$H_BETA"  "$SHARED" >/dev/null
+run_list "$H_GAMMA" "$SHARED" >/dev/null
 
 MA="$SHARED/email-cli/accounts/$ALPHA/manifests/INBOX.tsv"
 MB="$SHARED/email-cli/accounts/$BETA/manifests/INBOX.tsv"
@@ -748,9 +800,9 @@ check "9.1 alpha manifest exists"             "^ok$" "$(test -f "$MA" && echo ok
 check "9.2 beta manifest exists"              "^ok$" "$(test -f "$MB" && echo ok || echo missing)"
 check "9.3 gamma manifest exists"             "^ok$" "$(test -f "$MG" && echo ok || echo missing)"
 
-MA_CONTENT=$(cat "$MA" 2>/dev/null || true)
-MB_CONTENT=$(cat "$MB" 2>/dev/null || true)
-MG_CONTENT=$(cat "$MG" 2>/dev/null || true)
+MA_CONTENT=$(read_file "$MA")
+MB_CONTENT=$(read_file "$MB")
+MG_CONTENT=$(read_file "$MG")
 
 check "9.4 alpha manifest: own subject"        "AlphaAccountMsg"  "$MA_CONTENT"
 check_not "9.5 alpha manifest: no beta"        "BetaAccountMsg"   "$MA_CONTENT"
@@ -789,8 +841,8 @@ echo "--- Phase 10: Three-account HOME (alpha alphabetically first) ---"
 rm -rf "./build/tests/functional/work-$$/homes/shared"
 
 # Pre-populate gamma and beta caches so cross-contamination is detectable
-run_list "$H_GAMMA" "$SHARED" >/dev/null 2>&1 || true
-run_list "$H_BETA"  "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_GAMMA" "$SHARED" >/dev/null
+run_list "$H_BETA"  "$SHARED" >/dev/null
 
 # H_ALL has alpha+beta+gamma; explicitly select alpha → must show alpha only
 ALL_OUT=$(run_list_as "$ALPHA" "$H_ALL" "$SHARED")
@@ -800,7 +852,7 @@ check_not "10.3 all-home: no beta leaked"      "BetaAccountMsg"   "$ALL_OUT"
 check_not "10.4 all-home: no gamma leaked"     "GammaAccountMsg"  "$ALL_OUT"
 
 # Now populate alpha and re-run → still alpha
-run_list "$H_ALPHA" "$SHARED" >/dev/null 2>&1 || true
+run_list "$H_ALPHA" "$SHARED" >/dev/null
 
 ALL_OUT2=$(run_list_as "$ALPHA" "$H_ALL" "$SHARED")
 check "10.5 all-home warm: alpha unchanged"    "AlphaAccountMsg"  "$ALL_OUT2"
@@ -816,20 +868,18 @@ if phase_wanted 11; then
 echo ""
 echo "--- Phase 11: SMTP send ---"
 
-SEND_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch -q --debug send \
+SEND_OUT=$(cli_run "$H_ALPHA" email-cli --batch -q --debug send \
         --to "recipient@example.com" \
         --subject "Functional Test Mail" \
-        --body "Hello from functional test." \
-        2>&1 || true) )
+        --body "Hello from functional test." 2>&1)
 check "11.1 send: message sent confirmation"    "Message sent"  "$SEND_OUT"
 check "11.2 send: saved-to-Sent confirmation"   "Saved"         "$SEND_OUT"
 
-SMTP_CONTENT=$(cat "$SMTP_LOG" 2>/dev/null || true)
+SMTP_CONTENT=$(read_file "$SMTP_LOG")
 check "11.3 SMTP mock: RECEIVED confirmation"   "RECEIVED"      "$SMTP_CONTENT"
 
 CLI_LOG="$H_ALPHA/.cache/email-cli/logs/session.log"
-CLI_CONTENT=$(cat "$CLI_LOG" 2>/dev/null || true)
+CLI_CONTENT=$(read_file "$CLI_LOG")
 check "11.4 the SMTP exchange is in the traffic log" "SMTP \[OUT\] MAIL FROM" "$CLI_CONTENT"
 check "11.4b SMTP traffic is in the --debug log"   "SMTP \[OUT\]"  "$CLI_CONTENT"
 check_not "11.4c no password in the traffic log"   "testpass"      "$CLI_CONTENT"
@@ -868,8 +918,7 @@ if phase_wanted 13; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 13: list --all mode ---"
-ALL_LIST=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch list --all 2>&1 || true) )
+ALL_LIST=$(cli_run "$H_ALPHA" email-cli --batch list --all 2>&1)
 check "13.1 list --all: message count"      "message"        "$ALL_LIST"
 check "13.2 list --all: own subject shown"  "AlphaAccountMsg" "$ALL_LIST"
 
@@ -882,8 +931,7 @@ if phase_wanted 14; then
 echo ""
 echo "--- Phase 14: attachments command ---"
 # Use UID=1 (the UID the mock server serves)
-ATTACH_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch list-attachments 1 2>&1 || true) )
+ATTACH_OUT=$(cli_run "$H_ALPHA" email-cli --batch list-attachments 1 2>&1)
 check "14.1 attachments: notes.txt listed"  "notes.txt"  "$ATTACH_OUT"
 check "14.2 attachments: data.bin listed"   "data.bin"   "$ATTACH_OUT"
 
@@ -897,8 +945,7 @@ echo ""
 echo "--- Phase 15: save-attachment command ---"
 SAVE_DIR="./build/tests/functional/work-$$/homes/attach-$$"
 mkdir -p "$SAVE_DIR"
-SAVE_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch save-attachment 1 notes.txt "$SAVE_DIR" 2>&1 || true) )
+SAVE_OUT=$(cli_run "$H_ALPHA" email-cli --batch save-attachment 1 notes.txt "$SAVE_DIR" 2>&1)
 check "15.1 save-attachment: saved confirmation"  "aved\|uccessful\|notes" "$SAVE_OUT"
 check "15.2 save-attachment: file exists"  "^ok$" "$(test -f "$SAVE_DIR/notes.txt" && echo ok || echo missing)"
 rm -rf "./build/tests/functional/work-$$/homes/attach-$$"
@@ -912,13 +959,13 @@ if phase_wanted 16; then
 echo ""
 echo "--- Phase 16: mark-read / mark-unread ---"
 MARKR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch mark-read 1 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 1 2>&1 ; echo "exit-code=$?") )
 check "exit status of MARKR is 0" "exit-code=0" "$MARKR"
 # Should not error
 check_not "16.1 mark-read: no error"  "Error\|error\|failed" "$MARKR"
 
 MARKUR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch mark-unread 1 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-unread 1 2>&1 ; echo "exit-code=$?") )
 check "exit status of MARKUR is 0" "exit-code=0" "$MARKUR"
 check_not "16.2 mark-unread: no error"  "Error\|error\|failed" "$MARKUR"
 
@@ -931,12 +978,12 @@ if phase_wanted 17; then
 echo ""
 echo "--- Phase 17: mark-starred / remove-starred ---"
 STARS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch mark-starred 1 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-starred 1 2>&1 ; echo "exit-code=$?") )
 check "exit status of STARS is 0" "exit-code=0" "$STARS"
 check_not "17.1 mark-starred: no error"  "Error\|error\|failed" "$STARS"
 
 UNSTAR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch remove-starred 1 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch remove-starred 1 2>&1 ; echo "exit-code=$?") )
 check "exit status of UNSTAR is 0" "exit-code=0" "$UNSTAR"
 check_not "17.2 remove-starred: no error"  "Error\|error\|failed" "$UNSTAR"
 
@@ -948,8 +995,7 @@ if phase_wanted 18; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 18: list-accounts command ---"
-ACCS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch list-accounts 2>&1 || true) )
+ACCS=$(cli_run "$H_ALPHA" email-cli --batch list-accounts 2>&1)
 check "18.1 list-accounts: account listed"  "alpha@test.local"  "$ACCS"
 check "18.2 list-accounts: IMAP type"       "IMAP"              "$ACCS"
 
@@ -961,8 +1007,7 @@ if phase_wanted 19; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 19: config show ---"
-CONF=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-cli" --batch config show 2>&1 || true) )
+CONF=$(cli_run "$H_ALPHA" email-cli --batch config show 2>&1)
 check "19.1 config show: host shown"   "localhost"         "$CONF"
 check "19.2 config show: user shown"   "alpha@test.local"  "$CONF"
 check_not "19.3 config show: pass masked"  "testpass"      "$CONF"
@@ -975,8 +1020,7 @@ if phase_wanted 20; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 20: sync output format ---"
-SYNC_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME;
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+SYNC_OUT=$(cli_run "$H_ALPHA" email-sync 2>&1)
 # The summary line must NOT have digits immediately after "stored" (old bug: "stored66")
 check_not "20.1 sync output: no garbage after stored"  "stored[0-9]"  "$SYNC_OUT"
 check "20.2 sync: fetched/stored line present"  "fetched.*stored\|already stored"  "$SYNC_OUT"
@@ -989,16 +1033,16 @@ if phase_wanted 21; then
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 21: help topics ---"
-HATT=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help list-attachments 2>&1 || true) )
+HATT=$(cli_run "$H_ALPHA" email-cli help list-attachments 2>&1)
 check "21.1 help attachments: usage line"  "list-attachments"  "$HATT"
 
-HSAVE=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help save-attachment 2>&1 || true) )
+HSAVE=$(cli_run "$H_ALPHA" email-cli help save-attachment 2>&1)
 check "21.2 help save-attachment: usage"   "save-attachment"  "$HSAVE"
 
-HSEND=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help send 2>&1 || true) )
+HSEND=$(cli_run "$H_ALPHA" email-cli help send 2>&1)
 check "21.3 help send: usage line"         "send"   "$HSEND"
 
-HCONF=$( (export HOME="$H_ALPHA"; "$BIN_DIR/email-cli" help config 2>&1 || true) )
+HCONF=$(cli_run "$H_ALPHA" email-cli help config 2>&1)
 check "21.4 help config: usage line"       "config"  "$HCONF"
 
 fi
@@ -1044,8 +1088,7 @@ CFG
 
 # Helper: run email-cli with isolated HOME (no server contact needed for migration)
 run_cred() {
-    (export HOME="$H_CRED"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "$@" 2>&1 || true)
+    cli_run "$H_CRED" email-cli "$@" 2>&1
 }
 
 # ── EMAIL-294: a legacy settings.ini moves into the operator drop-in ────
@@ -1155,8 +1198,7 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG
 done
-(export HOME="$H_DUAL"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
- "$BIN_DIR/email-cli" migrate-credentials 2>&1 || true) > /dev/null
+cli_run "$H_DUAL" email-cli migrate-credentials 2>&1 > /dev/null
 ENC_A=$(grep EMAIL_PASS "$H_DUAL/.config/email-cli/accounts/$DUAL_A/config.ini")
 ENC_B=$(grep EMAIL_PASS "$H_DUAL/.config/email-cli/accounts/$DUAL_B/config.ini")
 check "22-US07: both accounts have enc: prefix" \
@@ -1232,83 +1274,61 @@ check "23-US01: single account, no selector — AlphaAccountMsg" \
     "AlphaAccountMsg" "$OUT_23_01"
 
 # ── US-02: Positional account arg in multi-account home ──────────────────
-OUT_23_02A=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" "$ALPHA" list --batch 2>&1 || true)
+OUT_23_02A=$(cli_run "$H_AB" email-cli "$ALPHA" list --batch 2>&1)
 check "23-US02: positional alpha → AlphaAccountMsg" \
     "AlphaAccountMsg" "$OUT_23_02A"
 
-OUT_23_02B=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" "$BETA" list --batch 2>&1 || true)
+OUT_23_02B=$(cli_run "$H_AB" email-cli "$BETA" list --batch 2>&1)
 check "23-US02: positional beta → BetaAccountMsg" \
     "BetaAccountMsg" "$OUT_23_02B"
 check_not "23-US02: positional beta → not AlphaAccountMsg" \
     "AlphaAccountMsg" "$OUT_23_02B"
 
 # ── US-03: --account flag in multi-account home ───────────────────────────
-OUT_23_03=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --account "$BETA" list --batch 2>&1 || true)
+OUT_23_03=$(cli_run "$H_AB" email-cli --account "$BETA" list --batch 2>&1)
 check "23-US03: --account beta → BetaAccountMsg" \
     "BetaAccountMsg" "$OUT_23_03"
 
 # ── US-04: Multiple accounts, no selector → error ────────────────────────
-OUT_23_04=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --batch 2>&1 || true)
+OUT_23_04=$(cli_fail "$H_AB" email-cli list --batch 2>&1)
 check "23-US04: no selector error mentions alpha" \
     "$ALPHA" "$OUT_23_04"
 check "23-US04: no selector error mentions beta" \
     "$BETA" "$OUT_23_04"
 
 # ── US-05: email-cli-ro positional account ────────────────────────────────
-OUT_23_05=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" "$BETA" list --batch 2>&1 || true)
+OUT_23_05=$(cli_run "$H_AB" email-cli-ro "$BETA" list --batch 2>&1)
 check "23-US05: email-cli-ro positional beta → BetaAccountMsg" \
     "BetaAccountMsg" "$OUT_23_05"
 
 # ── US-06: email-cli-ro --account flag ────────────────────────────────────
-OUT_23_06=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --account "$ALPHA" list --batch 2>&1 || true)
+OUT_23_06=$(cli_run "$H_AB" email-cli-ro --account "$ALPHA" list --batch 2>&1)
 check "23-US06: email-cli-ro --account alpha → AlphaAccountMsg" \
     "AlphaAccountMsg" "$OUT_23_06"
 
 # ── US-07: email-cli-ro multiple accounts, no selector → error ───────────
-OUT_23_07=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --batch 2>&1 || true)
+OUT_23_07=$(cli_fail "$H_AB" email-cli-ro list --batch 2>&1)
 check "23-US07: email-cli-ro no selector error mentions alpha" \
     "$ALPHA" "$OUT_23_07"
 
 # ── US-08: Unknown account name → error ──────────────────────────────────
-OUT_23_08=$(
-    export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" "nobody@nowhere.invalid" list --batch 2>&1 || true)
+OUT_23_08=$(cli_fail "$H_ALPHA" email-cli "nobody@nowhere.invalid" list --batch 2>&1)
 check "23-US08: unknown account → error mentions account name" \
     "nobody@nowhere.invalid" "$OUT_23_08"
 
 # ── US-09: Positional account + help shows command help ──────────────────
-OUT_23_09=$(
-    export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" "$ALPHA" help list 2>&1 || true)
+OUT_23_09=$(cli_run "$H_ALPHA" email-cli "$ALPHA" help list 2>&1)
 check "23-US09: account + help list → shows list help" \
     "Usage:" "$OUT_23_09"
 
 # ── US-10: list-accounts works without specifying an account ─────────────
-OUT_23_10_ro=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-accounts 2>&1 || true)
+OUT_23_10_ro=$(cli_run "$H_AB" email-cli-ro list-accounts 2>&1)
 check "23-US10: email-cli-ro list-accounts lists alpha" \
     "$ALPHA" "$OUT_23_10_ro"
 check "23-US10: email-cli-ro list-accounts lists beta" \
     "$BETA" "$OUT_23_10_ro"
 
-OUT_23_10_rw=$(
-    export HOME="$H_AB"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list-accounts 2>&1 || true)
+OUT_23_10_rw=$(cli_run "$H_AB" email-cli list-accounts 2>&1)
 check "23-US10: email-cli list-accounts lists alpha" \
     "$ALPHA" "$OUT_23_10_rw"
 check "23-US10: email-cli list-accounts lists beta" \
@@ -1330,24 +1350,18 @@ echo "--- Phase 24: --label alias ---"
 
 # ── US-01: --label works as alias for --folder (IMAP) ─────────────────────
 OUT_24_01_folder=$(run_list "$H_ALPHA" "" INBOX)
-OUT_24_01_label=$(
-    export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --batch --label INBOX 2>&1 || true)
+OUT_24_01_label=$(cli_run "$H_ALPHA" email-cli list --batch --label INBOX 2>&1)
 check "24-US01: --label INBOX returns same as --folder INBOX" \
     "AlphaAccountMsg" "$OUT_24_01_label"
 
 # ── US-02: email-cli-ro accepts --label alias ─────────────────────────────
-OUT_24_02=$(
-    export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --batch --label INBOX 2>&1 || true)
+OUT_24_02=$(cli_run "$H_ALPHA" email-cli-ro list --batch --label INBOX 2>&1)
 check "24-US02: email-cli-ro --label INBOX works" \
     "AlphaAccountMsg" "$OUT_24_02"
 
 # ── US-03: --label with a name not in cache falls back gracefully ──────────
 # (IMAP: an unknown label/folder returns empty or error, not a crash)
-OUT_24_03=$(
-    export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --batch --label "NonExistentFolder" 2>&1 || true)
+OUT_24_03=$(cli_run "$H_ALPHA" email-cli list --batch --label "NonExistentFolder" 2>&1)
 # Should not crash — either empty list or server error message
 check_not "24-US03: unknown label does not crash (no segfault output)" \
     "Segmentation fault" "$OUT_24_03"
@@ -1401,13 +1415,11 @@ SSL_NO_VERIFY=1
 CFG250
 
 run_200() {
-    (export HOME="$H_200"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "$ACCT200" "$@" 2>&1 || true)
+    cli_run "$H_200" email-cli "$ACCT200" "$@" 2>&1
 }
 
 run_250() {
-    (export HOME="$H_200"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "$ACCT250" "$@" 2>&1 || true)
+    cli_run "$H_200" email-cli "$ACCT250" "$@" 2>&1
 }
 
 # ── IMAP-A (200 messages, prefix "IMapA-Message") ────────────────────────
@@ -1554,46 +1566,22 @@ GCFG_B
 
 # Helper: sync account A
 run_gmail_sync_a() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     export GMAIL_TEST_TOKEN=testtoken
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GMAIL_ACCT_A" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" GMAIL_TEST_TOKEN=testtoken GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me" cli_run "$H_GMAIL" email-sync --account "$GMAIL_ACCT_A" 2>&1
 }
 
 # Helper: sync account B
 run_gmail_sync_b() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     export GMAIL_TEST_TOKEN=testtoken2
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_B/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GMAIL_ACCT_B" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" GMAIL_TEST_TOKEN=testtoken2 GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_B/gmail/v1/users/me" cli_run "$H_GMAIL" email-sync --account "$GMAIL_ACCT_B" 2>&1
 }
 
 # Helper: read-only commands for account A
 run_gmail_ro_a() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     export GMAIL_TEST_TOKEN=testtoken
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-cli-ro" "$GMAIL_ACCT_A" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" GMAIL_TEST_TOKEN=testtoken GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me" cli_run "$H_GMAIL" email-cli-ro "$GMAIL_ACCT_A" "$@" 2>&1
 }
 
 # Helper: read-only commands for account B
 run_gmail_ro_b() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     export GMAIL_TEST_TOKEN=testtoken2
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_B/gmail/v1/users/me"
-     "$BIN_DIR/email-cli-ro" "$GMAIL_ACCT_B" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" GMAIL_TEST_TOKEN=testtoken2 GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_B/gmail/v1/users/me" cli_run "$H_GMAIL" email-cli-ro "$GMAIL_ACCT_B" "$@" 2>&1
 }
 
 # ── Gmail account A (test@gmail.com, 200 messages) ────────────────────────
@@ -1699,11 +1687,7 @@ INBOX_IDX_B="$LABELS_DIR_B/INBOX.idx"
 
 # Helper: run email-sync --rebuild-index (offline, no API URL needed)
 run_rebuild_idx() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     "$BIN_DIR/email-sync" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" cli_run "$H_GMAIL" email-sync "$@" 2>&1
 }
 
 # 27.1 After Phase 26 sync, INBOX.idx should exist for account A
@@ -1711,7 +1695,7 @@ check "27.1 gmail-A INBOX.idx exists after sync" "^ok$" \
     "$([ -f "$INBOX_IDX_A" ] && echo ok || echo missing)"
 
 # Record entry count before deletion
-IDX_A_BEFORE=$(wc -c < "$INBOX_IDX_A" 2>/dev/null || echo "0")
+IDX_A_BEFORE=$(wc_file -c "$INBOX_IDX_A")
 
 # 27.2 Delete all .idx files for account A
 rm -f "$LABELS_DIR_A"/*.idx
@@ -1721,14 +1705,14 @@ check "27.2 gmail-A idx files deleted" "^ok$" \
 # 27.3 Run --rebuild-index for account A only (offline, no server contact)
 REBUILD27A=$(run_rebuild_idx --rebuild-index --account "$GMAIL_ACCT_A")
 check "27.3 rebuild-index --account A: exits cleanly" "^ok$" \
-    "$([ $? -eq 0 ] && echo ok || echo nonzero)"
+    "$([ "$(cli_rc)" -eq 0 ] && echo ok || echo nonzero)"
 
 # 27.4 INBOX.idx recreated for account A
 check "27.4 gmail-A INBOX.idx recreated by --rebuild-index" "^ok$" \
     "$([ -f "$INBOX_IDX_A" ] && echo ok || echo missing)"
 
 # 27.5 Entry count unchanged after rebuild
-IDX_A_AFTER=$(wc -c < "$INBOX_IDX_A" 2>/dev/null || echo "0")
+IDX_A_AFTER=$(wc_file -c "$INBOX_IDX_A")
 check "27.5 gmail-A INBOX.idx size unchanged after rebuild" "^ok$" \
     "$([ "$IDX_A_AFTER" = "$IDX_A_BEFORE" ] && echo ok || echo "changed-${IDX_A_BEFORE}-to-${IDX_A_AFTER}")"
 
@@ -1736,7 +1720,7 @@ check "27.5 gmail-A INBOX.idx size unchanged after rebuild" "^ok$" \
 rm -f "$LABELS_DIR_A"/*.idx "$LABELS_DIR_B"/*.idx
 REBUILD27ALL=$(run_rebuild_idx --rebuild-index)
 check "27.6 rebuild-index (all accounts): exits cleanly" "^ok$" \
-    "$([ $? -eq 0 ] && echo ok || echo nonzero)"
+    "$([ "$(cli_rc)" -eq 0 ] && echo ok || echo nonzero)"
 
 # 27.7 Account A INBOX.idx recreated
 check "27.7 gmail-A INBOX.idx recreated by all-accounts rebuild" "^ok$" \
@@ -1776,44 +1760,38 @@ echo "--- Phase 28: hex UID acceptance ---"
 
 # email-cli (writable commands) with Gmail account A environment
 run_gmail_cli_a() {
-    (export XDG_CONFIG_HOME="$H_GMAIL/config"
-     export XDG_DATA_HOME="$H_GMAIL/data"
-     export XDG_CACHE_HOME="$H_GMAIL/cache"
-     export HOME="$H_GMAIL"
-     export GMAIL_TEST_TOKEN=testtoken
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" "$GMAIL_ACCT_A" --batch "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL/config" CLI_DATA="$H_GMAIL/data" CLI_CACHE="$H_GMAIL/cache" GMAIL_TEST_TOKEN=testtoken GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me" cli_run "$H_GMAIL" email-cli "$GMAIL_ACCT_A" --batch "$@" 2>&1
 }
 
 HEX_UID="0000000000000001"   # message 1, synced in Phase 26+27
 
 # 28.1 mark-read: hex UID must not produce a parse error
-MR28=$(run_gmail_cli_a mark-read "$HEX_UID"; echo "exit-code=$?")
+MR28=$(run_gmail_cli_a mark-read "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MR28 is 0" "exit-code=0" "$MR28"
 check_not "28.1 mark-read hex UID: no parse error"  "invalid UID\|positive integer" "$MR28"
 
 # 28.2 mark-unread: hex UID must not produce a parse error
-MU28=$(run_gmail_cli_a mark-unread "$HEX_UID"; echo "exit-code=$?")
+MU28=$(run_gmail_cli_a mark-unread "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MU28 is 0" "exit-code=0" "$MU28"
 check_not "28.2 mark-unread hex UID: no parse error"  "invalid UID\|positive integer" "$MU28"
 
 # 28.3 mark-starred: hex UID must not produce a parse error
-MS28=$(run_gmail_cli_a mark-starred "$HEX_UID"; echo "exit-code=$?")
+MS28=$(run_gmail_cli_a mark-starred "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MS28 is 0" "exit-code=0" "$MS28"
 check_not "28.3 mark-starred hex UID: no parse error"  "invalid UID\|positive integer" "$MS28"
 
 # 28.4 remove-starred: hex UID must not produce a parse error
-RS28=$(run_gmail_cli_a remove-starred "$HEX_UID"; echo "exit-code=$?")
+RS28=$(run_gmail_cli_a remove-starred "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of RS28 is 0" "exit-code=0" "$RS28"
 check_not "28.4 remove-starred hex UID: no parse error"  "invalid UID\|positive integer" "$RS28"
 
 # 28.5 add-label: hex UID must not produce a parse error
-AL28=$(run_gmail_cli_a add-label "$HEX_UID" INBOX; echo "exit-code=$?")
+AL28=$(run_gmail_cli_a add-label "$HEX_UID" INBOX; echo "exit-code=$(cli_rc)")
 check "exit status of AL28 is 0" "exit-code=0" "$AL28"
 check_not "28.5 add-label hex UID: no parse error"  "invalid UID\|positive integer" "$AL28"
 
 # 28.6 remove-label: hex UID must not produce a parse error
-RL28=$(run_gmail_cli_a remove-label "$HEX_UID" INBOX; echo "exit-code=$?")
+RL28=$(run_gmail_cli_a remove-label "$HEX_UID" INBOX; echo "exit-code=$(cli_rc)")
 check "exit status of RL28 is 0" "exit-code=0" "$RL28"
 check_not "28.6 remove-label hex UID: no parse error"  "invalid UID\|positive integer" "$RL28"
 
@@ -1827,11 +1805,11 @@ check_not "28.8 list-attachments hex UID: no parse error"  "invalid UID\|positiv
 
 # 28.9 save-attachment: hex UID must not produce a parse error
 #   (filename arg keeps command from showing usage; any other error is acceptable)
-SA28=$(run_gmail_ro_a save-attachment "$HEX_UID" nosuchfile.txt "$WORK_DIR")
+SA28=$(CLI_WANT=fail run_gmail_ro_a save-attachment "$HEX_UID" nosuchfile.txt "$WORK_DIR")
 check_not "28.9 save-attachment hex UID: no parse error"  "invalid UID\|positive integer" "$SA28"
 
 # 28.10 Truly invalid UID (garbage string) is still rejected
-BAD28=$(run_gmail_cli_a mark-read "notavaliduid123x")
+BAD28=$(CLI_WANT=fail run_gmail_cli_a mark-read "notavaliduid123x")
 check "28.10 mark-read garbage UID rejected"  "invalid UID\|Error" "$BAD28"
 
 # 28.11 Regression: IMAP decimal UID still accepted (main.c)
@@ -1839,7 +1817,7 @@ H28_IMAP="./build/tests/functional/work-$$/homes/hex28-$$"
 make_home "$H28_IMAP" "alpha@test.local" $IMAP1_PORT
 DEC28=$( (export HOME="$H28_IMAP"
     unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-read 42 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 42 2>&1 ; echo "exit-code=$?") )
 check "exit status of DEC28 is 0" "exit-code=0" "$DEC28"
 check_not "28.11 mark-read decimal UID (IMAP): no parse error"  "invalid UID\|positive integer" "$DEC28"
 rm -rf "./build/tests/functional/work-$$/homes/hex28-$$"
@@ -1863,10 +1841,10 @@ echo "--- Phase 29: .hdr labels CSV / flags-int consistency ---"
 # Helpers reused from Phase 27/28
 # run_gmail_cli_a, run_rebuild_idx, LABELS_DIR_A, HEX_UID already defined
 
-idx_contains() { grep -qF "$1" "$2" 2>/dev/null && echo yes || echo no; }
+idx_contains() { if [ -f "$2" ] && grep -qF "$1" "$2"; then echo yes; else echo no; fi; }
 
 # 29.1 mark-read: UID removed from UNREAD.idx AND stays removed after rebuild
-MR29=$(run_gmail_cli_a mark-read "$HEX_UID"; echo "exit-code=$?")
+MR29=$(run_gmail_cli_a mark-read "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MR29 is 0" "exit-code=0" "$MR29"
 check_not "29.1a mark-read: no error"  "Error\|invalid UID" "$MR29"
 check "29.1b mark-read: UID removed from UNREAD.idx immediately" "no" \
@@ -1876,7 +1854,7 @@ check "29.1c mark-read: UID still absent from UNREAD.idx after rebuild" "no" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/UNREAD.idx")"
 
 # 29.2 mark-unread: UID re-added to UNREAD.idx AND persists after rebuild
-MU29=$(run_gmail_cli_a mark-unread "$HEX_UID"; echo "exit-code=$?")
+MU29=$(run_gmail_cli_a mark-unread "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MU29 is 0" "exit-code=0" "$MU29"
 check_not "29.2a mark-unread: no error"  "Error\|invalid UID" "$MU29"
 check "29.2b mark-unread: UID back in UNREAD.idx immediately" "yes" \
@@ -1886,7 +1864,7 @@ check "29.2c mark-unread: UID still in UNREAD.idx after rebuild" "yes" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/UNREAD.idx")"
 
 # 29.3 mark-starred: UID added to STARRED.idx AND persists after rebuild
-MS29=$(run_gmail_cli_a mark-starred "$HEX_UID"; echo "exit-code=$?")
+MS29=$(run_gmail_cli_a mark-starred "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of MS29 is 0" "exit-code=0" "$MS29"
 check_not "29.3a mark-starred: no error"  "Error\|invalid UID" "$MS29"
 check "29.3b mark-starred: UID in STARRED.idx immediately" "yes" \
@@ -1896,7 +1874,7 @@ check "29.3c mark-starred: UID still in STARRED.idx after rebuild" "yes" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/STARRED.idx")"
 
 # 29.4 remove-starred: UID removed from STARRED.idx AND stays removed after rebuild
-RS29=$(run_gmail_cli_a remove-starred "$HEX_UID"; echo "exit-code=$?")
+RS29=$(run_gmail_cli_a remove-starred "$HEX_UID"; echo "exit-code=$(cli_rc)")
 check "exit status of RS29 is 0" "exit-code=0" "$RS29"
 check_not "29.4a remove-starred: no error"  "Error\|invalid UID" "$RS29"
 check "29.4b remove-starred: UID absent from STARRED.idx immediately" "no" \
@@ -1906,7 +1884,7 @@ check "29.4c remove-starred: UID still absent from STARRED.idx after rebuild" "n
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/STARRED.idx")"
 
 # 29.5 add-label UNREAD via CLI: persists after rebuild
-AL29=$(run_gmail_cli_a add-label "$HEX_UID" UNREAD 2>&1 || true)
+AL29=$(run_gmail_cli_a add-label "$HEX_UID" UNREAD 2>&1)
 check "29.5b add-label UNREAD: UID in UNREAD.idx immediately" "yes" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/UNREAD.idx")"
 run_rebuild_idx --rebuild-index --account "$GMAIL_ACCT_A" >/dev/null 2>&1
@@ -1914,7 +1892,7 @@ check "29.5c add-label UNREAD: UID still in UNREAD.idx after rebuild" "yes" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/UNREAD.idx")"
 
 # 29.6 remove-label UNREAD via CLI: persists after rebuild
-RL29=$(run_gmail_cli_a remove-label "$HEX_UID" UNREAD 2>&1 || true)
+RL29=$(run_gmail_cli_a remove-label "$HEX_UID" UNREAD 2>&1)
 check "29.6b remove-label UNREAD: UID absent from UNREAD.idx immediately" "no" \
     "$(idx_contains "$HEX_UID" "$LABELS_DIR_A/UNREAD.idx")"
 run_rebuild_idx --rebuild-index --account "$GMAIL_ACCT_A" >/dev/null 2>&1
@@ -1992,23 +1970,11 @@ GSYNC_PENDING="$GSYNC_DATA_DIR/pending_fetch.tsv"
 GSYNC_HISTID="$GSYNC_DATA_DIR/gmail_history_id"
 
 run_gsync() {
-    (export XDG_CONFIG_HOME="$H_GSYNC/config"
-     export XDG_DATA_HOME="$H_GSYNC/data"
-     export XDG_CACHE_HOME="$H_GSYNC/cache"
-     export HOME="$H_GSYNC"
-     export GMAIL_TEST_TOKEN=testtoken30
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GSYNC_ACCT" 2>&1 || true)
+    CLI_CONFIG="$H_GSYNC/config" CLI_DATA="$H_GSYNC/data" CLI_CACHE="$H_GSYNC/cache" GMAIL_TEST_TOKEN=testtoken30 GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me" cli_run "$H_GSYNC" email-sync --account "$GSYNC_ACCT" 2>&1
 }
 
 run_gsync_ro() {
-    (export XDG_CONFIG_HOME="$H_GSYNC/config"
-     export XDG_DATA_HOME="$H_GSYNC/data"
-     export XDG_CACHE_HOME="$H_GSYNC/cache"
-     export HOME="$H_GSYNC"
-     export GMAIL_TEST_TOKEN=testtoken30
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-cli-ro" "$GSYNC_ACCT" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GSYNC/config" CLI_DATA="$H_GSYNC/data" CLI_CACHE="$H_GSYNC/cache" GMAIL_TEST_TOKEN=testtoken30 GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_A/gmail/v1/users/me" cli_run "$H_GSYNC" email-cli-ro "$GSYNC_ACCT" "$@" 2>&1
 }
 
 # 30.1 First sync: no historyId → reconcile + fetch_pending
@@ -2017,7 +1983,7 @@ check "30.1 first sync: downloads messages (fetched/already)" \
     "fetched\|already\|downloaded" "$SYNC30A"
 
 # 30.2 After first sync: pending_fetch.tsv must be empty (all messages downloaded)
-PF_COUNT30=$(wc -l < "$GSYNC_PENDING" 2>/dev/null || echo 0)
+PF_COUNT30=$(wc_file -l "$GSYNC_PENDING")
 check "30.2 first sync: pending_fetch.tsv empty after sync" "0" "$PF_COUNT30"
 
 # 30.3 After first sync: historyId must be saved
@@ -2041,8 +2007,8 @@ check_not "30.5b second sync: no 'Listing messages' output (incremental)" \
 # 30.6 Simulate interrupted sync: manually populate pending_fetch.tsv
 # Delete a cached message and add its UID to pending_fetch.tsv
 RESUME_UID="0000000000000002"
-rm -f "$GSYNC_DATA_DIR/messages/00/00/0000000000000002.eml" 2>/dev/null || true
-find "$GSYNC_DATA_DIR/messages" -name "0000000000000002.eml" -delete 2>/dev/null || true
+rm -f "$GSYNC_DATA_DIR/messages/00/00/0000000000000002.eml"
+if [ -d "$GSYNC_DATA_DIR/messages" ]; then find "$GSYNC_DATA_DIR/messages" -name "0000000000000002.eml" -delete; fi
 echo "$RESUME_UID" > "$GSYNC_PENDING"
 PF_BEFORE=$(wc -l < "$GSYNC_PENDING")
 check "30.6 interrupted sync: pending_fetch.tsv has 1 entry before resume" "1" "$PF_BEFORE"
@@ -2052,7 +2018,7 @@ check "30.6 interrupted sync: pending_fetch.tsv has 1 entry before resume" "1" "
 SYNC30C=$(run_gsync)
 check "30.7 resume sync: completes without error" "^ok$" "$(echo ok)"
 # After resume, pending_fetch.tsv must be empty again
-PF_AFTER=$(wc -l < "$GSYNC_PENDING" 2>/dev/null || echo 0)
+PF_AFTER=$(wc_file -l "$GSYNC_PENDING")
 check "30.8 resume sync: pending_fetch.tsv empty after resume" "0" "$PF_AFTER"
 # Must NOT have run a full reconcile — incremental fast path after draining pending
 check_not "30.8b resume sync: no reconcile (incremental after drain)" \
@@ -2068,7 +2034,7 @@ check "30.9 forced reconcile (no historyId): lists server" \
 rm -rf "./build/tests/functional/work-$$/homes/gsync-$$"
 
 # Cleanup Phase 26+27+28+29
-kill "$GMAIL_SERVER_A_PID" "$GMAIL_SERVER_B_PID" 2>/dev/null || true
+stop_proc "$GMAIL_SERVER_A_PID" "$GMAIL_SERVER_B_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/gmail-$$"
 
 fi
@@ -2105,7 +2071,7 @@ URL_STRADDLE=$(printf '%s' "$LONG_URL" | cut -c71-91)
 check     "31.3 URL not broken at col 80"      "$URL_STRADDLE"   "$URL_OUT"
 
 # Cleanup Phase 31
-kill "$URL_SERVER_PID" 2>/dev/null || true
+stop_proc "$URL_SERVER_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/urlwrap"
 
 fi
@@ -2147,13 +2113,7 @@ GINC_A_PID=$!
 wait_listen GINC_PORT_A
 
 run_ginc_a_sync() {
-    (export XDG_CONFIG_HOME="$H_GINC_A/config"
-     export XDG_DATA_HOME="$H_GINC_A/data"
-     export XDG_CACHE_HOME="$H_GINC_A/cache"
-     export HOME="$H_GINC_A"
-     export GMAIL_TEST_TOKEN=testtoken32a
-     export GMAIL_API_BASE_URL="http://localhost:$GINC_PORT_A/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GINC_ACCT_A" 2>&1 || true)
+    CLI_CONFIG="$H_GINC_A/config" CLI_DATA="$H_GINC_A/data" CLI_CACHE="$H_GINC_A/cache" GMAIL_TEST_TOKEN=testtoken32a GMAIL_API_BASE_URL="http://localhost:$GINC_PORT_A/gmail/v1/users/me" cli_run "$H_GINC_A" email-sync --account "$GINC_ACCT_A" 2>&1
 }
 
 # 32.1 First sync (reconcile): historyId must come from messages.list, not /profile
@@ -2161,7 +2121,7 @@ SYNC32A=$(run_ginc_a_sync)
 check "32.1 first sync: completes successfully" "fetched\|already\|downloaded" "$SYNC32A"
 check "32.2 first sync: historyId saved" "^ok$" \
     "$(test -f "$GINC_HISTID_A" && echo ok || echo missing)"
-SAVED_HID=$(cat "$GINC_HISTID_A" 2>/dev/null || echo "")
+SAVED_HID=$(read_file "$GINC_HISTID_A")
 check "32.3 historyId from messages.list (not /profile)" "7777" "$SAVED_HID"
 
 # 32.4 Second sync: historyId present, mock returns empty history → incremental fast path
@@ -2169,7 +2129,7 @@ SYNC32B=$(run_ginc_a_sync)
 check_not "32.4 second sync: no reconcile (incremental)" "Listing messages" "$SYNC32B"
 check     "32.5 second sync: up to date" "up to date" "$SYNC32B"
 
-kill "$GINC_A_PID" 2>/dev/null || true
+stop_proc "$GINC_A_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/ginc-a-$$"
 
 # ── Phase 32b: New messages via History API ───────────────────────────────
@@ -2200,31 +2160,19 @@ GINC_B1_PID=$!
 wait_listen GINC_PORT_B
 
 run_ginc_b_sync() {
-    (export XDG_CONFIG_HOME="$H_GINC_B/config"
-     export XDG_DATA_HOME="$H_GINC_B/data"
-     export XDG_CACHE_HOME="$H_GINC_B/cache"
-     export HOME="$H_GINC_B"
-     export GMAIL_TEST_TOKEN=testtoken32b
-     export GMAIL_API_BASE_URL="http://localhost:$1/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GINC_ACCT_B" 2>&1 || true)
+    CLI_CONFIG="$H_GINC_B/config" CLI_DATA="$H_GINC_B/data" CLI_CACHE="$H_GINC_B/cache" GMAIL_TEST_TOKEN=testtoken32b GMAIL_API_BASE_URL="http://localhost:$1/gmail/v1/users/me" cli_run "$H_GINC_B" email-sync --account "$GINC_ACCT_B" 2>&1
 }
 run_ginc_b_ro() {
     local port=$1; shift
-    (export XDG_CONFIG_HOME="$H_GINC_B/config"
-     export XDG_DATA_HOME="$H_GINC_B/data"
-     export XDG_CACHE_HOME="$H_GINC_B/cache"
-     export HOME="$H_GINC_B"
-     export GMAIL_TEST_TOKEN=testtoken32b
-     export GMAIL_API_BASE_URL="http://localhost:$port/gmail/v1/users/me"
-     "$BIN_DIR/email-cli-ro" "$GINC_ACCT_B" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GINC_B/config" CLI_DATA="$H_GINC_B/data" CLI_CACHE="$H_GINC_B/cache" GMAIL_TEST_TOKEN=testtoken32b GMAIL_API_BASE_URL="http://localhost:$port/gmail/v1/users/me" cli_run "$H_GINC_B" email-cli-ro "$GINC_ACCT_B" "$@" 2>&1
 }
 
 # Base sync: 5 messages downloaded, historyId "5000" saved
 SYNC32C=$(run_ginc_b_sync $GINC_PORT_B)
 check "32.6 base sync: downloads 5 messages" "fetched\|already\|downloaded" "$SYNC32C"
-check "32.7 base sync: historyId saved" "5000" "$(cat "$GINC_HISTID_B" 2>/dev/null || echo '')"
+check "32.7 base sync: historyId saved" "5000" "$(read_file "$GINC_HISTID_B")"
 
-kill "$GINC_B1_PID" 2>/dev/null || true
+stop_proc "$GINC_B1_PID" 
 wait_closed GINC_PORT_B
 
 # Start mock WITH 2 extra messages (messages 6 and 7) available via history
@@ -2247,9 +2195,9 @@ check "32.9  new message 6 accessible after incremental" "Message 6" "$GL32"
 check "32.10 new message 7 accessible after incremental" "Message 7" "$GL32"
 
 # historyId updated to 5001 (base + 1)
-check "32.11 historyId updated after incremental" "5001" "$(cat "$GINC_HISTID_B" 2>/dev/null || echo '')"
+check "32.11 historyId updated after incremental" "5001" "$(read_file "$GINC_HISTID_B")"
 
-kill "$GINC_B2_PID" 2>/dev/null || true
+stop_proc "$GINC_B2_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/ginc-b-$$"
 
 # ── Phase 32c: Expired historyId → fallback to full reconcile ─────────────
@@ -2269,13 +2217,7 @@ GINC_DATA_C="$H_GINC_C/data/email-cli/accounts/$GINC_ACCT_C"
 GINC_HISTID_C="$GINC_DATA_C/gmail_history_id"
 
 run_ginc_c_sync() {
-    (export XDG_CONFIG_HOME="$H_GINC_C/config"
-     export XDG_DATA_HOME="$H_GINC_C/data"
-     export XDG_CACHE_HOME="$H_GINC_C/cache"
-     export HOME="$H_GINC_C"
-     export GMAIL_TEST_TOKEN=testtoken32c
-     export GMAIL_API_BASE_URL="http://localhost:$GINC_PORT_C/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" --account "$GINC_ACCT_C" 2>&1 || true)
+    CLI_CONFIG="$H_GINC_C/config" CLI_DATA="$H_GINC_C/data" CLI_CACHE="$H_GINC_C/cache" GMAIL_TEST_TOKEN=testtoken32c GMAIL_API_BASE_URL="http://localhost:$GINC_PORT_C/gmail/v1/users/me" cli_run "$H_GINC_C" email-sync --account "$GINC_ACCT_C" 2>&1
 }
 
 # Start normal mock, do first sync to get a saved historyId
@@ -2287,8 +2229,8 @@ run_ginc_c_sync() {
 GINC_C1_PID=$!
 wait_listen GINC_PORT_C
 run_ginc_c_sync >/dev/null 2>&1
-check "32.12 expired-test setup: historyId saved" "9000" "$(cat "$GINC_HISTID_C" 2>/dev/null || echo '')"
-kill "$GINC_C1_PID" 2>/dev/null || true
+check "32.12 expired-test setup: historyId saved" "9000" "$(read_file "$GINC_HISTID_C")"
+stop_proc "$GINC_C1_PID" 
 wait_closed GINC_PORT_C
 
 # Start mock with expired history → 404 on /history
@@ -2306,9 +2248,9 @@ SYNC32E=$(run_ginc_c_sync)
 check     "32.13 expired historyId: fell back to reconcile" "messages on server" "$SYNC32E"
 # New historyId must be saved after reconcile (from messages.list = "9001")
 check     "32.14 expired historyId: new historyId saved after reconcile" "9001" \
-    "$(cat "$GINC_HISTID_C" 2>/dev/null || echo '')"
+    "$(read_file "$GINC_HISTID_C")"
 
-kill "$GINC_C2_PID" 2>/dev/null || true
+stop_proc "$GINC_C2_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/ginc-c-$$"
 
 fi
@@ -2338,9 +2280,7 @@ CS_DATA="$H_CS/.local/share/email-cli/accounts/$CS_ACCT"
 CS_SYNC_STATE="$CS_DATA/sync_state/INBOX.tsv"
 
 run_cs_sync() {
-    (export HOME="$H_CS"
-     unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-sync" 2>&1 || true)
+    cli_run "$H_CS" email-sync 2>&1
 }
 
 # ── Phase 33a: first sync + up-to-date detection ──────────────────────────
@@ -2359,14 +2299,14 @@ SYNC33A=$(run_cs_sync)
 
 check "33.1 CONDSTORE first sync: message fetched" "fetched" "$SYNC33A"
 check "33.2 CONDSTORE sync_state: uidvalidity saved" "42" \
-    "$(cat "$CS_SYNC_STATE" 2>/dev/null || echo '')"
+    "$(read_file "$CS_SYNC_STATE")"
 check "33.2b CONDSTORE sync_state: modseq saved" "100" \
-    "$(cat "$CS_SYNC_STATE" 2>/dev/null || echo '')"
+    "$(read_file "$CS_SYNC_STATE")"
 
 SYNC33A2=$(run_cs_sync)
 check "33.3 CONDSTORE same modseq → up to date" "up to date" "$SYNC33A2"
 
-kill "$CS_A_PID" 2>/dev/null || true
+stop_proc "$CS_A_PID" 
 wait_closed CS_PORT
 
 # ── Phase 33b: modseq changed → incremental sync ─────────────────────────
@@ -2387,12 +2327,12 @@ SYNC33B=$(run_cs_sync)
 check_not "33.4 CONDSTORE new modseq → not up to date" "up to date" "$SYNC33B"
 # Mock log must show the CHANGEDSINCE command was sent
 check "33.5 CONDSTORE incremental: CHANGEDSINCE command sent" \
-    "CHANGEDSINCE" "$(cat "$CS_LOG/mock_cs_b.log" 2>/dev/null || echo '')"
+    "CHANGEDSINCE" "$(read_file "$CS_LOG/mock_cs_b.log")"
 # sync_state updated with new modseq
 check "33.6 CONDSTORE sync_state updated to new modseq" "200" \
-    "$(cat "$CS_SYNC_STATE" 2>/dev/null || echo '')"
+    "$(read_file "$CS_SYNC_STATE")"
 
-kill "$CS_B_PID" 2>/dev/null || true
+stop_proc "$CS_B_PID" 
 wait_closed CS_PORT
 
 # ── Phase 33c: UIDVALIDITY changed → full resync ─────────────────────────
@@ -2410,9 +2350,9 @@ wait_listen CS_PORT
 SYNC33C=$(run_cs_sync)
 check "33.7 UIDVALIDITY changed → resync warning" "UIDVALIDITY" "$SYNC33C"
 check "33.8 UIDVALIDITY changed → new uidval in sync_state" "99" \
-    "$(cat "$CS_SYNC_STATE" 2>/dev/null || echo '')"
+    "$(read_file "$CS_SYNC_STATE")"
 
-kill "$CS_C_PID" 2>/dev/null || true
+stop_proc "$CS_C_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/cs-$$"
 
 # ── Phase 33d: no CONDSTORE → regular sync; no sync_state ────────────────
@@ -2428,15 +2368,13 @@ CS_SYNC_STATE_D="$H_CS_D/.local/share/email-cli/accounts/$CS_ACCT/sync_state/INB
 CS_D_PID=$!
 wait_listen CS_PORT
 
-SYNC33D=$( (export HOME="$H_CS_D"
-     unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-sync" 2>&1 || true) )
+SYNC33D=$(cli_run "$H_CS_D" email-sync 2>&1)
 
 check "33.9 no CONDSTORE → regular sync succeeds" "fetched\|stored" "$SYNC33D"
 check "33.10 no CONDSTORE → no sync_state file" \
     "absent" "$(test -f "$CS_SYNC_STATE_D" && echo present || echo absent)"
 
-kill "$CS_D_PID" 2>/dev/null || true
+stop_proc "$CS_D_PID" 
 rm -rf "./build/tests/functional/work-$$/homes/csd-$$"
 
 fi
@@ -2470,8 +2408,7 @@ if-subject = *prize*
 then-add-label    = _junk
 RINI
 
-RL_OUT=$( (export HOME="$H_RL"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+RL_OUT=$(cli_run "$H_RL" email-cli rules list 2>&1)
 
 check "34.1 rules list: count line (3 rules)"    "3 rule"            "$RL_OUT"
 check "34.2 rules list: rule 1 name"             "GitHub"            "$RL_OUT"
@@ -2483,23 +2420,21 @@ check "34.7 rules list: multi-condition rule 3"  "Spam patterns"     "$RL_OUT"
 check "34.8 rules list: subject pattern in rule 3" "newsletter\|prize" "$RL_OUT"
 
 # Without subcommand ('rules' alone) must also list
-RL_OUT2=$( (export HOME="$H_RL"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules 2>&1 || true) )
+RL_OUT2=$(cli_run "$H_RL" email-cli rules 2>&1)
 check "34.9 rules (no subcmd): same output"      "GitHub"            "$RL_OUT2"
 
 # Empty case: no rules.ini
 H_RL_EMPTY="./build/tests/functional/work-$$/homes/rl-empty-$$"
 make_home "$H_RL_EMPTY" "$RL_ACCT" $IMAP1_PORT
-RL_EMPTY=$( (export HOME="$H_RL_EMPTY"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+RL_EMPTY=$(cli_run "$H_RL_EMPTY" email-cli rules list 2>&1)
 check "34.10 rules list: no rules → helpful message" "No rules configured" "$RL_EMPTY"
 check "34.11 rules list: no rules → hints at rules.ini path" "rules.ini\|import-rules" "$RL_EMPTY"
 
 # Help pages
-RL_HELP=$( "$BIN_DIR/email-cli" help rules 2>&1 || true )
+RL_HELP=$(cli_here email-cli help rules 2>&1)
 check "34.12 help rules: usage line"   "rules list" "$RL_HELP"
 
-RL_HELP2=$( "$BIN_DIR/email-cli" rules --help 2>&1 || true )
+RL_HELP2=$(cli_here email-cli rules --help 2>&1)
 check "34.13 rules --help: usage line" "rules list" "$RL_HELP2"
 
 # EMAIL-314: a rule with an error is shown, checked and never fires
@@ -2518,20 +2453,19 @@ then-remove-label = INBOX
 when = all
 then-add-label = X
 RINI
-BAD_LIST=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+BAD_LIST=$(cli_run "$H_BAD" email-cli rules list 2>&1)
 check "34.20 rules list: unknown key is an ERROR" "ERROR.*unknown key 'if-form'" "$BAD_LIST"
 check "34.21 rules list: empty when is an ERROR"  "ERROR.*empty value" "$BAD_LIST"
 BAD_CHECK=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules check 2>&1; echo "exit=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" rules check 2>&1; echo "exit=$?") )
 check "34.22 rules check: names the line"   "line 2: unknown key" "$BAD_CHECK"
 check "34.23 rules check: second problem"   "line 6: 'when' has an empty value" "$BAD_CHECK"
 check "34.24 rules check: exit status 1"    "exit=1" "$BAD_CHECK"
 BAD_ADD=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add --name Z --if-from "" --remove-label INBOX 2>&1; echo "exit=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" rules add --name Z --if-from "" --remove-label INBOX 2>&1; echo "exit=$?") )
 check "34.25 rules add: an empty pattern is refused" "non-empty pattern" "$BAD_ADD"
 BAD_ADD2=$( (export HOME="$H_BAD"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add --name Z --remove-label INBOX 2>&1; echo "exit=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" rules add --name Z --remove-label INBOX 2>&1; echo "exit=$?") )
 check "34.26 rules add: no condition is refused" "match-all" "$BAD_ADD2"
 rm -rf "./build/tests/functional/work-$$/homes/rlbad-$$"
 rm -rf "./build/tests/functional/work-$$/homes/rl-$$"
@@ -2558,8 +2492,7 @@ then-add-label = MockLabel
 RVINI
 
 # Sync without --verbose: no per-rule lines expected
-RV_QUIET=$( (export HOME="$H_RV"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+RV_QUIET=$(cli_run "$H_RV" email-sync 2>&1)
 check_not "35.1 sync quiet: no [rule] lines without --verbose" "\[rule\]" "$RV_QUIET"
 check     "35.2 sync quiet: fetched/stored summary present"    "fetched\|stored" "$RV_QUIET"
 
@@ -2567,15 +2500,13 @@ check     "35.2 sync quiet: fetched/stored summary present"    "fetched\|stored"
 rm -rf "$H_RV/.local/share/email-cli"
 
 # Sync with --verbose: per-rule lines expected
-RV_VERB=$( (export HOME="$H_RV"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --verbose 2>&1 || true) )
+RV_VERB=$(cli_run "$H_RV" email-sync --verbose 2>&1)
 check "35.3 sync --verbose: [rule] line present"      "\[rule\]"      "$RV_VERB"
 check "35.4 sync --verbose: rule name in output"      "Mock messages" "$RV_VERB"
 check "35.5 sync --verbose: +label in rule log"       "+MockLabel"    "$RV_VERB"
 
 # --apply-rules --verbose (US-02 apply path)
-RV_ARULE=$( (export HOME="$H_RV"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --apply-rules --verbose 2>&1 || true) )
+RV_ARULE=$(cli_run "$H_RV" email-sync --apply-rules --verbose 2>&1)
 check "35.6 apply-rules --verbose: [rule] line"       "\[rule\]"      "$RV_ARULE"
 check "35.7 apply-rules --verbose: rule name"         "Mock messages" "$RV_ARULE"
 
@@ -2609,12 +2540,10 @@ then-add-label = SpaceQuoted
 RAINI
 
 # First sync to populate local store
-(export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) > /dev/null
+cli_run "$H_RA" email-sync 2>&1 > /dev/null
 
 # dry-run: must NOT modify anything, must show what would change
-RA_DRY=$( (export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply --dry-run 2>&1 || true) )
+RA_DRY=$(cli_run "$H_RA" email-cli rules apply --dry-run 2>&1)
 check "36.1 rules apply --dry-run: [dry-run] marker present" "\[dry-run\]" "$RA_DRY"
 check "36.2 rules apply --dry-run: rule name shown"          "Tag alpha"   "$RA_DRY"
 check "36.3 rules apply --dry-run: dry-run summary"          "dry.run\|would be" "$RA_DRY"
@@ -2623,25 +2552,21 @@ check "36.9 rules apply --dry-run: if-subject glob with a space fires"   "Space 
 check "36.10 rules apply --dry-run: quoted when pattern with a space fires" "Space quoted" "$RA_DRY"
 
 # Apply for real: must show [rule] lines and summary
-RA_REAL=$( (export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply --verbose 2>&1 || true) )
+RA_REAL=$(cli_run "$H_RA" email-cli rules apply --verbose 2>&1)
 check "36.4 rules apply --verbose: [rule] line present"   "\[rule\]"        "$RA_REAL"
 check "36.5 rules apply --verbose: rule name shown"       "Tag alpha"       "$RA_REAL"
 check "36.6 rules apply: summary shows modified count"    "modified\|applied" "$RA_REAL"
 
 # Second apply on same data: rules already applied → 0 changes
-RA_AGAIN=$( (export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply 2>&1 || true) )
+RA_AGAIN=$(cli_run "$H_RA" email-cli rules apply 2>&1)
 check_not "36.7 rules apply again: no messages to modify" "\[rule\]" "$RA_AGAIN"
 
 check "36.11 rules apply: count per rule" "Rule \"Tag alpha\": [0-9]* message" "$RA_REAL"
 
 # EMAIL-315: the last apply is taken back, once
-RA_REV=$( (export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules revert 2>&1 || true) )
+RA_REV=$(cli_run "$H_RA" email-cli rules revert 2>&1)
 check "36.20 rules revert: restored count printed" "message(s) restored, 0 not restorable" "$RA_REV"
-RA_REV2=$( (export HOME="$H_RA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules revert 2>&1 || true) )
+RA_REV2=$(cli_fail "$H_RA" email-cli rules revert 2>&1)
 check "36.21 rules revert again: nothing to revert" "No rules apply to revert" "$RA_REV2"
 
 # EMAIL-318: a move rule is queued once, a second apply changes nothing, and a
@@ -2654,25 +2579,20 @@ cat > "$H_RM/.config/email-cli/accounts/$RM_ACCT/rules.ini" <<'RMINI'
 if-from = *@example.com*
 then-move-folder = FailMove
 RMINI
-(export HOME="$H_RM"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) > /dev/null
-RM_1=$( (export HOME="$H_RM"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply 2>&1 || true) )
+cli_run "$H_RM" email-sync 2>&1 > /dev/null
+RM_1=$(cli_run "$H_RM" email-cli rules apply 2>&1)
 check_not "36.30 move rule: first apply modifies mail" "Rules applied: 0 message" "$RM_1"
-RM_2=$( (export HOME="$H_RM"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply 2>&1 || true) )
+RM_2=$(cli_run "$H_RM" email-cli rules apply 2>&1)
 check "36.31 move rule: second apply changes nothing" "Rules applied: 0 message" "$RM_2"
-RM_SYNC=$( (export HOME="$H_RM"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+RM_SYNC=$(cli_fail "$H_RM" email-sync 2>&1)
 check "36.32 refused move is reported with the server's words" "Mock refuses the copy to FailMove" "$RM_SYNC"
 check "36.33 refused move stays queued" "stays queued" "$RM_SYNC"
-RM_SYNC2=$( (export HOME="$H_RM"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+RM_SYNC2=$(cli_fail "$H_RM" email-sync 2>&1)
 check "36.34 refused move is retried on the next sync" "stays queued" "$RM_SYNC2"
 rm -rf "./build/tests/functional/work-$$/homes/rm-$$"
 
 # help page
-RA_HELP=$( "$BIN_DIR/email-cli" help rules 2>&1 || true )
+RA_HELP=$(cli_here email-cli help rules 2>&1)
 check "36.8 help rules: apply mentioned" "apply" "$RA_HELP"
 
 rm -rf "./build/tests/functional/work-$$/homes/ra-$$"
@@ -2691,82 +2611,67 @@ RW_ACCT="rw@test.local"
 make_home "$H_RW" "$RW_ACCT" $IMAP1_PORT
 
 # 37.1 Add first rule
-ADD1=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add \
+ADD1=$(cli_run "$H_RW" email-cli rules add \
         --name "GitHub" \
         --if-from "*@github.com" \
         --add-label GitHub \
-        --remove-label INBOX \
-        2>&1 || true) )
+        --remove-label INBOX 2>&1)
 check "37.1 rules add: success message"  "added\|saved\|GitHub" "$ADD1"
 
 # Verify it's stored
-LIST1=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+LIST1=$(cli_run "$H_RW" email-cli rules list 2>&1)
 check "37.2 rules list after add: rule present"        "GitHub"          "$LIST1"
 check "37.3 rules list after add: if-from condition"   "github.com"      "$LIST1"
 check "37.4 rules list after add: then-add-label"      "then-add-label"  "$LIST1"
 check "37.5 rules list after add: then-remove-label"   "then-remove-label" "$LIST1"
 
 # 37.2 Add second rule (multiple --add-label)
-(export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add \
+cli_run "$H_RW" email-cli rules add \
         --name "Newsletters" \
         --if-subject "*newsletter*" \
         --add-label Newsletters \
-        --move-folder "INBOX.Newsletters" \
-        2>&1 || true) > /dev/null
+        --move-folder "INBOX.Newsletters" 2>&1 > /dev/null
 
-LIST2=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+LIST2=$(cli_run "$H_RW" email-cli rules list 2>&1)
 check "37.6 rules list: both rules present"          "2 rule"            "$LIST2"
 check "37.7 rules list: second rule name"            "Newsletters"       "$LIST2"
 check "37.8 rules list: move-folder in second rule"  "then-move-folder"  "$LIST2"
 
 # 37.3 Duplicate name must fail
-ADD_DUP=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add --name "GitHub" --if-from "*@github.com" \
-        2>&1 || true) )
+ADD_DUP=$(cli_fail "$H_RW" email-cli rules add --name "GitHub" --if-from "*@github.com" 2>&1)
 check "37.9 rules add duplicate name: error"   "already exists\|duplicate\|Error" "$ADD_DUP"
 
 # Verify count unchanged after duplicate attempt
-LIST3=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+LIST3=$(cli_run "$H_RW" email-cli rules list 2>&1)
 check "37.10 rules list: still 2 rules after duplicate attempt" "2 rule" "$LIST3"
 
 # 37.4 rules add --name is required
-ADD_NONAME=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add --if-from "*@test.com" 2>&1 || true) )
+ADD_NONAME=$(cli_fail "$H_RW" email-cli rules add --if-from "*@test.com" 2>&1)
 check "37.11 rules add without --name: error" "name\|required\|Error" "$ADD_NONAME"
 
 # 37.5 rules remove
-RM1=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules remove --name "GitHub" 2>&1 || true) )
+RM1=$(cli_run "$H_RW" email-cli rules remove --name "GitHub" 2>&1)
 check "37.12 rules remove: success message" "removed\|deleted\|GitHub" "$RM1"
 
-LIST4=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+LIST4=$(cli_run "$H_RW" email-cli rules list 2>&1)
 check     "37.13 rules list after remove: only 1 rule left"       "1 rule"  "$LIST4"
 check_not "37.14 rules list after remove: removed rule gone"      "GitHub"  "$LIST4"
 check     "37.15 rules list after remove: remaining rule present" "Newsletters" "$LIST4"
 
 # 37.6 remove non-existent rule
-RM_MISS=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules remove --name "NoSuchRule" 2>&1 || true) )
+RM_MISS=$(cli_fail "$H_RW" email-cli rules remove --name "NoSuchRule" 2>&1)
 check "37.16 rules remove non-existent: error" "not found\|Error" "$RM_MISS"
 
 # 37.7 rules remove --name is required
-RM_NONAME=$( (export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules remove 2>&1 || true) )
+RM_NONAME=$(cli_fail "$H_RW" email-cli rules remove 2>&1)
 check "37.17 rules remove without --name: error" "name\|required\|Error" "$RM_NONAME"
 
 # help pages
-check "37.18 help rules add: usage"    "rules add"    "$( "$BIN_DIR/email-cli" help rules 2>&1 || true )"
-check "37.19 help rules remove: usage" "rules remove" "$( "$BIN_DIR/email-cli" help rules 2>&1 || true )"
+check "37.18 help rules add: usage"    "rules add"    "$(cli_here email-cli help rules 2>&1)"
+check "37.19 help rules remove: usage" "rules remove" "$(cli_here email-cli help rules 2>&1)"
 
 # 37.8 rules edit: change a rule in place (EMAIL-127)
-RE() { ( export HOME="$H_RW"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" "$@" 2>&1 || true ); }
+RE() { cli_run "$H_RW" email-cli "$@" 2>&1; }
 RE rules add --name "Zeta" --if-from "*@zeta.test" --add-label Z1 --remove-label INBOX > /dev/null
 RE rules add --name "Omega" --if-from "*@omega.test" --add-label O1 > /dev/null
 ED1=$( RE rules edit --name "Zeta" --add-label Z2 --add-label Z3 )
@@ -2791,10 +2696,10 @@ check     "37.32 rules edit --new-name: still 3 rules"    "3 rule" "$ED_LIST3"
 check     "37.33 rules edit: order kept (Sales before Omega)" "^ok$" \
     "$(echo "$ED_LIST3" | awk '/Sales/{s=NR} /Omega/{o=NR} END{print (s&&o&&s<o)?"ok":"bad"}')"
 check "37.34 rules edit to an existing name: error" "already exists" \
-    "$( RE rules edit --name "Sales" --new-name "Omega" )"
-check "37.35 rules edit non-existent: error" "No rule named" "$( RE rules edit --name "NoSuch" --add-label X )"
-check "37.36 rules edit without --name: error" "name.*required\|required" "$( RE rules edit --add-label X )"
-check "37.37 rules edit with nothing to change: error" "nothing to change" "$( RE rules edit --name "Sales" )"
+    "$( CLI_WANT=fail RE rules edit --name "Sales" --new-name "Omega" )"
+check "37.35 rules edit non-existent: error" "No rule named" "$( CLI_WANT=fail RE rules edit --name "NoSuch" --add-label X )"
+check "37.36 rules edit without --name: error" "name.*required\|required" "$( CLI_WANT=fail RE rules edit --add-label X )"
+check "37.37 rules edit with nothing to change: error" "nothing to change" "$( CLI_WANT=fail RE rules edit --name "Sales" )"
 check "37.38 rules edit --help: usage" "rules edit --name" "$( RE rules edit --help )"
 check "37.39 help rules edit: usage"   "rules edit --name" "$( RE help rules edit )"
 ED4=$( RE rules edit --name "Sales" --move-folder "" )
@@ -2808,7 +2713,7 @@ RE rules edit --name "Omega" --action 2 --add-label G2B > /dev/null
 check     "37.41 rules edit --action 2: group 2 changed"    "G2B" "$(cat "$RULES_INI")"
 check_not "37.42 rules edit --action 2: group 1 untouched"  "G2B.*O1\|O1.*G2B" "$(tr '\n' ' ' < "$RULES_INI" | sed 's/\[rule "Omega" action 2\].*//')"
 check     "37.43 rules edit --action 2: header keeps the action" 'rule "Omega" action 2' "$(cat "$RULES_INI")"
-check     "37.44 rules edit --action 9: not found" "No rule named" "$( RE rules edit --name "Omega" --action 9 --add-label X )"
+check     "37.44 rules edit --action 9: not found" "No rule named" "$( CLI_WANT=fail RE rules edit --name "Omega" --action 9 --add-label X )"
 RE rules remove --name "Omega" --action 2 > /dev/null
 check_not "37.45 rules remove --action 2: group 2 gone"     "action 2" "$(cat "$RULES_INI")"
 check     "37.46 rules remove --action 2: group 1 kept"     'rule "Omega"' "$(cat "$RULES_INI")"
@@ -2929,9 +2834,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG
 
-IR_OUT=$( (export HOME="$H_IR"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB_DIR" \
-        --account ir@test.local --dry-run 2>&1 || true) )
+IR_OUT=$(cli_run "$H_IR" email-import-rules --thunderbird-path "$TB_DIR" \
+        --account ir@test.local --dry-run 2>&1)
 
 # Good rule should be converted successfully (visible in stdout output)
 check "38.2 good rule converted: rule name present"       "Good rule"         "$IR_OUT"
@@ -2978,7 +2882,7 @@ check "38.29 niche rule kept with its action"             "then-move-folder  = N
 check_not "38.30 skipped niche term absent from when"     "when.*to or cc"             "$IR_OUT"
 
 # The --help output must mention the binary name
-IR_HELP=$( "$BIN_DIR/email-import-rules" --help 2>&1 || true )
+IR_HELP=$(cli_here email-import-rules --help 2>&1)
 check "38.10 help: usage line"                            "email-import-rules" "$IR_HELP"
 check "38.11 help: --thunderbird-path option"             "thunderbird-path"   "$IR_HELP"
 
@@ -3029,9 +2933,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG39
 
-IR39=$( (export HOME="$H_39"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB39_DIR" \
-        --account t39@test.local --dry-run 2>&1 || true) )
+IR39=$(cli_run "$H_39" email-import-rules --thunderbird-path "$TB39_DIR" \
+        --account t39@test.local --dry-run 2>&1)
 
 check     "39.1 begins with: if-from = noreply@*"         'noreply@\*'        "$IR39"
 check     "39.2 ends with: if-subject = *[GitHub]"        '\*\[GitHub\]'      "$IR39"
@@ -3093,9 +2996,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG40
 
-IR40=$( (export HOME="$H_40"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB40_DIR" \
-        --account t40@test.local --dry-run 2>&1 || true) )
+IR40=$(cli_run "$H_40" email-import-rules --thunderbird-path "$TB40_DIR" \
+        --account t40@test.local --dry-run 2>&1)
 
 check     "40.1 Mark as read → then-remove-label = UNREAD"    "UNREAD"     "$IR40"
 check     "40.2 Mark as junk → then-add-label = _junk"        "_junk"      "$IR40"
@@ -3172,9 +3074,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG41
 
-IR41=$( (export HOME="$H_41"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB41_DIR" \
-        --account t41@test.local --dry-run 2>&1 || true) )
+IR41=$(cli_run "$H_41" email-import-rules --thunderbird-path "$TB41_DIR" \
+        --account t41@test.local --dry-run 2>&1)
 
 check     "41.1 \$label1 -> Important"    "Important"  "$IR41"
 check     "41.2 \$label2 -> Work"         "Work"       "$IR41"
@@ -3225,9 +3126,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG42
 
-IR42=$( (export HOME="$H_42"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB42_DIR" \
-        --account t42@test.local --dry-run 2>&1 || true) )
+IR42=$(cli_run "$H_42" email-import-rules --thunderbird-path "$TB42_DIR" \
+        --account t42@test.local --dry-run 2>&1)
 
 check     "42.1 doesn't contain -> negated from"     "!from:"         "$IR42"
 check     "42.2 doesn't contain value preserved"    "spam.example"   "$IR42"
@@ -3277,9 +3177,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG43
 
-IR43=$( (export HOME="$H_43"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB43_DIR" \
-        --account t43@test.local --dry-run 2>&1 || true) )
+IR43=$(cli_run "$H_43" email-import-rules --thunderbird-path "$TB43_DIR" \
+        --account t43@test.local --dry-run 2>&1)
 
 check     "43.1 body contains -> body:*unsubscribe*"     'body:.*unsubscribe'     "$IR43"
 check     "43.2 body begins with -> body:URGENT*"         'body:.*URGENT'          "$IR43"
@@ -3326,9 +3225,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG44
 
-IR44=$( (export HOME="$H_44"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB44_DIR" \
-        --account t44@test.local --dry-run 2>&1 || true) )
+IR44=$(cli_run "$H_44" email-import-rules --thunderbird-path "$TB44_DIR" \
+        --account t44@test.local --dry-run 2>&1)
 
 check     "44.1 age,greater than,90 -> age-gt:90"       "age-gt:90"      "$IR44"
 check     "44.2 age,less than,7 -> age-lt:7"            "age-lt:7"       "$IR44"
@@ -3393,9 +3291,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG45
 
-IR45=$( (export HOME="$H_45"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB45_DIR" \
-        --account t45@test.local --dry-run 2>&1 || true) )
+IR45=$(cli_run "$H_45" email-import-rules --thunderbird-path "$TB45_DIR" \
+        --account t45@test.local --dry-run 2>&1)
 
 check     "45.1 Mark read → then-remove-label = UNREAD"     "then-remove-label.*UNREAD"   "$IR45"
 check_not "45.1b no warn for Mark read"                     "\[warn\].*Mark read"          "$IR45"
@@ -3408,8 +3305,7 @@ check_not "45.4b no warn for Forward"                       "\[warn\].*Forward" 
 check     "45.4c Forward rule: move-folder also preserved"  "then-move-folder.*Boss"        "$IR45"
 
 # Test auto-detection path: run WITHOUT --account to trigger dangling ptr code path
-IR45_AUTO=$( (export HOME="$H_45"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB45_DIR" 2>&1 || true) )
+IR45_AUTO=$(cli_run "$H_45" email-import-rules --thunderbird-path "$TB45_DIR" 2>&1)
 
 check     "45.5 auto-detected account shown correctly"      "t45@test.local"               "$IR45_AUTO"
 check     "45.5b save message contains account (dangling ptr fix)" \
@@ -3497,17 +3393,16 @@ SSL_NO_VERIFY=1
 CFG46C
 
 # Multi-account import without --account → each account processed independently
-IR46=$( (export HOME="$H_46"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB46_DIR" 2>&1 || true) )
+IR46=$(cli_run "$H_46" email-import-rules --thunderbird-path "$TB46_DIR" 2>&1)
 
 RULES46A="$H_46/.config/email-cli/accounts/ta46@test.local/rules.ini"
 RULES46B="$H_46/.config/email-cli/accounts/tb46@test.local/rules.ini"
 RULES46C="$H_46/.config/email-cli/accounts/tc46@test.local/rules.ini"
 
-check     "46.1 ta46 rules saved (AlphaRule)"             "AlphaRule"  "$(cat "$RULES46A" 2>/dev/null || echo '')"
-check_not "46.2 ta46 has no BetaRule (isolation)"         "BetaRule"   "$(cat "$RULES46A" 2>/dev/null || echo '')"
-check     "46.3 tb46 rules saved (BetaRule)"              "BetaRule"   "$(cat "$RULES46B" 2>/dev/null || echo '')"
-check_not "46.4 tb46 has no AlphaRule (isolation)"        "AlphaRule"  "$(cat "$RULES46B" 2>/dev/null || echo '')"
+check     "46.1 ta46 rules saved (AlphaRule)"             "AlphaRule"  "$(read_file "$RULES46A")"
+check_not "46.2 ta46 has no BetaRule (isolation)"         "BetaRule"   "$(read_file "$RULES46A")"
+check     "46.3 tb46 rules saved (BetaRule)"              "BetaRule"   "$(read_file "$RULES46B")"
+check_not "46.4 tb46 has no AlphaRule (isolation)"        "AlphaRule"  "$(read_file "$RULES46B")"
 check     "46.5 tc46 skipped (no matching TB profile)"    "skipping"   "$IR46"
 check     "46.6 tc46 rules.ini not created"               "ok"         "$(test ! -f "$RULES46C" && echo ok || echo fail)"
 
@@ -3542,12 +3437,10 @@ then-move-folder = Archive
 RULES77
 
 # First sync to populate local manifest
-(export HOME="$H_77"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) > /dev/null
+cli_run "$H_77" email-sync 2>&1 > /dev/null
 
 # Run email-sync --apply-rules (should apply rules + sync back to server)
-OUT_77=$( (export HOME="$H_77"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --apply-rules 2>&1 || true) )
+OUT_77=$(cli_run "$H_77" email-sync --apply-rules 2>&1)
 
 check     "47.1 apply-rules: summary line present"            "Rules applied"              "$OUT_77"
 check     "47.2 apply-rules: sync-back triggered"             "Syncing rule changes"       "$OUT_77"
@@ -3555,7 +3448,10 @@ check_not "47.3 apply-rules: no Error in output"              "Error:"          
 
 # Check pending_moves file is gone after sync
 PENDING_MOVES_DIR="$H_77/.local/share/email-cli/accounts"
-PENDING_MOVES_COUNT=$(find "$PENDING_MOVES_DIR" -name "*.tsv" -path "*/pending_moves/*" 2>/dev/null | wc -l)
+PENDING_MOVES_COUNT=0
+if [ -d "$PENDING_MOVES_DIR" ]; then
+    PENDING_MOVES_COUNT=$(find "$PENDING_MOVES_DIR" -name "*.tsv" -path "*/pending_moves/*" | wc -l)
+fi
 check "47.4 apply-rules: pending_moves cleaned up after sync"  "ok" \
     "$([ "$PENDING_MOVES_COUNT" -eq 0 ] && echo ok || echo fail)"
 
@@ -3584,8 +3480,7 @@ when = !from:*@spam.com and subject:*[work]*
 then-add-label = Work
 RINI48
 
-OUT_48=$( (export HOME="$H_48"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+OUT_48=$(cli_run "$H_48" email-cli rules list 2>&1)
 
 check "48.1 rules list: when field shown for OR filter"    "when"               "$OUT_48"
 check "48.2 rules list: OR pattern preserved"             "a.example.com"      "$OUT_48"
@@ -3616,19 +3511,17 @@ if-subject = *[GitHub]*
 then-add-label = GitHub
 RINI49
 
-OUT_49=$( (export HOME="$H_49"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+OUT_49=$(cli_run "$H_49" email-cli rules list 2>&1)
 
 check "49.1 legacy rules list: when field shown"        "when"        "$OUT_49"
 check "49.2 legacy rules list: from pattern preserved"  "github.com"  "$OUT_49"
 check "49.3 legacy rules list: subject pattern shown"   "GitHub"      "$OUT_49"
 
 # Adding a new rule triggers mail_rules_save which writes new when= format
-(export HOME="$H_49"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules add --name "New" --if-from "*@new.com" \
-        --add-label NewLabel 2>&1 || true) > /dev/null
+cli_run "$H_49" email-cli rules add --name "New" --if-from "*@new.com" \
+        --add-label NewLabel 2>&1 > /dev/null
 
-SAVED_49=$(cat "$H_49/.config/email-cli/accounts/$ACCT_49/rules.ini" 2>/dev/null || echo "")
+SAVED_49=$(read_file "$H_49/.config/email-cli/accounts/$ACCT_49/rules.ini")
 check     "49.4 saved file: when field present after re-save"    "when ="       "$SAVED_49"
 check_not "49.5 saved file: no bare if-from in new format"       "^if-from"    "$SAVED_49"
 
@@ -3665,9 +3558,8 @@ EMAIL_FOLDER=INBOX
 SSL_NO_VERIFY=1
 CFG50
 
-IR50=$( (export HOME="$H_50"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" --thunderbird-path "$TB50_DIR" \
-        --account t50@test.local --dry-run 2>&1 || true) )
+IR50=$(cli_run "$H_50" email-import-rules --thunderbird-path "$TB50_DIR" \
+        --account t50@test.local --dry-run 2>&1)
 
 check     "50.1 TB OR: single rule produced"              "1 rule\|Found 1"      "$IR50"
 check     "50.2 TB OR: first from pattern present"        "ads.com"              "$IR50"
@@ -3689,22 +3581,18 @@ if phase_wanted 51; then
 echo ""
 echo "--- Phase 51: create-folder / delete-folder (IMAP) ---"
 
-CF_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch create-folder INBOX.TestFolder51 2>&1 || true) )
+CF_OUT=$(cli_run "$H_ALPHA" email-cli --batch create-folder INBOX.TestFolder51 2>&1)
 check     "51.1 create-folder: success"       "created"          "$CF_OUT"
 check_not "51.2 create-folder: no error"      "Error"            "$CF_OUT"
 
-DF_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch -q delete-folder INBOX.TestFolder51 2>&1 || true) )
+DF_OUT=$(cli_run "$H_ALPHA" email-cli --batch -q delete-folder INBOX.TestFolder51 2>&1)
 check     "51.3 delete-folder: success"       "deleted"          "$DF_OUT"
 check_not "51.4 delete-folder: no error"      "Error"            "$DF_OUT"
 
-CF_NOARG=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" create-folder 2>&1 || true) )
+CF_NOARG=$(cli_fail "$H_ALPHA" email-cli create-folder 2>&1)
 check     "51.5 create-folder no arg: error"  "Error\|requires"  "$CF_NOARG"
 
-DF_NOARG=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" delete-folder 2>&1 || true) )
+DF_NOARG=$(cli_fail "$H_ALPHA" email-cli delete-folder 2>&1)
 check     "51.6 delete-folder no arg: error"  "Error\|requires"  "$DF_NOARG"
 
 fi
@@ -3716,18 +3604,15 @@ if phase_wanted 52; then
 echo ""
 echo "--- Phase 52: mark-junk / mark-notjunk ---"
 
-JUNK_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-junk 1 2>&1 || true) )
+JUNK_OUT=$(cli_run "$H_ALPHA" email-cli --batch mark-junk 1 2>&1)
 check     "52.1 mark-junk: success"           "junk"             "$JUNK_OUT"
 check_not "52.2 mark-junk: no error"          "Error"            "$JUNK_OUT"
 
-NOTJUNK_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-notjunk 1 2>&1 || true) )
+NOTJUNK_OUT=$(cli_run "$H_ALPHA" email-cli --batch mark-notjunk 1 2>&1)
 check     "52.3 mark-notjunk: success"        "not-junk"         "$NOTJUNK_OUT"
 check_not "52.4 mark-notjunk: no error"       "Error"            "$NOTJUNK_OUT"
 
-JUNK_NOARG=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" mark-junk 2>&1 || true) )
+JUNK_NOARG=$(cli_fail "$H_ALPHA" email-cli mark-junk 2>&1)
 check     "52.5 mark-junk no uid: error"      "Error\|requires"  "$JUNK_NOARG"
 
 fi
@@ -3743,16 +3628,13 @@ H_RM53="./build/tests/functional/work-$$/homes/rm53-$$"
 ACCT_RM53="rm53@test.local"
 make_home "$H_RM53" "$ACCT_RM53" $IMAP1_PORT
 
-RM_OUT=$( (export HOME="$H_RM53"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" -q remove-account "$ACCT_RM53" 2>&1 || true) )
+RM_OUT=$(cli_run "$H_RM53" email-cli -q remove-account "$ACCT_RM53" 2>&1)
 check     "53.1 remove-account: success"      "removed"          "$RM_OUT"
 
-RM_NOTFOUND=$( (export HOME="$H_RM53"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" remove-account "nobody@nowhere.invalid" 2>&1 || true) )
+RM_NOTFOUND=$(cli_fail "$H_RM53" email-cli remove-account "nobody@nowhere.invalid" 2>&1)
 check     "53.2 remove-account unknown: error" "not found\|Error" "$RM_NOTFOUND"
 
-RM_NOARG=$( (export HOME="$H_RM53"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" remove-account 2>&1 || true) )
+RM_NOARG=$(cli_fail "$H_RM53" email-cli remove-account 2>&1)
 check     "53.3 remove-account no arg: error"  "Error\|requires"  "$RM_NOARG"
 
 rm -rf "./build/tests/functional/work-$$/homes/rm53-$$"
@@ -3779,18 +3661,16 @@ esac
 FAKE
 chmod +x "$CRON54_BIN/crontab"
 
-CRON_STATUS=$( (export HOME="$H_ALPHA" PATH="$CRON54_BIN:$PATH"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" cron status 2>&1 || true) )
+CRON_STATUS=$(PATH="$CRON54_BIN:$PATH" cli_run "$H_ALPHA" email-sync cron status 2>&1)
 check     "54.1 cron status: exits cleanly"   "not installed\|installed\|cron" "$CRON_STATUS"
 
-CRON_REMOVE=$( (export HOME="$H_ALPHA" PATH="$CRON54_BIN:$PATH"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" cron remove 2>&1 || true) )
+CRON_REMOVE=$(PATH="$CRON54_BIN:$PATH" cli_run "$H_ALPHA" email-sync cron remove 2>&1)
 check_not "54.2 cron remove: no fatal error"  "Segmentation\|Abort"            "$CRON_REMOVE"
 
-CRON_HELP=$( "$BIN_DIR/email-sync" cron --help 2>&1 || true )
+CRON_HELP=$(cli_here email-sync cron --help 2>&1)
 check     "54.3 cron help: usage shown"       "setup\|remove\|status"          "$CRON_HELP"
 
-SYNC_HELP=$( "$BIN_DIR/email-sync" --help 2>&1 || true )
+SYNC_HELP=$(cli_here email-sync --help 2>&1)
 check     "54.4 email-sync --help: shown"     "Usage"                          "$SYNC_HELP"
 
 fi
@@ -3802,8 +3682,7 @@ if phase_wanted 55; then
 echo ""
 echo "--- Phase 55: email-sync --rebuild-contacts ---"
 
-RC_OUT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --rebuild-contacts 2>&1 || true) )
+RC_OUT=$(cli_run "$H_ALPHA" email-sync --rebuild-contacts 2>&1)
 check_not "55.1 rebuild-contacts: no crash"   "Segmentation\|Abort"  "$RC_OUT"
 check_not "55.2 rebuild-contacts: no error"   "Error:"               "$RC_OUT"
 
@@ -3829,18 +3708,15 @@ then-add-label = WhenMatched
 RINI56
 
 # Sync first to populate local store
-(export HOME="$H_56"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) >/dev/null 2>&1
+cli_run "$H_56" email-sync 2>&1 >/dev/null 2>&1
 
 # Apply rules — the when= expression should match test messages
-RA_OUT=$( (export HOME="$H_56"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply 2>&1 || true) )
+RA_OUT=$(cli_run "$H_56" email-cli rules apply 2>&1)
 check_not "56.1 rules apply with when=: no crash"  "Segmentation\|Abort"  "$RA_OUT"
 check_not "56.2 rules apply with when=: no error"  "Error:"               "$RA_OUT"
 
 # rules list should show the when= field
-RL56=$( (export HOME="$H_56"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+RL56=$(cli_run "$H_56" email-cli rules list 2>&1)
 check "56.3 rules list shows when field"  "when"  "$RL56"
 
 rm -rf "./build/tests/functional/work-$$/homes/h56-$$"
@@ -3854,12 +3730,10 @@ if phase_wanted 57; then
 echo ""
 echo "--- Phase 57: email-cli-ro list-folders and list-attachments ---"
 
-RO_FOLD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-folders 2>&1 || true) )
+RO_FOLD=$(cli_run "$H_ALPHA" email-cli-ro list-folders 2>&1)
 check "57.1 email-cli-ro list-folders: INBOX"      "INBOX"     "$RO_FOLD"
 
-RO_ATT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-attachments 1 2>&1 || true) )
+RO_ATT=$(cli_run "$H_ALPHA" email-cli-ro list-attachments 1 2>&1)
 check_not "57.2 email-cli-ro list-attachments: no crash" "Segmentation\|Abort" "$RO_ATT"
 
 fi
@@ -3899,8 +3773,7 @@ CFGVF
     H_VF="$h"
 }
 make_vf_home
-vf() { (export HOME="$H_VF"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$BIN_DIR/email-cli" --batch list --folder "$1" 2>&1 || true); }
+vf() { cli_run "$H_VF" email-cli --batch list --folder "$1" 2>&1; }
 
 # Each view lists exactly the messages carrying its flag, from every folder.
 VF_UNREAD=$(vf __unread__)
@@ -3934,8 +3807,7 @@ echo ""
 echo "--- Phase 59: content search ---"
 
 make_vf_home
-vf() { (export HOME="$H_VF"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$BIN_DIR/email-cli" --batch list --folder "$1" 2>&1 || true); }
+vf() { cli_run "$H_VF" email-cli --batch list --folder "$1" 2>&1; }
 
 # scope 0 subject, 1 from, 2 to (no recipient in the cache: finds nothing)
 SRCH_OUT=$(vf "__search__:0:Star")
@@ -3992,43 +3864,25 @@ GCFG60
 wait_listen GMAIL60_PORT
 
 # Initial sync to populate local message store
-(export XDG_CONFIG_HOME="$H_GMAIL60/config"
- export XDG_DATA_HOME="$H_GMAIL60/data"
- export XDG_CACHE_HOME="$H_GMAIL60/cache"
- export HOME="$H_GMAIL60"
- export GMAIL_TEST_TOKEN=testtoken60
- export GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me"
- "$BIN_DIR/email-sync" 2>&1 || true) >/dev/null 2>&1
+CLI_CONFIG="$H_GMAIL60/config" CLI_DATA="$H_GMAIL60/data" CLI_CACHE="$H_GMAIL60/cache" GMAIL_TEST_TOKEN=testtoken60 GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me" cli_run "$H_GMAIL60" email-sync 2>&1 >/dev/null 2>&1
 
 # Helpers for Phase 60-66
 run_gmail60_cli() {
-    (export XDG_CONFIG_HOME="$H_GMAIL60/config"
-     export XDG_DATA_HOME="$H_GMAIL60/data"
-     export XDG_CACHE_HOME="$H_GMAIL60/cache"
-     export HOME="$H_GMAIL60"
-     export GMAIL_TEST_TOKEN=testtoken60
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" "$ACCT_GMAIL60" --batch "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL60/config" CLI_DATA="$H_GMAIL60/data" CLI_CACHE="$H_GMAIL60/cache" GMAIL_TEST_TOKEN=testtoken60 GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me" cli_run "$H_GMAIL60" email-cli "$ACCT_GMAIL60" --batch "$@" 2>&1
 }
 
 run_gmail60_ro() {
-    (export XDG_CONFIG_HOME="$H_GMAIL60/config"
-     export XDG_DATA_HOME="$H_GMAIL60/data"
-     export XDG_CACHE_HOME="$H_GMAIL60/cache"
-     export HOME="$H_GMAIL60"
-     export GMAIL_TEST_TOKEN=testtoken60
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli-ro" "$ACCT_GMAIL60" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_GMAIL60/config" CLI_DATA="$H_GMAIL60/data" CLI_CACHE="$H_GMAIL60/cache" GMAIL_TEST_TOKEN=testtoken60 GMAIL_API_BASE_URL="http://localhost:$GMAIL60_PORT/gmail/v1/users/me" cli_run "$H_GMAIL60" email-cli-ro "$ACCT_GMAIL60" "$@" 2>&1
 }
 
 # 60.1-60.2: add-label to message 1
-AL60=$( run_gmail60_cli add-label 0000000000000001 Work ; echo "exit-code=$?")
+AL60=$( run_gmail60_cli add-label 0000000000000001 Work ; echo "exit-code=$(cli_rc)")
 check "exit status of AL60 is 0" "exit-code=0" "$AL60"
 check_not "60.1 add-label Gmail: no crash"  "Segmentation\|Abort" "$AL60"
 check_not "60.2 add-label Gmail: no error"  "Error:"              "$AL60"
 
 # 60.3-60.4: remove-label from message 1
-RL60=$( run_gmail60_cli remove-label 0000000000000001 Work ; echo "exit-code=$?")
+RL60=$( run_gmail60_cli remove-label 0000000000000001 Work ; echo "exit-code=$(cli_rc)")
 check "exit status of RL60 is 0" "exit-code=0" "$RL60"
 check_not "60.3 remove-label Gmail: no crash" "Segmentation\|Abort" "$RL60"
 check_not "60.4 remove-label Gmail: no error" "Error:"              "$RL60"
@@ -4039,29 +3893,27 @@ check "60.5 list-labels CLI: INBOX present" "INBOX" "$LL60"
 check "60.6 list-labels CLI: Work present"  "Work"  "$LL60"
 
 # 60.7-60.8: mark-read / mark-unread on Gmail
-MR60=$( run_gmail60_cli mark-read 0000000000000001 ; echo "exit-code=$?")
+MR60=$( run_gmail60_cli mark-read 0000000000000001 ; echo "exit-code=$(cli_rc)")
 check "exit status of MR60 is 0" "exit-code=0" "$MR60"
 check_not "60.7 mark-read Gmail: no crash"   "Segmentation\|Abort" "$MR60"
-MU60=$( run_gmail60_cli mark-unread 0000000000000001 ; echo "exit-code=$?")
+MU60=$( run_gmail60_cli mark-unread 0000000000000001 ; echo "exit-code=$(cli_rc)")
 check "exit status of MU60 is 0" "exit-code=0" "$MU60"
 check_not "60.8 mark-unread Gmail: no crash" "Segmentation\|Abort" "$MU60"
 
 # 60.9-60.10: mark-starred / remove-starred on Gmail
-MS60=$( run_gmail60_cli mark-starred 0000000000000001 ; echo "exit-code=$?")
+MS60=$( run_gmail60_cli mark-starred 0000000000000001 ; echo "exit-code=$(cli_rc)")
 check "exit status of MS60 is 0" "exit-code=0" "$MS60"
 check_not "60.9 mark-starred Gmail: no crash"    "Segmentation\|Abort" "$MS60"
-RS60=$( run_gmail60_cli remove-starred 0000000000000001 ; echo "exit-code=$?")
+RS60=$( run_gmail60_cli remove-starred 0000000000000001 ; echo "exit-code=$(cli_rc)")
 check "exit status of RS60 is 0" "exit-code=0" "$RS60"
 check_not "60.10 remove-starred Gmail: no crash" "Segmentation\|Abort" "$RS60"
 
 # 60.11: add-label on IMAP account → Gmail-mode error
-AL_IMAP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch add-label 1 Work 2>&1 || true) )
+AL_IMAP=$(cli_fail "$H_ALPHA" email-cli --batch add-label 1 Work 2>&1)
 check "60.11 add-label on IMAP: Gmail-mode error" "Gmail\|label" "$AL_IMAP"
 
 # 60.12: list-labels on IMAP account → Gmail-only error
-LL_IMAP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch list-labels 2>&1 || true) )
+LL_IMAP=$(cli_fail "$H_ALPHA" email-cli --batch list-labels 2>&1)
 check "60.12 list-labels on IMAP: Gmail-only error" "Gmail\|folder" "$LL_IMAP"
 
 fi
@@ -4074,37 +3926,35 @@ echo ""
 echo "--- Phase 61: Gmail/IMAP mode mismatch errors ---"
 
 # 61.1: create-folder on Gmail → IMAP-only error
-CF_GMAIL=$( run_gmail60_cli create-folder TestFolder61 )
+CF_GMAIL=$( CLI_WANT=fail run_gmail60_cli create-folder TestFolder61 )
 check "61.1 create-folder on Gmail: IMAP-only error" "IMAP\|create-label" "$CF_GMAIL"
 
 # 61.2: delete-folder on Gmail → IMAP-only error
-DF_GMAIL=$( run_gmail60_cli delete-folder TestFolder61 )
+DF_GMAIL=$( CLI_WANT=fail run_gmail60_cli delete-folder TestFolder61 )
 check "61.2 delete-folder on Gmail: IMAP-only error" "IMAP\|delete-label" "$DF_GMAIL"
 
 # 61.3: create-label on IMAP account → Gmail-only error
-CL_IMAP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch create-label TestLabel 2>&1 || true) )
+CL_IMAP=$(cli_fail "$H_ALPHA" email-cli --batch create-label TestLabel 2>&1)
 check "61.3 create-label on IMAP: Gmail-only error" "Gmail\|label" "$CL_IMAP"
 
 # 61.4: delete-label on IMAP account → Gmail-only error
-DL_IMAP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch -q delete-label TestLabel 2>&1 || true) )
+DL_IMAP=$(cli_fail "$H_ALPHA" email-cli --batch -q delete-label TestLabel 2>&1)
 check "61.4 delete-label on IMAP: Gmail-only error" "Gmail\|label" "$DL_IMAP"
 
 # 61.5: add-label without args → error
-AL_NOARGS=$( run_gmail60_cli add-label )
+AL_NOARGS=$( CLI_WANT=fail run_gmail60_cli add-label )
 check "61.5 add-label no args: error" "Error\|requires" "$AL_NOARGS"
 
 # 61.6: remove-label without args → error
-RL_NOARGS=$( run_gmail60_cli remove-label )
+RL_NOARGS=$( CLI_WANT=fail run_gmail60_cli remove-label )
 check "61.6 remove-label no args: error" "Error\|requires" "$RL_NOARGS"
 
 # 61.7: create-label without args → error
-CL_NOARGS=$( run_gmail60_cli create-label )
+CL_NOARGS=$( CLI_WANT=fail run_gmail60_cli create-label )
 check "61.7 create-label no args: error" "Error\|requires" "$CL_NOARGS"
 
 # 61.8: delete-label without args → error
-DL_NOARGS=$( run_gmail60_cli delete-label )
+DL_NOARGS=$( CLI_WANT=fail run_gmail60_cli delete-label )
 check "61.8 delete-label no args: error" "Error\|requires" "$DL_NOARGS"
 
 fi
@@ -4136,13 +3986,7 @@ GMAIL_REFRESH_TOKEN=faketoken62
 GCFG_RECONC
 
 run_reconc_sync() {
-    (export XDG_CONFIG_HOME="$H_RECONC/config"
-     export XDG_DATA_HOME="$H_RECONC/data"
-     export XDG_CACHE_HOME="$H_RECONC/cache"
-     export HOME="$H_RECONC"
-     export GMAIL_TEST_TOKEN=testtoken62
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_RECONC_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" "$@" 2>&1 || true)
+    CLI_CONFIG="$H_RECONC/config" CLI_DATA="$H_RECONC/data" CLI_CACHE="$H_RECONC/cache" GMAIL_TEST_TOKEN=testtoken62 GMAIL_API_BASE_URL="http://localhost:$GMAIL_RECONC_PORT/gmail/v1/users/me" cli_run "$H_RECONC" email-sync "$@" 2>&1
 }
 
 wait_listen GMAIL_RECONC_PORT
@@ -4157,16 +4001,10 @@ check_not "62.2 reconcile: --reconcile no crash" "Segmentation\|Abort" "$SYNC62_
 check_not "62.3 reconcile: --reconcile no error" "Error:"              "$SYNC62_RECONC"
 
 # List messages after reconcile
-LIST62=$( (export XDG_CONFIG_HOME="$H_RECONC/config"
-    export XDG_DATA_HOME="$H_RECONC/data"
-    export XDG_CACHE_HOME="$H_RECONC/cache"
-    export HOME="$H_RECONC"
-    export GMAIL_TEST_TOKEN=testtoken62
-    export GMAIL_API_BASE_URL="http://localhost:$GMAIL_RECONC_PORT/gmail/v1/users/me"
-    "$BIN_DIR/email-cli-ro" "$ACCT_RECONC" --batch list 2>&1 || true) )
+LIST62=$(CLI_CONFIG="$H_RECONC/config" CLI_DATA="$H_RECONC/data" CLI_CACHE="$H_RECONC/cache" GMAIL_TEST_TOKEN=testtoken62 GMAIL_API_BASE_URL="http://localhost:$GMAIL_RECONC_PORT/gmail/v1/users/me" cli_run "$H_RECONC" email-cli-ro "$ACCT_RECONC" --batch list 2>&1)
 check "62.4 reconcile: messages present after reconcile" "Message" "$LIST62"
 
-kill "$GMAIL_RECONC_PID" 2>/dev/null || true
+stop_proc "$GMAIL_RECONC_PID" 
 case "$H_RECONC" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_RECONC path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_RECONC##./build/tests/functional/work-$$/homes/}"
 
@@ -4201,13 +4039,7 @@ GMAIL_REFRESH_TOKEN=faketoken63
 GCFG_LABEL
 
 run_label_cli() {
-    (export XDG_CONFIG_HOME="$H_LABEL/config"
-     export XDG_DATA_HOME="$H_LABEL/data"
-     export XDG_CACHE_HOME="$H_LABEL/cache"
-     export HOME="$H_LABEL"
-     export GMAIL_TEST_TOKEN=testtoken63
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_LABEL_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" "$ACCT_LABEL" --batch "$@" 2>&1 || true)
+    CLI_CONFIG="$H_LABEL/config" CLI_DATA="$H_LABEL/data" CLI_CACHE="$H_LABEL/cache" GMAIL_TEST_TOKEN=testtoken63 GMAIL_API_BASE_URL="http://localhost:$GMAIL_LABEL_PORT/gmail/v1/users/me" cli_run "$H_LABEL" email-cli "$ACCT_LABEL" --batch "$@" 2>&1
 }
 
 wait_listen GMAIL_LABEL_PORT
@@ -4218,11 +4050,11 @@ check_not "63.1 create-label: no crash" "Segmentation\|Abort" "$CL63"
 check     "63.2 create-label: success"  "created\|Label\|label" "$CL63"
 
 # 63.3-63.4: delete-label
-DL63=$( run_label_cli delete-label Label_Test001 )
+DL63=$( CLI_WANT=fail run_label_cli delete-label Label_Test001 )
 check_not "63.3 delete-label: no crash" "Segmentation\|Abort" "$DL63"
 check_not "63.4 delete-label: no error" "Error:"              "$DL63"
 
-kill "$GMAIL_LABEL_PID" 2>/dev/null || true
+stop_proc "$GMAIL_LABEL_PID" 
 case "$H_LABEL" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_LABEL path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_LABEL##./build/tests/functional/work-$$/homes/}"
 
@@ -4253,22 +4085,19 @@ make_home "$H_QRESYNC" "$ACCT_QRESYNC" "$QRESYNC_PORT"
 wait_listen QRESYNC_PORT
 
 # First sync: establishes UIDVALIDITY + HIGHESTMODSEQ baseline
-QR64_SYNC1=$( (export HOME="$H_QRESYNC"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+QR64_SYNC1=$(cli_run "$H_QRESYNC" email-sync 2>&1)
 check "64.1 QRESYNC first sync: completes" "fetch\|stor\|cach\|download\|already" "$QR64_SYNC1"
 
 # Second sync: triggers QRESYNC SELECT (QRESYNC uidvalidity modseq)
-QR64_SYNC2=$( (export HOME="$H_QRESYNC"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+QR64_SYNC2=$(cli_run "$H_QRESYNC" email-sync 2>&1)
 check_not "64.2 QRESYNC second sync: no crash" "Segmentation\|Abort" "$QR64_SYNC2"
 check_not "64.3 QRESYNC second sync: no error" "Error:"              "$QR64_SYNC2"
 
 # List after QRESYNC sync
-QR64_LIST=$( (export HOME="$H_QRESYNC"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch list 2>&1 || true) )
+QR64_LIST=$(cli_run "$H_QRESYNC" email-cli --batch list 2>&1)
 check "64.4 QRESYNC list: messages present" "QresyncMsg" "$QR64_LIST"
 
-kill "$QRESYNC_PID" 2>/dev/null || true
+stop_proc "$QRESYNC_PID" 
 case "$H_QRESYNC" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_QRESYNC path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_QRESYNC##./build/tests/functional/work-$$/homes/}"
 
@@ -4282,7 +4111,7 @@ echo ""
 echo "--- Phase 65: Gmail list-folders / mark-junk / mark-notjunk ---"
 
 # list-folders on Gmail: should return labels not IMAP folders
-LF65=$( run_gmail60_cli list-folders )
+LF65=$( CLI_WANT=fail run_gmail60_cli list-folders )
 check_not "65.1 list-folders Gmail: no crash" "Segmentation\|Abort" "$LF65"
 
 # mark-junk on Gmail account
@@ -4294,8 +4123,7 @@ MNJ65=$( run_gmail60_cli mark-notjunk 0000000000000001 )
 check_not "65.3 mark-notjunk Gmail: no crash" "Segmentation\|Abort" "$MNJ65"
 
 # list-folders on IMAP already tested; also verify --batch form
-LF65_IMAP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch list-folders 2>&1 || true) )
+LF65_IMAP=$(cli_run "$H_ALPHA" email-cli --batch list-folders 2>&1)
 check "65.4 list-folders IMAP --batch: INBOX present" "INBOX" "$LF65_IMAP"
 
 fi
@@ -4308,15 +4136,13 @@ echo ""
 echo "--- Phase 66: email-cli-ro show content + Gmail ro commands ---"
 
 # show message 1 via email-cli-ro on IMAP (checks body is returned)
-SHOW66=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" show 1 2>&1 || true) )
+SHOW66=$(cli_run "$H_ALPHA" email-cli-ro show 1 2>&1)
 check "66.1 email-cli-ro show 1: subject present"  "AlphaAccountMsg"       "$SHOW66"
 check "66.2 email-cli-ro show 1: sender present"   "Test User\|Sender\|sender" "$SHOW66"
 check_not "66.3 email-cli-ro show 1: no crash"     "Segmentation\|Abort"   "$SHOW66"
 
 # show message 10 (has attachment)
-SHOW66_10=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" show 10 2>&1 || true) )
+SHOW66_10=$(cli_run "$H_ALPHA" email-cli-ro show 10 2>&1)
 check_not "66.4 email-cli-ro show 10: no crash"  "Segmentation\|Abort" "$SHOW66_10"
 
 # Gmail ro: list-labels
@@ -4328,8 +4154,7 @@ GRS66=$( run_gmail60_ro show 0000000000000001 )
 check "66.6 Gmail ro show 1: no crash" "Message" "$GRS66"
 
 # email-cli-ro list-accounts
-LA66=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-accounts 2>&1 || true) )
+LA66=$(cli_run "$H_ALPHA" email-cli-ro list-accounts 2>&1)
 check "66.7 email-cli-ro list-accounts: account present" "alpha\|test" "$LA66"
 
 fi
@@ -4343,25 +4168,24 @@ echo "--- Phase 67: IMAP mark-read/starred with --folder ---"
 
 # mark-read with explicit --folder option
 MR67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-read 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-read 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
 check "exit status of MR67 is 0" "exit-code=0" "$MR67"
 check_not "67.1 mark-read --folder: no crash" "Segmentation\|Abort" "$MR67"
 
 # mark-starred with explicit --folder option
 MS67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch mark-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
 check "exit status of MS67 is 0" "exit-code=0" "$MS67"
 check_not "67.2 mark-starred --folder: no crash" "Segmentation\|Abort" "$MS67"
 
 # remove-starred with explicit --folder option
 RS67=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch remove-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --batch remove-starred 1 --folder INBOX 2>&1 ; echo "exit-code=$?") )
 check "exit status of RS67 is 0" "exit-code=0" "$RS67"
 check_not "67.3 remove-starred --folder: no crash" "Segmentation\|Abort" "$RS67"
 
 # mark-read with invalid UID → parse error
-MR67_BAD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch mark-read not-a-uid 2>&1 || true) )
+MR67_BAD=$(cli_fail "$H_ALPHA" email-cli --batch mark-read not-a-uid 2>&1)
 check "67.4 mark-read invalid UID: error" "Error\|invalid\|UID" "$MR67_BAD"
 
 fi
@@ -4394,13 +4218,7 @@ GMAIL_REFRESH_TOKEN=faketoken68
 GCFG_EXP
 
 run_expired_sync() {
-    (export XDG_CONFIG_HOME="$H_EXPIRED/config"
-     export XDG_DATA_HOME="$H_EXPIRED/data"
-     export XDG_CACHE_HOME="$H_EXPIRED/cache"
-     export HOME="$H_EXPIRED"
-     export GMAIL_TEST_TOKEN=testtoken68
-     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_EXPIRED_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" 2>&1 || true)
+    CLI_CONFIG="$H_EXPIRED/config" CLI_DATA="$H_EXPIRED/data" CLI_CACHE="$H_EXPIRED/cache" GMAIL_TEST_TOKEN=testtoken68 GMAIL_API_BASE_URL="http://localhost:$GMAIL_EXPIRED_PORT/gmail/v1/users/me" cli_run "$H_EXPIRED" email-sync 2>&1
 }
 
 wait_listen GMAIL_EXPIRED_PORT
@@ -4414,16 +4232,10 @@ SYNC68_2=$(run_expired_sync)
 check_not "68.2 expired history: second sync no crash" "Segmentation\|Abort" "$SYNC68_2"
 check_not "68.3 expired history: second sync no fatal" "Abort\|assert"       "$SYNC68_2"
 
-LIST68=$( (export XDG_CONFIG_HOME="$H_EXPIRED/config"
-    export XDG_DATA_HOME="$H_EXPIRED/data"
-    export XDG_CACHE_HOME="$H_EXPIRED/cache"
-    export HOME="$H_EXPIRED"
-    export GMAIL_TEST_TOKEN=testtoken68
-    export GMAIL_API_BASE_URL="http://localhost:$GMAIL_EXPIRED_PORT/gmail/v1/users/me"
-    "$BIN_DIR/email-cli-ro" "$ACCT_EXPIRED" --batch list 2>&1 || true) )
+LIST68=$(CLI_CONFIG="$H_EXPIRED/config" CLI_DATA="$H_EXPIRED/data" CLI_CACHE="$H_EXPIRED/cache" GMAIL_TEST_TOKEN=testtoken68 GMAIL_API_BASE_URL="http://localhost:$GMAIL_EXPIRED_PORT/gmail/v1/users/me" cli_run "$H_EXPIRED" email-cli-ro "$ACCT_EXPIRED" --batch list 2>&1)
 check "68.4 expired history: messages present in list" "Message" "$LIST68"
 
-kill "$GMAIL_EXPIRED_PID" 2>/dev/null || true
+stop_proc "$GMAIL_EXPIRED_PID" 
 case "$H_EXPIRED" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_EXPIRED path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_EXPIRED##./build/tests/functional/work-$$/homes/}"
 
@@ -4469,7 +4281,7 @@ TBFILTER
 
 # Import with --dry-run: the rule is shown, nothing is written
 DRYRUN69=$( (export HOME="$H_IMPRT"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" \
+    "$IDLE" "$BIN_DIR/email-import-rules" \
         --thunderbird-path "$TB_PROFILE" \
         --account "$ACCT_IMPRT" \
         --dry-run 2>&1; echo "exit-code=$?") )
@@ -4480,15 +4292,14 @@ check     "69.6 --dry-run exits 0"                      "exit-code=0" "$DRYRUN69
 check_not "69.7 --dry-run writes no rules.ini"          "rules.ini" "$(ls "$(dirname "$RULES_INI69")")"
 
 # Import without --dry-run: should write rules.ini
-IMPRT69=$( (export HOME="$H_IMPRT"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-import-rules" \
+IMPRT69=$(cli_run "$H_IMPRT" email-import-rules \
         --thunderbird-path "$TB_PROFILE" \
-        --account "$ACCT_IMPRT" 2>&1 || true) )
+        --account "$ACCT_IMPRT" 2>&1)
 check     "69.1 import-rules saves the rules"   "Rules saved to" "$IMPRT69"
 check     "69.8 rules.ini holds the imported rule" "Move newsletters" "$(cat "$RULES_INI69" 2>&1)"
 
 # Import --help
-HELP69=$( "$BIN_DIR/email-import-rules" --help 2>&1 || true )
+HELP69=$(cli_here email-import-rules --help 2>&1)
 check "69.3 import-rules --help: usage shown" "thunderbird\|Usage\|import" "$HELP69"
 
 case "$H_IMPRT" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_IMPRT path" >&2; exit 1 ;; esac
@@ -4504,26 +4315,23 @@ echo ""
 echo "--- Phase 70: send edge cases + help coverage ---"
 
 # 70.1: send with missing args → error
-SEND70_NOARGS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch send 2>&1 || true) )
+SEND70_NOARGS=$(cli_fail "$H_ALPHA" email-cli --batch send 2>&1)
 check "70.1 send no args: error"  "Error\|required\|Usage" "$SEND70_NOARGS"
 
 # 70.2: send with only --to → missing subject+body error
-SEND70_TONLY=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch send --to "x@example.com" 2>&1 || true) )
+SEND70_TONLY=$(cli_fail "$H_ALPHA" email-cli --batch send --to "x@example.com" 2>&1)
 check "70.2 send --to only: missing subject/body error" "Error\|required" "$SEND70_TONLY"
 
 # 70.3: send a second message (tests code path after first send in Phase 11)
-SEND70_OK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch -q send \
+SEND70_OK=$(cli_run "$H_ALPHA" email-cli --batch -q send \
         --to "beta@test.local" \
         --subject "Phase70 second send" \
-        --body "Second test message body." 2>&1 || true) )
+        --body "Second test message body." 2>&1)
 check_not "70.3 second send: no crash" "Segmentation\|Abort" "$SEND70_OK"
 check "70.4 second send: confirmation"  "sent\|Sent\|Message\|Saved" "$SEND70_OK"
 
 # Cleanup Phase 60-65 Gmail server and home
-kill "${GMAIL60_PID:-}" 2>/dev/null || true
+stop_proc "${GMAIL60_PID:-}" 
 case "$H_GMAIL60" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_GMAIL60 path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_GMAIL60##./build/tests/functional/work-$$/homes/}"
 
@@ -4554,18 +4362,16 @@ make_home "$H_VANISHED" "$ACCT_VANISHED" "$VANISHED_PORT"
 wait_listen VANISHED_PORT
 
 # First sync: establishes UIDVALIDITY + HIGHESTMODSEQ baseline (no QRESYNC yet)
-VAN71_SYNC1=$( (export HOME="$H_VANISHED"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+VAN71_SYNC1=$(cli_run "$H_VANISHED" email-sync 2>&1)
 check_not "71.1 VANISHED first sync: no crash" "Segmentation\|Abort" "$VAN71_SYNC1"
 
 # Second sync: sends QRESYNC SELECT with cached modseq → server returns VANISHED
 # → imap_uid_set_expand("1:3,5", ...) is called to expand the UID set
-VAN71_SYNC2=$( (export HOME="$H_VANISHED"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) )
+VAN71_SYNC2=$(cli_run "$H_VANISHED" email-sync 2>&1)
 check_not "71.2 VANISHED second sync: no crash" "Segmentation\|Abort" "$VAN71_SYNC2"
 check_not "71.3 VANISHED second sync: no error" "Error:" "$VAN71_SYNC2"
 
-kill "$VANISHED_PID" 2>/dev/null || true
+stop_proc "$VANISHED_PID" 
 case "$H_VANISHED" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_VANISHED path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_VANISHED##./build/tests/functional/work-$$/homes/}"
 
@@ -4618,18 +4424,15 @@ then-add-label = CovAgeLt
 WEINI
 
 # First sync: populate local store with messages
-(export HOME="$H_WE"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) > /dev/null
+cli_run "$H_WE" email-sync 2>&1 > /dev/null
 
 # Apply rules: exercises when_eval() for all condition types
-WE72_OUT=$( (export HOME="$H_WE"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules apply --verbose 2>&1 || true) )
+WE72_OUT=$(cli_run "$H_WE" email-cli rules apply --verbose 2>&1)
 check_not "72.1 when_expr rules apply: no crash"   "Segmentation\|Abort" "$WE72_OUT"
 check     "72.2 when_expr AND-NOT rule fires"       "\[rule\]\|AND-NOT"   "$WE72_OUT"
 
 # 72.3: rules list — also exercises mail_rules_load_path() with then-forward-to (lines 123-125)
-WE72_LIST=$( (export HOME="$H_WE"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" rules list 2>&1 || true) )
+WE72_LIST=$(cli_run "$H_WE" email-cli rules list 2>&1)
 check_not "72.3 rules list: no crash"           "Segmentation\|Abort"   "$WE72_LIST"
 check     "72.4 rules list: AND-NOT rule shown" "AND-NOT\|CovAndNot"    "$WE72_LIST"
 
@@ -4661,17 +4464,15 @@ SSL_NO_VERIFY=1
 CONFIG
 
 # 73.1: config show — outputs IMAP host, password masked; no SMTP yet
-CFG73_SHOW=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" config show 2>&1 || true) )
+CFG73_SHOW=$(cli_run "$H_CFG73" email-cli config show 2>&1)
 check     "73.1 config show: IMAP host shown"  "imaps://"  "$CFG73_SHOW"
 check     "73.1 config show: pass masked"       "\*\*\*\*"  "$CFG73_SHOW"
 check_not "73.1 config show: no crash"          "Segmentation\|Abort" "$CFG73_SHOW"
 
 # 73.2: config imap run 1 — bad protocol rejected, then plain hostname accepted
 #   Input lines: "imap://bad", "localhost", "" (user), "" (pass), "" (folder)
-CFG73_IMAP1=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "imap://bad\nlocalhost\n\n\n\n" | \
-    "$BIN_DIR/email-cli" config imap 2>&1 || true) )
+CFG73_IMAP1=$( printf "imap://bad\nlocalhost\n\n\n\n" | \
+    cli_run "$H_CFG73" email-cli config imap 2>&1 )
 check_not "73.2 config imap: no crash"           "Segmentation\|Abort"  "$CFG73_IMAP1"
 check     "73.2 config imap: bad proto rejected"  "unsupported protocol" "$CFG73_IMAP1"
 check     "73.2 config imap: saved"               "IMAP configuration saved" "$CFG73_IMAP1"
@@ -4680,57 +4481,49 @@ check     "73.2 config imap: saved"               "IMAP configuration saved" "$C
 #   Input: "imaps://newhost.example.com", "" (keep user), "" (pass), "Sent"
 #   NOTE: we do NOT change the username to avoid creating a second account directory,
 #   which would cause "multiple accounts" errors in subsequent phases.
-CFG73_IMAP2=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "imaps://newhost.example.com\n\n\nSent\n" | \
-    "$BIN_DIR/email-cli" config imap 2>&1 || true) )
+CFG73_IMAP2=$( printf "imaps://newhost.example.com\n\n\nSent\n" | \
+    cli_run "$H_CFG73" email-cli config imap 2>&1 )
 check "73.3 config imap run2: saved" "IMAP configuration saved" "$CFG73_IMAP2"
 
 # 73.4: config imap run 3 — empty input keeps everything (keep-current path)
-CFG73_IMAP3=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "\n\n\n\n" | \
-    "$BIN_DIR/email-cli" config imap 2>&1 || true) )
+CFG73_IMAP3=$( printf "\n\n\n\n" | \
+    cli_run "$H_CFG73" email-cli config imap 2>&1 )
 check "73.4 config imap run3: saved" "IMAP configuration saved" "$CFG73_IMAP3"
 
 # 73.5: config smtp run 1 — empty host → use derived smtps:// default
 #   cfg->smtp_host is NULL; derive_smtp_url produces smtps://newhost.example.com
 #   Input: "" (use derived), "" (port), "" (user), "" (pass)
-CFG73_SMTP1=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "\n\n\n\n" | \
-    "$BIN_DIR/email-cli" config smtp 2>&1 || true) )
+CFG73_SMTP1=$( printf "\n\n\n\n" | \
+    cli_run "$H_CFG73" email-cli config smtp 2>&1 )
 check_not "73.5 config smtp run1: no crash" "Segmentation\|Abort"     "$CFG73_SMTP1"
 check     "73.5 config smtp run1: saved"    "SMTP configuration saved" "$CFG73_SMTP1"
 
 # 73.6: config smtp run 2 — bad protocol rejected, then valid hostname
 #   Input: "smtp://bad", "smtphost.example.com", "465", "smtpuser", ""
-CFG73_SMTP2=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "smtp://bad\nsmtphost.example.com\n465\nsmtpuser\n\n" | \
-    "$BIN_DIR/email-cli" config smtp 2>&1 || true) )
+CFG73_SMTP2=$( printf "smtp://bad\nsmtphost.example.com\n465\nsmtpuser\n\n" | \
+    cli_run "$H_CFG73" email-cli config smtp 2>&1 )
 check "73.6 config smtp run2: bad proto rejected" "unsupported protocol"   "$CFG73_SMTP2"
 check "73.6 config smtp run2: saved"              "SMTP configuration saved" "$CFG73_SMTP2"
 
 # 73.7: config smtp run 3 — keep-current path (smtp_user is set → shows "current" prompt)
-CFG73_SMTP3=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "\n\n\n\n" | \
-    "$BIN_DIR/email-cli" config smtp 2>&1 || true) )
+CFG73_SMTP3=$( printf "\n\n\n\n" | \
+    cli_run "$H_CFG73" email-cli config smtp 2>&1 )
 check "73.7 config smtp run3: saved" "SMTP configuration saved" "$CFG73_SMTP3"
 
 # 73.8: config (no subcommand) — shows help_config
-CFG73_NOSUB=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" config 2>&1 || true) )
+CFG73_NOSUB=$(cli_run "$H_CFG73" email-cli config 2>&1)
 check "73.8 config no-subcmd: help shown" "imap\|smtp\|show" "$CFG73_NOSUB"
 
 # 73.9: config smtp — input starts with "smtps://" → normalize_smtp_host returns strdup(input)
 #   Covers normalize_smtp_host line 87 (return strdup when already "smtps://").
-CFG73_SMTP9=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "smtps://smtp9.example.com\n\n\nnewsmtppass9\n" | \
-    "$BIN_DIR/email-cli" config smtp 2>&1 || true) )
+CFG73_SMTP9=$( printf "smtps://smtp9.example.com\n\n\nnewsmtppass9\n" | \
+    cli_run "$H_CFG73" email-cli config smtp 2>&1 )
 check "73.9 config smtp smtps-prefix: saved" "SMTP configuration saved" "$CFG73_SMTP9"
 
 # 73.10: config imap — provide non-empty user (same account) and pass
 #   Covers setup_wizard_imap lines 433-434 (user update) and 445-446 (pass update).
-CFG73_IMAP10=$( (export HOME="$H_CFG73"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "\n$ACCT_CFG73\nnewpass73\n\n" | \
-    "$BIN_DIR/email-cli" config imap 2>&1 || true) )
+CFG73_IMAP10=$( printf "\n$ACCT_CFG73\nnewpass73\n\n" | \
+    cli_run "$H_CFG73" email-cli config imap 2>&1 )
 check "73.10 config imap user+pass update: saved" "IMAP configuration saved" "$CFG73_IMAP10"
 
 # 73.11: test with a config that has no smtp_host and no imaps:// IMAP host
@@ -4744,9 +4537,8 @@ EMAIL_USER=$ACCT_CFG73B
 EMAIL_PASS=testpass73b
 EMAIL_FOLDER=INBOX
 CONFIG73B
-CFG73_SMTP11=$( (export HOME="$H_CFG73B"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "\n\n\n\n" | \
-    "$BIN_DIR/email-cli" config smtp 2>&1 || true) )
+CFG73_SMTP11=$( printf "\n\n\n\n" | \
+    cli_fail "$H_CFG73B" email-cli config smtp 2>&1 )
 check_not "73.11 config smtp no-host: no crash" "Segmentation\|Abort" "$CFG73_SMTP11"
 case "$H_CFG73B" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_CFG73B path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_CFG73B##./build/tests/functional/work-$$/homes/}"
@@ -4764,188 +4556,150 @@ echo ""
 echo "--- Phase 74: help functions and error paths ---"
 
 # ── email-cli --version ─────────────────────────────────────────────────────
-VER_CLI=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --version 2>&1 || true) )
+VER_CLI=$(cli_run "$H_ALPHA" email-cli --version 2>&1)
 check "74.1 email-cli --version" "email-cli" "$VER_CLI"
 # The name alone proves nothing: "email-cli before-some-work-8-g2ec730a" contains
 # "email-cli" too, and that is exactly what a stray tag used to produce.
 check "74.1b version is a release number" "^email-cli [0-9][0-9.]*" "$VER_CLI"
 
 # ── email-cli help <subcmd> — rules sub-commands ───────────────────────────
-HLP_RL=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help rules list 2>&1 || true) )
+HLP_RL=$(cli_run "$H_ALPHA" email-cli help rules list 2>&1)
 check "74.2 help rules list" "rules list" "$HLP_RL"
 
-HLP_RA=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help rules apply 2>&1 || true) )
+HLP_RA=$(cli_run "$H_ALPHA" email-cli help rules apply 2>&1)
 check "74.3 help rules apply" "rules apply" "$HLP_RA"
 
-HLP_RAD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help rules add 2>&1 || true) )
+HLP_RAD=$(cli_run "$H_ALPHA" email-cli help rules add 2>&1)
 check "74.4 help rules add" "rules add" "$HLP_RAD"
 
-HLP_RRM=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help rules remove 2>&1 || true) )
+HLP_RRM=$(cli_run "$H_ALPHA" email-cli help rules remove 2>&1)
 check "74.5 help rules remove" "rules remove" "$HLP_RRM"
 
 # ── email-cli help <subcmd> — other commands ───────────────────────────────
-HLP_MR=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help mark-read 2>&1 || true) )
+HLP_MR=$(cli_run "$H_ALPHA" email-cli help mark-read 2>&1)
 check "74.6 help mark-read" "mark-read\|mark-unread" "$HLP_MR"
 
-HLP_MS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help mark-starred 2>&1 || true) )
+HLP_MS=$(cli_run "$H_ALPHA" email-cli help mark-starred 2>&1)
 check "74.7 help mark-starred" "mark-starred" "$HLP_MS"
 
-HLP_AL=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help add-label 2>&1 || true) )
+HLP_AL=$(cli_run "$H_ALPHA" email-cli help add-label 2>&1)
 check "74.8 help add-label" "add-label\|remove-label" "$HLP_AL"
 
-HLP_LL=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help list-labels 2>&1 || true) )
+HLP_LL=$(cli_run "$H_ALPHA" email-cli help list-labels 2>&1)
 check "74.9 help list-labels" "list-labels" "$HLP_LL"
 
-HLP_LA=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help list-accounts 2>&1 || true) )
+HLP_LA=$(cli_run "$H_ALPHA" email-cli help list-accounts 2>&1)
 check "74.10 help list-accounts" "list-accounts" "$HLP_LA"
 
-HLP_AA=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help add-account 2>&1 || true) )
+HLP_AA=$(cli_run "$H_ALPHA" email-cli help add-account 2>&1)
 check "74.11 help add-account" "add-account" "$HLP_AA"
 
-HLP_RA2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help remove-account 2>&1 || true) )
+HLP_RA2=$(cli_run "$H_ALPHA" email-cli help remove-account 2>&1)
 check "74.12 help remove-account" "remove-account" "$HLP_RA2"
 
 # ── email-cli error paths ───────────────────────────────────────────────────
 # show without UID → help_show()
-SHOW_NOUID=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" show 2>&1 || true) )
+SHOW_NOUID=$(cli_fail "$H_ALPHA" email-cli show 2>&1)
 check "74.13 show without UID: help shown" "show.*uid\|UID" "$SHOW_NOUID"
 
 # list with bad option → unknown_option()
-LIST_BADOPT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --zzzbadopt 2>&1 || true) )
+LIST_BADOPT=$(cli_fail "$H_ALPHA" email-cli list --zzzbadopt 2>&1)
 check "74.14 list --zzzbadopt: error shown" "Unknown option" "$LIST_BADOPT"
 
 # list --folder (missing value) → error path
-LIST_NOFOLDER=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --folder 2>&1 || true) )
+LIST_NOFOLDER=$(cli_fail "$H_ALPHA" email-cli list --folder 2>&1)
 check "74.15 list --folder no-value: error" "Error" "$LIST_NOFOLDER"
 
 # list --limit (missing value)
-LIST_NOLIM=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --limit 2>&1 || true) )
+LIST_NOLIM=$(cli_fail "$H_ALPHA" email-cli list --limit 2>&1)
 check "74.16 list --limit no-value: error" "Error" "$LIST_NOLIM"
 
 # list --limit abc (non-numeric)
-LIST_BADLIM=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --limit abc 2>&1 || true) )
+LIST_BADLIM=$(cli_fail "$H_ALPHA" email-cli list --limit abc 2>&1)
 check "74.17 list --limit non-numeric: error" "Error" "$LIST_BADLIM"
 
 # list --offset (missing value)
-LIST_NOOFF=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --offset 2>&1 || true) )
+LIST_NOOFF=$(cli_fail "$H_ALPHA" email-cli list --offset 2>&1)
 check "74.18 list --offset no-value: error" "Error" "$LIST_NOOFF"
 
 # list --offset 0 (invalid — must be >= 1)
-LIST_OFFZERO=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --offset 0 2>&1 || true) )
+LIST_OFFZERO=$(cli_fail "$H_ALPHA" email-cli list --offset 0 2>&1)
 check "74.19 list --offset 0: error" "Error" "$LIST_OFFZERO"
 
 # ── email-cli-ro help + error paths ────────────────────────────────────────
 # --version
-VER_RO=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --version 2>&1 || true) )
+VER_RO=$(cli_run "$H_ALPHA" email-cli-ro --version 2>&1)
 check "74.20 email-cli-ro --version" "email-cli-ro" "$VER_RO"
 
 # help show (via 'help' subcommand)
-HLP_RO_SHOW=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help show 2>&1 || true) )
+HLP_RO_SHOW=$(cli_run "$H_ALPHA" email-cli-ro help show 2>&1)
 check "74.21 email-cli-ro help show" "email-cli-ro show" "$HLP_RO_SHOW"
 
 # help list-attachments
-HLP_RO_ATT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help list-attachments 2>&1 || true) )
+HLP_RO_ATT=$(cli_run "$H_ALPHA" email-cli-ro help list-attachments 2>&1)
 check "74.22 email-cli-ro help list-attachments" "list-attachments" "$HLP_RO_ATT"
 
 # help save-attachment
-HLP_RO_SAVE=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help save-attachment 2>&1 || true) )
+HLP_RO_SAVE=$(cli_run "$H_ALPHA" email-cli-ro help save-attachment 2>&1)
 check "74.23 email-cli-ro help save-attachment" "save-attachment" "$HLP_RO_SAVE"
 
 # help list-labels
-HLP_RO_LABS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help list-labels 2>&1 || true) )
+HLP_RO_LABS=$(cli_run "$H_ALPHA" email-cli-ro help list-labels 2>&1)
 check "74.24 email-cli-ro help list-labels" "list-labels" "$HLP_RO_LABS"
 
 # help list-accounts
-HLP_RO_ACCT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help list-accounts 2>&1 || true) )
+HLP_RO_ACCT=$(cli_run "$H_ALPHA" email-cli-ro help list-accounts 2>&1)
 check "74.25 email-cli-ro help list-accounts" "list-accounts" "$HLP_RO_ACCT"
 
 # show --help (via --help flag) → help_show()
-HLP_RO_SH2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" show --help 2>&1 || true) )
+HLP_RO_SH2=$(cli_run "$H_ALPHA" email-cli-ro show --help 2>&1)
 check "74.26 email-cli-ro show --help" "email-cli-ro show" "$HLP_RO_SH2"
 
 # list-attachments --help
-HLP_RO_AT2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-attachments --help 2>&1 || true) )
+HLP_RO_AT2=$(cli_run "$H_ALPHA" email-cli-ro list-attachments --help 2>&1)
 check "74.27 email-cli-ro list-attachments --help" "list-attachments" "$HLP_RO_AT2"
 
 # save-attachment --help
-HLP_RO_SV2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" save-attachment --help 2>&1 || true) )
+HLP_RO_SV2=$(cli_run "$H_ALPHA" email-cli-ro save-attachment --help 2>&1)
 check "74.28 email-cli-ro save-attachment --help" "save-attachment" "$HLP_RO_SV2"
 
 # list-labels --help
-HLP_RO_LB2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-labels --help 2>&1 || true) )
+HLP_RO_LB2=$(cli_run "$H_ALPHA" email-cli-ro list-labels --help 2>&1)
 check "74.29 email-cli-ro list-labels --help" "list-labels" "$HLP_RO_LB2"
 
 # list-accounts --help
-HLP_RO_AC2=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-accounts --help 2>&1 || true) )
+HLP_RO_AC2=$(cli_run "$H_ALPHA" email-cli-ro list-accounts --help 2>&1)
 check "74.30 email-cli-ro list-accounts --help" "list-accounts" "$HLP_RO_AC2"
 
 # show without UID → help_show()
-RO_SHOW_NU=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" show 2>&1 || true) )
+RO_SHOW_NU=$(cli_fail "$H_ALPHA" email-cli-ro show 2>&1)
 check "74.31 email-cli-ro show no-uid: help" "show\|UID" "$RO_SHOW_NU"
 
 # save-attachment without args → help_save_attachment()
-RO_SAVE_NA=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" save-attachment 2>&1 || true) )
+RO_SAVE_NA=$(cli_fail "$H_ALPHA" email-cli-ro save-attachment 2>&1)
 check "74.32 email-cli-ro save-attachment no-args: help" "save-attachment" "$RO_SAVE_NA"
 
 # list --badopt → unknown_option()
-RO_BADOPT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --zzzbadopt 2>&1 || true) )
+RO_BADOPT=$(cli_fail "$H_ALPHA" email-cli-ro list --zzzbadopt 2>&1)
 check "74.33 email-cli-ro list --zzzbadopt: error" "Unknown option" "$RO_BADOPT"
 
 # help unknown topic → error
-HLP_RO_UNK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help unknowntopic 2>&1 || true) )
+HLP_RO_UNK=$(cli_fail "$H_ALPHA" email-cli-ro help unknowntopic 2>&1)
 check "74.34 email-cli-ro help unknowntopic: error" "Unknown command" "$HLP_RO_UNK"
 
 # ── email-sync --version and bad cron subcommand ───────────────────────────
-VER_SYNC=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --version 2>&1 || true) )
+VER_SYNC=$(cli_run "$H_ALPHA" email-sync --version 2>&1)
 check "74.35 email-sync --version" "email-sync" "$VER_SYNC"
 
-SYNC_BADCRON=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" cron badsubcmd 2>&1 || true) )
+SYNC_BADCRON=$(cli_fail "$H_ALPHA" email-sync cron badsubcmd 2>&1)
 check "74.36 email-sync cron badsubcmd: usage error" "Usage\|setup\|remove\|status" "$SYNC_BADCRON"
 
 # email-sync --account (no value) → error (main_sync.c lines 176-178)
-SYNC_NOACCT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --account 2>&1 || true) )
+SYNC_NOACCT=$(cli_fail "$H_ALPHA" email-sync --account 2>&1)
 check "74.37 email-sync --account no-value: error" "Error\|--account\|requires" "$SYNC_NOACCT"
 
 # email-sync --zzzbadopt → unknown option (main_sync.c lines 203-206)
-SYNC_BADOPT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" --zzzbadopt 2>&1 || true) )
+SYNC_BADOPT=$(cli_fail "$H_ALPHA" email-sync --zzzbadopt 2>&1)
 check "74.38 email-sync --zzzbadopt: unknown option" "Unknown option" "$SYNC_BADOPT"
 
 fi
@@ -4958,25 +4712,21 @@ echo ""
 echo "--- Phase 75: imap_utf7 decode/encode coverage ---"
 
 # 75.1–75.2: list-folders exercises imap_utf7_decode for all new UTF-7 folder names
-FOLDERS75=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list-folders 2>&1 || true) )
+FOLDERS75=$(cli_run "$H_ALPHA" email-cli list-folders 2>&1)
 check_not "75.1 list-folders: no crash"         "Segmentation\|Abort"   "$FOLDERS75"
 check     "75.2 list-folders: literal & shown"  "AT.T\|AT&T\|AT&-T"    "$FOLDERS75"
 
 # 75.3: list --folder with literal '&' → exercises imap_utf7_encode lines 185-187
-UTF7_AMP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --folder "INBOX.AT&T" 2>&1 || true) )
+UTF7_AMP=$(cli_run "$H_ALPHA" email-cli list --folder "INBOX.AT&T" 2>&1)
 check_not "75.3 list --folder literal-& encode: no crash" "Segmentation\|Abort" "$UTF7_AMP"
 
 # 75.4: list --folder with CJK character → exercises imap_utf7_encode 3-byte UTF-8 (line 201)
-UTF7_CJK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --folder "INBOX.中" 2>&1 || true) )
+UTF7_CJK=$(cli_run "$H_ALPHA" email-cli list --folder "INBOX.中" 2>&1)
 check_not "75.4 list --folder CJK encode: no crash"       "Segmentation\|Abort" "$UTF7_CJK"
 
 # 75.5: list --folder with emoji → exercises imap_utf7_encode 4-byte UTF-8 + surrogate pairs
 #        (lines 202, 215-219)
-UTF7_EMOJI=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list --folder "INBOX.😀" 2>&1 || true) )
+UTF7_EMOJI=$(cli_run "$H_ALPHA" email-cli list --folder "INBOX.😀" 2>&1)
 check_not "75.5 list --folder emoji encode: no crash"     "Segmentation\|Abort" "$UTF7_EMOJI"
 
 fi
@@ -5008,47 +4758,41 @@ CONFIG76
 #          "" (smtp port→587), "" (smtp user→same), "" (smtp pass→same)
 #   Covers: lines 215-216 (pass), 218-221 (folder→INBOX), 228-244 (smtp host loop),
 #            246-266 (smtp sub-fields with empty inputs), 272 (return cfg)
-WIZARD76_IMAP=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "1\nlocalhost.example\n\nwiz76@test.local\nwizpass76\n\nsmtp.example.test\n\n\n\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_IMAP=$( printf "1\nlocalhost.example\n\nwiz76@test.local\nwizpass76\n\nsmtp.example.test\n\n\n\n" | \
+    cli_run "$H_WIZARD76" email-cli add-account 2>&1 )
 check_not "76.1 add-account IMAP+SMTP: no crash"   "Segmentation\|Abort"        "$WIZARD76_IMAP"
 check     "76.2 add-account IMAP+SMTP: account added" "added\|saved\|wiz76"     "$WIZARD76_IMAP"
 
 # 76.3: Gmail account type (account_type=2) non-TTY path
 #   Input: "2" (Gmail), "gmailtest76@gmail.com" (email)
 #   Covers: lines 115-119 (gmail block), 121 (is_tty check, FALSE), 156 (return cfg)
-WIZARD76_GMAIL=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "2\ngmailtest76@gmail.com\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_GMAIL=$( printf "2\ngmailtest76@gmail.com\n" | \
+    cli_run "$H_WIZARD76" email-cli add-account 2>&1 )
 check_not "76.3 add-account Gmail type: no crash"   "Segmentation\|Abort"       "$WIZARD76_GMAIL"
 
 # 76.4: Gmail domain rejected in IMAP wizard (lines 170-176)
 #   Run as account_type=1 but provide "gmail.com" as IMAP host → rejected
-WIZARD76_GMAIL_IMAP=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "1\ngmail.com\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_GMAIL_IMAP=$( printf "1\ngmail.com\n" | \
+    cli_fail "$H_WIZARD76" email-cli add-account 2>&1 )
 check "76.4 add-account Gmail-domain IMAP rejection: error shown" \
     "Gmail is not supported\|not supported.*IMAP\|please.*Gmail\|account type" "$WIZARD76_GMAIL_IMAP"
 
 # 76.5: IMAP port non-993 (lines 197-205)
 #   Input: IMAP, "localhost.example", "8993" (non-default port), user, pass, folder, "" (no smtp)
-WIZARD76_PORT=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "1\nlocalhost.example\n8993\nwiz76port@test.local\nwizpass76\nINBOX\n\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_PORT=$( printf "1\nlocalhost.example\n8993\nwiz76port@test.local\nwizpass76\nINBOX\n\n" | \
+    cli_run "$H_WIZARD76" email-cli add-account 2>&1 )
 check_not "76.5 add-account non-993 port: no crash"  "Segmentation\|Abort"      "$WIZARD76_PORT"
 
 # 76.6: IMAP + SMTP with non-default port, user, pass filled
 #   Covers setup_wizard.c lines 251 (smtp_port), 258 (smtp_user), 264 (smtp_pass)
-WIZARD76_FULL=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "1\nlocalhost.example\n\nwiz76f@test.local\npassf\nINBOX\nsmtp.test.local\n465\nsmtpuser\nsmtppass\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_FULL=$( printf "1\nlocalhost.example\n\nwiz76f@test.local\npassf\nINBOX\nsmtp.test.local\n465\nsmtpuser\nsmtppass\n" | \
+    cli_run "$H_WIZARD76" email-cli add-account 2>&1 )
 check_not "76.6 add-account full SMTP fields: no crash" "Segmentation\|Abort" "$WIZARD76_FULL"
 
 # 76.7: Invalid SMTP protocol (ftp://) → rejected, then empty → skip SMTP
 #   Covers setup_wizard.c lines 234 (error), 237-238 (free+continue)
-WIZARD76_BADSMTP=$( (export HOME="$H_WIZARD76"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    printf "1\nlocalhost.example\n\nwiz76g@test.local\npassg\nINBOX\nftp://bad.host\n\n" | \
-    "$BIN_DIR/email-cli" add-account 2>&1 || true) )
+WIZARD76_BADSMTP=$( printf "1\nlocalhost.example\n\nwiz76g@test.local\npassg\nINBOX\nftp://bad.host\n\n" | \
+    cli_run "$H_WIZARD76" email-cli add-account 2>&1 )
 check_not "76.7 add-account invalid SMTP proto: no crash"  "Segmentation\|Abort"     "$WIZARD76_BADSMTP"
 check     "76.7 add-account invalid SMTP proto: error shown" "unsupported protocol\|smtps://" "$WIZARD76_BADSMTP"
 
@@ -5065,89 +4809,72 @@ echo ""
 echo "--- Phase 77: email-cli-ro error and edge paths ---"
 
 # 77.1: help with no topic → help_general() (lines 307-308)
-RO77_HELP=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" help 2>&1 || true) )
+RO77_HELP=$(cli_run "$H_ALPHA" email-cli-ro help 2>&1)
 check "77.1 email-cli-ro help: general help shown" "list\|show\|Usage" "$RO77_HELP"
 
 # 77.2: no command → help_general() (lines 311-313)
-RO77_NOCMD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" 2>&1 || true) )
+RO77_NOCMD=$(cli_run "$H_ALPHA" email-cli-ro 2>&1)
 check_not "77.2 email-cli-ro no-cmd: no crash" "Segmentation\|Abort" "$RO77_NOCMD"
 
 # 77.3: --account nonexistent → error (lines 329, 333-334)
-RO77_NOACCT=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --account nonexistent@test.local list 2>&1 || true) )
+RO77_NOACCT=$(cli_fail "$H_ALPHA" email-cli-ro --account nonexistent@test.local list 2>&1)
 check "77.3 email-cli-ro --account nonexistent: error" "not found\|Account\|Error" "$RO77_NOACCT"
 
 # 77.4: list --folder (no arg) → error (lines 380-381)
-RO77_NOFOLDER=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --folder 2>&1 || true) )
+RO77_NOFOLDER=$(cli_fail "$H_ALPHA" email-cli-ro list --folder 2>&1)
 check "77.4 email-cli-ro list --folder no-arg: error" "Error" "$RO77_NOFOLDER"
 
 # 77.5: list --limit (no arg) → error (lines 387-388)
-RO77_NOLIM=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --limit 2>&1 || true) )
+RO77_NOLIM=$(cli_fail "$H_ALPHA" email-cli-ro list --limit 2>&1)
 check "77.5 email-cli-ro list --limit no-arg: error" "Error" "$RO77_NOLIM"
 
 # 77.6: list --limit abc → non-numeric, error (lines 393-394)
-RO77_BADLIM=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --limit abc 2>&1 || true) )
+RO77_BADLIM=$(cli_fail "$H_ALPHA" email-cli-ro list --limit abc 2>&1)
 check "77.6 email-cli-ro list --limit abc: error" "Error" "$RO77_BADLIM"
 
 # 77.7: list --offset (no arg) → error (lines 400-402)
-RO77_NOOFF=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --offset 2>&1 || true) )
+RO77_NOOFF=$(cli_fail "$H_ALPHA" email-cli-ro list --offset 2>&1)
 check "77.7 email-cli-ro list --offset no-arg: error" "Error" "$RO77_NOOFF"
 
 # 77.8: list --offset 0 → invalid (lines 405-408)
-RO77_OFFZERO=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --offset 0 2>&1 || true) )
+RO77_OFFZERO=$(cli_fail "$H_ALPHA" email-cli-ro list --offset 0 2>&1)
 check "77.8 email-cli-ro list --offset 0: error" "Error" "$RO77_OFFZERO"
 
 # 77.9: list --offset 5 → valid, sets opts.offset (line 410)
-RO77_OFFOK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list --offset 5 2>&1 || true) )
+RO77_OFFOK=$(cli_run "$H_ALPHA" email-cli-ro list --offset 5 2>&1)
 check_not "77.9 email-cli-ro list --offset 5: no crash" "Segmentation\|Abort" "$RO77_OFFOK"
 
 # 77.10: show 0 → bad UID (line 432)
-RO77_BADUID=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" show 0 2>&1 || true) )
+RO77_BADUID=$(cli_fail "$H_ALPHA" email-cli-ro show 0 2>&1)
 check "77.10 email-cli-ro show 0: bad UID error" "UID\|Error\|integer" "$RO77_BADUID"
 
 # 77.11: list-folders --invalid → unknown option (line 445)
-RO77_BADFOLD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-folders --invalid 2>&1 || true) )
+RO77_BADFOLD=$(cli_fail "$H_ALPHA" email-cli-ro list-folders --invalid 2>&1)
 check "77.11 email-cli-ro list-folders --invalid: unknown option" "Unknown option" "$RO77_BADFOLD"
 
 # 77.12: list-attachments (no uid) → help (lines 456-457)
-RO77_NOUID=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-attachments 2>&1 || true) )
+RO77_NOUID=$(cli_fail "$H_ALPHA" email-cli-ro list-attachments 2>&1)
 check "77.12 email-cli-ro list-attachments no-uid: help" "list-attachments\|UID\|requires" "$RO77_NOUID"
 
 # 77.13: save-attachment 0 → bad UID (line 486)
-RO77_SAVEBAD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" save-attachment 0 myfile.txt 2>&1 || true) )
+RO77_SAVEBAD=$(cli_fail "$H_ALPHA" email-cli-ro save-attachment 0 myfile.txt 2>&1)
 check "77.13 email-cli-ro save-attachment 0: bad UID" "UID\|Error\|integer" "$RO77_SAVEBAD"
 
 # 77.14: mark-read → write-only blocked in ro mode (lines 528-536)
-RO77_MKRD=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" mark-read 1 2>&1 || true) )
+RO77_MKRD=$(cli_fail "$H_ALPHA" email-cli-ro mark-read 1 2>&1)
 check "77.14 email-cli-ro mark-read: blocked in ro mode" "not available\|read-only\|write" "$RO77_MKRD"
 
 # 77.15: totally unknown command → unknown command message (lines 539-541)
-RO77_UNK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" some-unknown-cmd 2>&1 || true) )
+RO77_UNK=$(cli_fail "$H_ALPHA" email-cli-ro some-unknown-cmd 2>&1)
 check "77.15 email-cli-ro some-unknown-cmd: unknown command" "Unknown command" "$RO77_UNK"
 
 # 77.16: list-attachments with bad UID "0" → main_ro.c line 461
-RO77_BADATA=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-attachments 0 2>&1 || true) )
+RO77_BADATA=$(cli_fail "$H_ALPHA" email-cli-ro list-attachments 0 2>&1)
 check "77.16 email-cli-ro list-attachments 0: bad UID error" "UID\|Error\|integer" "$RO77_BADATA"
 
 # 77.17: list-accounts with empty home → "No accounts configured" (lines 500-501)
 H_EMPTY77=$(mktemp -d "$WORK_DIR/ft77-XXXXXX")
-RO77_NOACCTS=$( (export HOME="$H_EMPTY77"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" list-accounts 2>&1 || true) )
+RO77_NOACCTS=$(cli_run "$H_EMPTY77" email-cli-ro list-accounts 2>&1)
 check "77.17 email-cli-ro list-accounts empty home: no accounts" "No accounts\|configured" "$RO77_NOACCTS"
 case "$H_EMPTY77" in "$WORK_DIR"/ft77-*) ;; *) echo "ERROR: unsafe path '$H_EMPTY77'" >&2; exit 1 ;; esac
 rm -rf "$WORK_DIR/ft77-${H_EMPTY77##*/ft77-}"
@@ -5161,86 +4888,70 @@ if phase_wanted 78; then
 echo "--- Phase 78: email-cli error and help edge paths ---"
 
 # 78.1: help mark-notjunk → help_mark_notjunk() (lines 469-470, 482)
-CLI78_HMN=$( (unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help mark-notjunk 2>&1 || true) )
+CLI78_HMN=$(cli_here email-cli help mark-notjunk 2>&1)
 check_not "78.1 email-cli help mark-notjunk: no crash" "Segmentation\|Abort" "$CLI78_HMN"
 check     "78.1 email-cli help mark-notjunk: content shown" "mark-notjunk\|ham\|junk" "$CLI78_HMN"
 
 # 78.2: help mark-starred → help_mark_starred() (lines 691-692)
-CLI78_HMS=$( (unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help mark-starred 2>&1 || true) )
+CLI78_HMS=$(cli_here email-cli help mark-starred 2>&1)
 check_not "78.2 email-cli help mark-starred: no crash" "Segmentation\|Abort" "$CLI78_HMS"
 check     "78.2 email-cli help mark-starred: content shown" "mark-starred\|star" "$CLI78_HMS"
 
 # 78.3: help with unknown topic → error message (lines 706-708)
-CLI78_HUNK=$( (unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help zzz-no-such-cmd 2>&1 || true) )
+CLI78_HUNK=$(cli_here_fail email-cli help zzz-no-such-cmd 2>&1)
 check "78.3 email-cli help unknown-topic: error shown" "Unknown command\|zzz-no-such-cmd" "$CLI78_HUNK"
 
 # 78.4: bare "email-cli help" (no topic) → help_general() lines 710-711
-CLI78_HBARE=$( (unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" help 2>&1 || true) )
+CLI78_HBARE=$(cli_here email-cli help 2>&1)
 check_not "78.4 email-cli help (bare): no crash" "Segmentation\|Abort" "$CLI78_HBARE"
 check     "78.4 email-cli help (bare): usage shown" "Usage\|list\|show" "$CLI78_HBARE"
 
 # 78.5: list-attachments with no UID → error (lines 882-883) — uses H_ALPHA config
-CLI78_LANU=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list-attachments 2>&1 || true) )
+CLI78_LANU=$(cli_fail "$H_ALPHA" email-cli list-attachments 2>&1)
 check "78.5 email-cli list-attachments no-uid: error" "requires a UID\|list-attachments" "$CLI78_LANU"
 
 # 78.6: show with bad UID "0" → parse error (line 858)
-CLI78_SH0=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" show 0 2>&1 || true) )
+CLI78_SH0=$(cli_fail "$H_ALPHA" email-cli show 0 2>&1)
 check "78.6 email-cli show 0: bad UID error" "UID\|Error\|integer\|invalid" "$CLI78_SH0"
 
 # 78.7: list-attachments with bad UID "0" → parse error (line 887)
-CLI78_LA0=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list-attachments 0 2>&1 || true) )
+CLI78_LA0=$(cli_fail "$H_ALPHA" email-cli list-attachments 0 2>&1)
 check "78.7 email-cli list-attachments 0: bad UID error" "UID\|Error\|integer\|invalid" "$CLI78_LA0"
 
 # 78.8: save-attachment with no UID → error (lines 906-908)
-CLI78_SANU=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" save-attachment 2>&1 || true) )
+CLI78_SANU=$(cli_fail "$H_ALPHA" email-cli save-attachment 2>&1)
 check "78.8 email-cli save-attachment no-uid: error" "requires a UID\|save-attachment" "$CLI78_SANU"
 
 # 78.9: save-attachment with bad UID "0" → parse error (line 912)
-CLI78_SA0=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" save-attachment 0 file.txt 2>&1 || true) )
+CLI78_SA0=$(cli_fail "$H_ALPHA" email-cli save-attachment 0 file.txt 2>&1)
 check "78.9 email-cli save-attachment 0 file.txt: bad UID error" "UID\|Error\|integer\|invalid" "$CLI78_SA0"
 
 # 78.10: list-folders --badopt → unknown option (line 871)
-CLI78_LFB=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" list-folders --badopt 2>&1 || true) )
+CLI78_LFB=$(cli_fail "$H_ALPHA" email-cli list-folders --badopt 2>&1)
 check "78.10 email-cli list-folders --badopt: unknown option" "Unknown option\|--badopt" "$CLI78_LFB"
 
 # 78.11: config with unknown subcommand → error (line 966)
-CLI78_CFG=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" config zzzbadsubcmd 2>&1 || true) )
+CLI78_CFG=$(cli_fail "$H_ALPHA" email-cli config zzzbadsubcmd 2>&1)
 check "78.11 email-cli config zzzbadsubcmd: unknown subcommand error" "Unknown config\|zzzbadsubcmd" "$CLI78_CFG"
 
 # 78.12: send --to (no value after flag) → error (line 978)
-CLI78_STO=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" send --to 2>&1 || true) )
+CLI78_STO=$(cli_fail "$H_ALPHA" email-cli send --to 2>&1)
 check "78.12 email-cli send --to (no value): error" "requires an address\|Error" "$CLI78_STO"
 
 # 78.13: send --subject (no value) → error (line 982)
-CLI78_SSU=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" send --subject 2>&1 || true) )
+CLI78_SSU=$(cli_fail "$H_ALPHA" email-cli send --subject 2>&1)
 check "78.13 email-cli send --subject (no value): error" "requires text\|Error" "$CLI78_SSU"
 
 # 78.14: send --body (no value) → error (line 986)
-CLI78_SBO=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" send --body 2>&1 || true) )
+CLI78_SBO=$(cli_fail "$H_ALPHA" email-cli send --body 2>&1)
 check "78.14 email-cli send --body (no value): error" "requires text\|Error" "$CLI78_SBO"
 
 # 78.15: send with unknown option → error (line 989)
-CLI78_SUNK=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" send --zzbadopt 2>&1 || true) )
+CLI78_SUNK=$(cli_fail "$H_ALPHA" email-cli send --zzbadopt 2>&1)
 check "78.15 email-cli send --zzbadopt: unknown option" "Unknown option\|--zzbadopt" "$CLI78_SUNK"
 
 # 78.16: send missing required fields → error (lines 993-994)
-CLI78_SMISS=$( (export HOME="$H_ALPHA"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" send --to test@example.com --subject hi 2>&1 || true) )
+CLI78_SMISS=$(cli_fail "$H_ALPHA" email-cli send --to test@example.com --subject hi 2>&1)
 check "78.16 email-cli send missing --body: required fields error" "required\|--body\|Error" "$CLI78_SMISS"
 
 fi
@@ -5275,46 +4986,46 @@ ATTACH_PDF=$(mktemp "$WORK_DIR/attach-file-XXXXXX.pdf")
 printf '%%PDF-1.4 stub\n' > "$ATTACH_PDF"
 
 # 79.1: send with --attach → succeeds (mock SMTP accepts)
-OUT79_1=$("$BIN_DIR/email-cli" -q send \
+OUT79_1=$(cli_here email-cli -q send \
     --to alice@example.com \
     --subject "Attach test" \
     --body "See attached" \
-    --attach "$ATTACH_TXT" 2>&1 || true)
+    --attach "$ATTACH_TXT" 2>&1)
 check "79.1 send --attach: success" "sent\|Sent\|queued" "$OUT79_1"
 
 # 79.2: send with multiple --attach flags
-OUT79_2=$("$BIN_DIR/email-cli" -q send \
+OUT79_2=$(cli_here email-cli -q send \
     --to alice@example.com \
     --subject "Multi-attach test" \
     --body "Two files" \
     --attach "$ATTACH_TXT" \
-    --attach "$ATTACH_PDF" 2>&1 || true)
+    --attach "$ATTACH_PDF" 2>&1)
 check "79.2 send --attach --attach: success" "sent\|Sent\|queued" "$OUT79_2"
 
 # 79.3: --attach with non-existent file → error
-OUT79_3=$("$BIN_DIR/email-cli" -q send \
+OUT79_3=$(cli_here_fail email-cli -q send \
     --to alice@example.com \
     --subject "Bad attach" \
     --body "body" \
-    --attach "$WORK_DIR/no-such-file-xyz-404.pdf" 2>&1 || true)
+    --attach "$WORK_DIR/no-such-file-xyz-404.pdf" 2>&1)
 check "79.3 send --attach non-existent: error" "not found\|No such file\|Error" "$OUT79_3"
 
 # 79.4: --attach with directory path → error
-OUT79_4=$("$BIN_DIR/email-cli" -q send \
+OUT79_4=$(cli_here_fail email-cli -q send \
     --to alice@example.com \
     --subject "Dir attach" \
     --body "body" \
-    --attach "$WORK_DIR/" 2>&1 || true)
+    --attach "$WORK_DIR/" 2>&1)
 check "79.4 send --attach directory: error" "Not a file\|directory\|Error" "$OUT79_4"
 
 # 79.5: --attach exceeding 25 MB limit → error
 BIGFILE=$(mktemp "$WORK_DIR/attach-big-XXXXXX.bin")
-dd if=/dev/zero of="$BIGFILE" bs=1M count=26 2>/dev/null
-OUT79_5=$("$BIN_DIR/email-cli" -q send \
+dd if=/dev/zero of="$BIGFILE" bs=1M count=26 status=none
+OUT79_5=$(cli_here_fail email-cli -q send \
     --to alice@example.com \
     --subject "Big attach" \
     --body "body" \
-    --attach "$BIGFILE" 2>&1 || true)
+    --attach "$BIGFILE" 2>&1)
 check "79.5 send --attach >25MB: size error" "too large\|exceeds\|25\|Error" "$OUT79_5"
 rm -f "$BIGFILE" "$ATTACH_TXT" "$ATTACH_PDF"
 export HOME="$H_ALPHA"
@@ -5338,14 +5049,14 @@ DMARC_PID=$!
 wait_listen DMARC_PORT
 make_home "$H_DMARC" "dmarc@example.com" "$DMARC_PORT"
 export HOME="$H_DMARC"
-OUT80_1=$(HOME="$H_DMARC" "$BIN_DIR/email-cli" list 2>&1 || true)
+OUT80_1=$(cli_run "$H_DMARC" email-cli list 2>&1)
 check "80.1 dmarc=pass: status shows v" "N----v" "$OUT80_1"
 
 # 80.2: second run from same HOME — DMARC_CHECKED cached, still shows 'v'
-OUT80_2=$(HOME="$H_DMARC" "$BIN_DIR/email-cli" list 2>&1 || true)
+OUT80_2=$(cli_run "$H_DMARC" email-cli list 2>&1)
 check "80.2 dmarc=pass cached: status still shows v" "N----v" "$OUT80_2"
 
-kill "$DMARC_PID" 2>/dev/null; wait "$DMARC_PID" 2>/dev/null || true
+stop_proc "$DMARC_PID"
 wait_closed DMARC_PORT
 
 # 80.3: dmarc=fail — status column shows 'x'
@@ -5357,9 +5068,9 @@ DMARC_PID=$!
 wait_listen DMARC_PORT
 make_home "$H_DMARC" "dmarc@example.com" "$DMARC_PORT"
 export HOME="$H_DMARC"
-OUT80_3=$(HOME="$H_DMARC" "$BIN_DIR/email-cli" list 2>&1 || true)
+OUT80_3=$(cli_run "$H_DMARC" email-cli list 2>&1)
 check "80.3 dmarc=fail: status shows x" "N----x" "$OUT80_3"
-kill "$DMARC_PID" 2>/dev/null; wait "$DMARC_PID" 2>/dev/null || true
+stop_proc "$DMARC_PID"
 wait_closed DMARC_PORT
 
 # 80.4: no Authentication-Results — last status char is '-'
@@ -5371,11 +5082,11 @@ DMARC_PID=$!
 wait_listen DMARC_PORT
 make_home "$H_DMARC" "dmarc@example.com" "$DMARC_PORT"
 export HOME="$H_DMARC"
-OUT80_4=$(HOME="$H_DMARC" "$BIN_DIR/email-cli" list 2>&1 || true)
+OUT80_4=$(cli_run "$H_DMARC" email-cli list 2>&1)
 check     "80.4 no DMARC: status shows N-----" "N-----" "$OUT80_4"
 check_not "80.4 no DMARC: no v in status"      "N----v" "$OUT80_4"
 check_not "80.4 no DMARC: no x in status"      "N----x" "$OUT80_4"
-kill "$DMARC_PID" 2>/dev/null; wait "$DMARC_PID" 2>/dev/null || true
+stop_proc "$DMARC_PID"
 
 export HOME="$H_ALPHA"
 
@@ -5407,7 +5118,7 @@ printf "0000000000000002\tSender2 <s2@fwd.test>\tUnreadOnlySubj\t2024-01-02 10:0
 printf "0000000000000003\tSender3 <s3@fwd.test>\tFwdSubjB\t2024-01-03 10:00\t32\n" \
     > "$H_FWD81/.local/share/email-cli/accounts/fwd81@test.local/manifests/INBOX.Sent.tsv"
 
-OUT81_1=$(HOME="$H_FWD81" "$BIN_DIR/email-cli" --batch list --folder __forwarded__ 2>&1 || true)
+OUT81_1=$(cli_run "$H_FWD81" email-cli --batch list --folder __forwarded__ 2>&1)
 check_not "81.1 forwarded folder: no crash"              "Segmentation\|Abort" "$OUT81_1"
 check     "81.2 forwarded folder: 2 forwarded messages"  "2 message"           "$OUT81_1"
 check     "81.3 forwarded folder: FwdSubjA shown"        "FwdSubjA"            "$OUT81_1"
@@ -5448,13 +5159,13 @@ printf "0000000000000001\tDupSend1 <d1@dup.test>\tDupSubj1\t2024-01-01 10:00\t2\
 printf "0000000000000003\tDupSend3 <d3@dup.test>\tDupSubj3\t2024-01-03 10:00\t2\n" \
     >> "$H_DUP82/.local/share/email-cli/accounts/dup82@test.local/manifests/INBOX.Sent.tsv"
 
-OUT82_1=$(HOME="$H_DUP82" "$BIN_DIR/email-cli" --batch list --folder __flagged__ 2>&1 || true)
+OUT82_1=$(cli_run "$H_DUP82" email-cli --batch list --folder __flagged__ 2>&1)
 check_not "82.1 dedup flagged: no crash"                  "Segmentation\|Abort" "$OUT82_1"
 check     "82.2 dedup flagged: 3 unique messages (not 4)" "3 message"           "$OUT82_1"
 check     "82.3 dedup flagged: DupSubj1 shown"            "DupSubj1"            "$OUT82_1"
 check     "82.4 dedup flagged: DupSubj2 shown"            "DupSubj2"            "$OUT82_1"
 check     "82.5 dedup flagged: DupSubj3 shown"            "DupSubj3"            "$OUT82_1"
-DUP82_CNT=$(echo "$OUT82_1" | grep -c "DupSubj1" || true)
+DUP82_CNT=$(echo "$OUT82_1" | grep -c "DupSubj1" || [ $? -eq 1 ])
 check     "82.6 dedup flagged: DupSubj1 appears only once" "^1$" "$DUP82_CNT"
 
 export HOME="$H_ALPHA"
@@ -5488,7 +5199,7 @@ SSL_NO_VERIFY=1
 TRASH_FOLDER=Trash
 CFG83
 
-OUT83_1=$(HOME="$H_TRASH83" "$BIN_DIR/email-cli" --batch list --folder Trash 2>&1 || true)
+OUT83_1=$(cli_run "$H_TRASH83" email-cli --batch list --folder Trash 2>&1)
 check_not "83.1 trash folder list: no crash"          "Segmentation\|Abort" "$OUT83_1"
 check_not "83.2 trash folder list: no connect error"  "Failed to connect"   "$OUT83_1"
 check     "83.3 trash folder list: messages listed"   "message"             "$OUT83_1"
@@ -5506,12 +5217,12 @@ SSL_NO_VERIFY=1
 TRASH_FOLDER=CustomTrash
 CFG83B
 
-OUT83_4=$(HOME="$H_TRASH83B" "$BIN_DIR/email-cli" --batch list --folder CustomTrash 2>&1 || true)
+OUT83_4=$(cli_run "$H_TRASH83B" email-cli --batch list --folder CustomTrash 2>&1)
 check_not "83.4 custom trash folder: no crash"         "Segmentation\|Abort" "$OUT83_4"
 check_not "83.5 custom trash folder: no connect error" "Failed to connect"   "$OUT83_4"
 check     "83.6 custom trash folder: messages listed"  "message"             "$OUT83_4"
 
-kill "$TRASH83_PID" 2>/dev/null; wait "$TRASH83_PID" 2>/dev/null || true
+stop_proc "$TRASH83_PID"
 
 export HOME="$H_ALPHA"
 
@@ -5545,8 +5256,7 @@ mkdir -p "$M84"
 } > "$M84/INBOX.tsv"
 printf "0000000000000003\tAlice <alice@shop.example>\tSentGamma\t2024-02-20 10:00\t0\n" > "$M84/INBOX.Sent.tsv"
 
-f84() { (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-         "$BIN_DIR/email-cli-ro" --batch list --all "$@" 2>&1 || true); }
+f84() { cli_run "$H_F84" email-cli-ro --batch list --all "$@" 2>&1; }
 
 # --from: case-insensitive substring on the From field
 OUT84_1=$(f84 --from alice)
@@ -5569,8 +5279,7 @@ check     "84.8 combined filters match"           "OrderAlpha"  "$OUT84_5"
 check_not "84.9 combined filters exclude"         "OrderBeta"   "$OUT84_5"
 
 # Invalid date is rejected, not silently ignored
-OUT84_6=$( (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --since 2024/01/01 2>&1 || true) )
+OUT84_6=$(cli_fail "$H_F84" email-cli-ro --batch list --since 2024/01/01 2>&1)
 check     "84.10 invalid --since rejected"        "YYYY-MM-DD"  "$OUT84_6"
 
 # __all__ spans folders; a plain listing does not
@@ -5586,49 +5295,46 @@ check     "84.14 json: opens an array"            "^\["        "$OUT84_9"
 check     "84.15 json: has uid field"             "\"uid\""     "$OUT84_9"
 check     "84.16 json: has boolean unread"        "\"unread\": \(true\|false\)" "$OUT84_9"
 check_not "84.17 json: no count line on stdout"   "message(s) in" "$OUT84_9"
-JSON_OK=$(printf '%s' "$OUT84_9" | python3 -c "
+JSON_OK=$(printf '%s' "$OUT84_9" | python3 -I -c "
 import json,sys
 try:
     d = json.load(sys.stdin)
     print('PARSED', len(d))
 except Exception as e:
     print('BROKEN', e)
-" 2>/dev/null || echo "BROKEN")
+" || echo "BROKEN")
 check     "84.18 json: stdout parses as JSON"     "PARSED 2"    "$JSON_OK"
 
 # --json with no matches is still a valid empty array
 OUT84_10=$(f84 --json --from zzznomatch)
-JSON_EMPTY=$(printf '%s' "$OUT84_10" | python3 -c "
+JSON_EMPTY=$(printf '%s' "$OUT84_10" | python3 -I -c "
 import json,sys
 try:
     print('EMPTY' if json.load(sys.stdin) == [] else 'NONEMPTY')
 except Exception:
     print('BROKEN')
-" 2>/dev/null || echo "BROKEN")
+" || echo "BROKEN")
 check     "84.19 json: empty result is []"        "EMPTY"       "$JSON_EMPTY"
 
 # --json for an uncached folder: still valid JSON, advice on stderr
-OUT84_11=$( (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --all --json --folder INBOX.Missing 2>/dev/null || true) )
-JSON_MISS=$(printf '%s' "$OUT84_11" | python3 -c "
+OUT84_11=$(cli_run "$H_F84" email-cli-ro --batch list --all --json --folder INBOX.Missing 2>&97)
+JSON_MISS=$(printf '%s' "$OUT84_11" | python3 -I -c "
 import json,sys
 try:
     print('EMPTY' if json.load(sys.stdin) == [] else 'NONEMPTY')
 except Exception:
     print('BROKEN')
-" 2>/dev/null || echo "BROKEN")
+" || echo "BROKEN")
 check     "84.20 json: uncached folder yields []" "EMPTY"       "$JSON_MISS"
-OUT84_12=$( (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --all --json --folder INBOX.Missing 2>&1 >/dev/null || true) )
+OUT84_12=$( cli_run "$H_F84" email-cli-ro --batch list --all --json --folder INBOX.Missing 2>&1 >/dev/null )
 check     "84.21 json: advice goes to stderr"     "No cached data" "$OUT84_12"
 
 # The same options exist on the read-write binary
-OUT84_13=$( (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch list --all --from alice 2>&1 || true) )
+OUT84_13=$(cli_run "$H_F84" email-cli --batch list --all --from alice 2>&1)
 check     "84.22 email-cli has the same filters"  "OrderAlpha"  "$OUT84_13"
 
 # Help documents them
-OUT84_14=$( "$BIN_DIR/email-cli-ro" help list 2>&1 || true )
+OUT84_14=$(cli_here email-cli-ro help list 2>&1)
 check     "84.23 help documents --from"           "\-\-from"    "$OUT84_14"
 check     "84.24 help documents --json"           "\-\-json"    "$OUT84_14"
 check     "84.25 help documents __all__"          "__all__"     "$OUT84_14"
@@ -5653,30 +5359,26 @@ printf "0000000000000010\tSender One <one@x.test>\tSubjectOne\t2024-01-01 10:00\
 printf "0000000000000020\tSender Two <two@x.test>\tSubjectTwo\t2024-01-02 10:00\t1\n" \
     > "$H_F84B/.local/share/email-cli/accounts/second@test.local/manifests/INBOX.tsv"
 
-OUT84_15=$( (export HOME="$H_F84B"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --all --all-accounts 2>&1 || true) )
+OUT84_15=$(cli_run "$H_F84B" email-cli-ro --batch list --all --all-accounts 2>&1)
 check "84.26 --all-accounts lists first account"  "SubjectOne"        "$OUT84_15"
 check "84.27 --all-accounts lists second account" "SubjectTwo"        "$OUT84_15"
 check "84.28 --all-accounts prints headings"      "=== first@test.local ===" "$OUT84_15"
 
 # Without the flag, several accounts are ambiguous and the command refuses
-OUT84_16=$( (export HOME="$H_F84B"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --all 2>&1 || true) )
+OUT84_16=$(cli_fail "$H_F84B" email-cli-ro --batch list --all 2>&1)
 check "84.29 without the flag multiple accounts error" "Multiple accounts" "$OUT84_16"
 
 # --all-accounts with --json is refused rather than emitting several documents
-OUT84_17=$( (export HOME="$H_F84B"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --all --all-accounts --json 2>&1 || true) )
+OUT84_17=$(cli_fail "$H_F84B" email-cli-ro --batch list --all --all-accounts --json 2>&1)
 check "84.30 --all-accounts + --json refused"     "cannot be combined" "$OUT84_17"
 check "84.31 refusal suggests a shell loop"       "list-accounts"      "$OUT84_17"
 
-OUT84_18=$( "$BIN_DIR/email-cli-ro" help list 2>&1 || true )
+OUT84_18=$(cli_here email-cli-ro help list 2>&1)
 check "84.32 help documents --all-accounts"       "\-\-all-accounts"  "$OUT84_18"
 
 # The same options through email-cli itself (the shared read code, the
 # read-write binary): a mutation of one front end must not go unnoticed.
-f84rw() { (export HOME="$H_F84"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-           "$BIN_DIR/email-cli" --batch list --all "$@" 2>&1 || true); }
+f84rw() { cli_run "$H_F84" email-cli --batch list --all "$@" 2>&1; }
 OUTRW=$(f84rw --from alice)
 check     "84.33 email-cli --from matches sender"          "OrderAlpha" "$OUTRW"
 check_not "84.34 email-cli --from excludes other senders"  "OrderBeta"  "$OUTRW"
@@ -5688,7 +5390,7 @@ check     "84.37 email-cli --before keeps earlier mail"    "OrderAlpha" "$OUTRW"
 check_not "84.38 email-cli --before excludes the bound day" "OrderBeta" "$OUTRW"
 OUTRW=$(f84rw --json)
 check_not "84.39 email-cli --json: no count line on stdout" "message(s) in" "$OUTRW"
-JSON_RW=$(printf '%s' "$OUTRW" | python3 -c "
+JSON_RW=$(printf '%s' "$OUTRW" | python3 -I -c "
 import json,sys
 try:
     d = json.load(sys.stdin)
@@ -5697,8 +5399,7 @@ except Exception as e:
     print('BROKEN', e)
 " || echo "BROKEN")
 check     "84.40 email-cli --json parses with the uid field" "PARSED 2 True" "$JSON_RW"
-OUTRW=$( (export HOME="$H_F84B"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" --batch list --all --all-accounts 2>&1 || true) )
+OUTRW=$(cli_run "$H_F84B" email-cli --batch list --all --all-accounts 2>&1)
 check     "84.41 email-cli --all-accounts lists first account"  "SubjectOne" "$OUTRW"
 check     "84.42 email-cli --all-accounts lists second account" "SubjectTwo" "$OUTRW"
 check     "84.43 email-cli --all-accounts prints headings" "=== second@test.local ===" "$OUTRW"
@@ -5741,8 +5442,7 @@ printf 'From: shop@x.hu\r\nSubject: Szallitas\r\nDate: Mon, 2 Jan 2024 10:00:00 
   printf "0000000000000838\tshop@x.hu\tSzallitas\t2024-01-02 10:00\t0\n"
 } > "$D85/manifests/vasarlas.tsv"
 
-f85() { (export HOME="$H_F85"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-         "$BIN_DIR/email-cli-ro" --batch "$@" 2>&1 || true); }
+f85() { cli_run "$H_F85" email-cli-ro --batch "$@" 2>&1; }
 
 # ASCII inside a latin-2 message was always findable — the regression guard.
 OUT85_1=$(f85 list --folder "__search__:3:Computherm")
@@ -5750,8 +5450,7 @@ check "85.1 body search finds ASCII in latin-2 mail"   "Megrendeles" "$OUT85_1"
 
 # The real defect: an accented word stored in iso-8859-2 must match a UTF-8
 # query, which only works if the search decodes like `show` does.
-OUT85_3=$( (export HOME="$H_F85"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli-ro" --batch list --folder "__search__:3:mágneses" 2>&1 || true) )
+OUT85_3=$(cli_run "$H_F85" email-cli-ro --batch list --folder "__search__:3:mágneses" 2>&1)
 check "85.2 body search matches accented latin-2 text" "Megrendeles" "$OUT85_3"
 
 # base64 bodies are opaque without transfer-decoding
@@ -5768,11 +5467,11 @@ check "85.4b show locates the folder itself"          "Megrendeles" "$OUT85_6"
 check "85.5 show decodes the latin-2 body"            "mágneses"    "$OUT85_6"
 
 # General help must advertise the search, filters and JSON
-OUT85_7=$( "$BIN_DIR/email-cli-ro" --help 2>&1 || true )
+OUT85_7=$(cli_here email-cli-ro --help 2>&1)
 check "85.6 general help mentions search"   "__search__"      "$OUT85_7"
 check "85.7 general help mentions --json"   "\-\-json"        "$OUT85_7"
 check "85.8 general help mentions --from"   "\-\-from"        "$OUT85_7"
-OUT85_8=$( "$BIN_DIR/email-cli" help send 2>&1 || true )
+OUT85_8=$(cli_here email-cli help send 2>&1)
 check "85.9 send help documents --attach"   "\-\-attach"      "$OUT85_8"
 
 export HOME="$H_ALPHA"
@@ -5813,15 +5512,14 @@ cp "$D86/manifests/Inbox.tsv" "$D86/manifests/INBOX.tsv"
 printf "0000000000000837\tshop@x.hu\tOrderCopy\t2024-01-01 10:00\t0\n" > "$D86/manifests/vasarlas.tsv"
 printf "0000000000000839\tz@x.hu\tTrashOnly\t2024-01-01 10:00\t0\n"    > "$D86/manifests/Trash.tsv"
 
-f86() { (export HOME="$H_F86"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-         "$BIN_DIR/email-cli-ro" --batch "$@" 2>&1 || true); }
+f86() { cli_run "$H_F86" email-cli-ro --batch "$@" 2>&1; }
 f86rc() { (export HOME="$H_F86"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-           "$BIN_DIR/email-cli-ro" --batch "$@" >/dev/null 2>&1; echo $?); }
+           "$IDLE" "$BIN_DIR/email-cli-ro" --batch "$@" >/dev/null 2>&1; echo $?); }
 
 # The regression this phase exists for: "show" used to pick one folder
 # silently, so the user read a DIFFERENT message than the one searched for.
 # With no copy in the configured folder there is nothing to fall back on.
-OUT86_1=$(f86 show 837)
+OUT86_1=$(CLI_WANT=fail f86 show 837)
 check     "86.1 ambiguous show reports the conflict"  "exists in"   "$OUT86_1"
 check     "86.2 ambiguity names the vasarlas copy"    "vasarlas"    "$OUT86_1"
 check     "86.3 ambiguity names the inbox copy"       "INBOX"       "$OUT86_1"
@@ -5843,7 +5541,7 @@ OUT86_3=$(f86 show 839)
 check     "86.10 unique UID still resolves itself"    "TrashOnly"   "$OUT86_3"
 
 # --folder __all__ must not silently fall back to one folder either.
-check     "86.11 __all__ show reports the conflict"   "exists in"   "$(f86 show 837 --folder __all__)"
+check     "86.11 __all__ show reports the conflict"   "exists in"   "$(CLI_WANT=fail f86 show 837 --folder __all__)"
 
 # The workflow fix: cross-folder listings name the folder of every row, so the
 # user can pass it straight back to "show".
@@ -5866,8 +5564,7 @@ check     "86.17 the other copies are still reported"   "vasarlas"  "$OUT86_6"
 check     "86.18 it warns rather than fails"            "Warning"   "$OUT86_6"
 check     "86.19 preferred show succeeds"               "0"         "$(f86rc show 837)"
 # stdout alone (stderr dropped) must carry the message and no diagnostics.
-OUT86_7=$( (export HOME="$H_F86"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-            "$BIN_DIR/email-cli-ro" --batch show 837 2>/dev/null || true) )
+OUT86_7=$(cli_run "$H_F86" email-cli-ro --batch show 837 2>&97)
 check     "86.20 stdout holds the message"              "InboxCopy" "$OUT86_7"
 check_not "86.21 stdout free of the warning"            "Warning"   "$OUT86_7"
 
@@ -5916,11 +5613,11 @@ f87env() {
     export GMAIL_TEST_TOKEN=testtoken
     export GMAIL_API_BASE_URL="http://localhost:$GMAIL_PORT_C/gmail/v1/users/me"
 }
-f87() { (f87env; "$BIN_DIR/email-cli-ro" --batch "$@" 2>&1 || true); }
-f87out() { (f87env; "$BIN_DIR/email-cli-ro" --batch "$@" 2>/dev/null || true); }
-f87rc() { (f87env; "$BIN_DIR/email-cli-ro" --batch "$@" >/dev/null 2>&1; echo $?); }
+f87() { (f87env; cli_here email-cli-ro --batch "$@" 2>&1); }
+f87out() { (f87env; cli_here email-cli-ro --batch "$@" 2>&97); }
+f87rc() { (f87env; CLI_WANT=any cli_here email-cli-ro --batch "$@" >/dev/null; cli_rc); }
 
-OUT87_SYNC=$( (f87env; "$BIN_DIR/email-sync" --account cron@gmail.com 2>&1 || true) )
+OUT87_SYNC=$( (f87env; cli_here email-sync --account cron@gmail.com 2>&1) )
 check "87.1 gmail sync completes"                "30 of 30 downloaded" "$OUT87_SYNC"
 check "87.2 sync builds label indexes"           "Label indexes rebuilt" "$OUT87_SYNC"
 
@@ -6015,7 +5712,7 @@ CONFIG
 f88() {
     local sub="$1" lines="$2"
     (export HOME="$H_F88"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     printf '%b' "$lines" | "$BIN_DIR/email-cli" config "$sub" 2>&1
+     printf '%b' "$lines" | "$IDLE" "$BIN_DIR/email-cli" config "$sub" 2>&1
      echo "exit-code=$?")
 }
 
@@ -6106,13 +5803,13 @@ f89() {
     local home="$1" sub="$2" lines="$3"
     (export HOME="$home"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_NO_CLIENT_ID=1
-     printf '%b' "$lines" | "$BIN_DIR/email-cli" config "$sub" 2>&1
+     printf '%b' "$lines" | "$IDLE" "$BIN_DIR/email-cli" config "$sub" 2>&1
      echo "exit-code=$?")
 }
 
 # The two subcommands must be discoverable, or they are no repair path at all.
 OUT89_HELP=$( (export HOME="$H_F89"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-cli" config --help 2>&1; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" config --help 2>&1; echo "exit-code=$?") )
 check "89.1 help lists 'password'"  "password  Change nothing but the password" "$OUT89_HELP"
 check "89.2 help lists 'reauth'"    "reauth    Renew a Gmail account"           "$OUT89_HELP"
 
@@ -6214,7 +5911,7 @@ f90() {
     local home="$1" sub="$2" lines="$3"
     (export HOME="$home"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_NO_CLIENT_ID=1
-     printf '%b' "$lines" | "$BIN_DIR/email-cli" config "$sub" 2>&1
+     printf '%b' "$lines" | "$IDLE" "$BIN_DIR/email-cli" config "$sub" 2>&1
      echo "exit-code=$?")
 }
 
@@ -6328,7 +6025,7 @@ CONFIG
 f91() {
     local sub="$1" lines="$2"
     (export HOME="$H_F91"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     printf '%b' "$lines" | "$BIN_DIR/email-cli" config "$sub" 2>&1
+     printf '%b' "$lines" | "$IDLE" "$BIN_DIR/email-cli" config "$sub" 2>&1
      echo "exit-code=$?")
 }
 
@@ -6353,7 +6050,7 @@ check_not "91.8 and nothing is rejected" "rejected the login"        "$OUT91_GOO
 sed -i 's/^EMAIL_PASS=.*/EMAIL_PASS=stale-again/' \
     "$H_F91/.config/email-cli/accounts/f91@test.local/config.ini"
 OUT91_SYNC=$( (export HOME="$H_F91"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-sync" 2>&1; echo "exit-code=$?") )
 check "91.9 sync names the rejection"  "rejected the login" "$OUT91_SYNC"
 check "91.10 sync names the repair"    "config password"    "$OUT91_SYNC"
 check "91.11 sync fails"               "exit-code=1"        "$OUT91_SYNC"
@@ -6379,7 +6076,7 @@ check "92.5 description says when not to" "Do not use for" "$(echo "$SKILL92_TEX
 check "92.6 the read-only variant is named" "email-cli-ro" "$SKILL92_TEXT"
 
 # Every command the binary advertises is in the skill ...
-HELP92=$("$BIN_DIR/email-cli" --help 2>&1)
+HELP92=$("$IDLE" "$BIN_DIR/email-cli" --help 2>&1)
 CMDS92=$(echo "$HELP92" | sed -n '/^Reading:/,/^Help:/p' \
          | grep -E '^  [a-z][a-z-]+ ' | awk '{print $1}' | sort -u)
 check "92.7 the help lists commands to compare" "^list$" "$CMDS92"
@@ -6388,7 +6085,7 @@ for c in $CMDS92; do
     check "92.8 skill mentions '$c'" "$c" "$SKILL92_TEXT"
 done
 # ... and every read-only command the skill lists is accepted by email-cli-ro.
-RO92=$("$BIN_DIR/email-cli-ro" --help 2>&1)
+RO92=$("$IDLE" "$BIN_DIR/email-cli-ro" --help 2>&1)
 for c in list show list-folders list-labels list-attachments save-attachment list-accounts; do
     check "92.9 email-cli-ro has '$c'" "^  $c" "$RO92"
 done
@@ -6546,7 +6243,7 @@ run_gr98_sync() {
      export HOME="$H_GR98"
      export GMAIL_TEST_TOKEN=testtoken98
      export GMAIL_API_BASE_URL="http://localhost:$GR98_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-sync" "$@" 2>&1 && echo "exit-code=0" || echo "exit-code=$?")
+     "$IDLE" "$BIN_DIR/email-sync" "$@" 2>&1 && echo "exit-code=0" || echo "exit-code=$?")
 }
 
 count_gr98() { awk -v pat="$1" '$0 ~ pat { n++ } END { print n + 0 }' "$GR98_LOG"; }
@@ -6572,7 +6269,7 @@ GR98_DRYOUT=$( (export XDG_CONFIG_HOME="$H_GR98/config"
      export HOME="$H_GR98"
      export GMAIL_TEST_TOKEN=testtoken98
      export GMAIL_API_BASE_URL="http://localhost:$GR98_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" rules apply --dry-run 2>&1 && echo "exit-code=0" || echo "exit-code=$?") )
+     "$IDLE" "$BIN_DIR/email-cli" rules apply --dry-run 2>&1 && echo "exit-code=0" || echo "exit-code=$?") )
 check "98.1 dry-run: exit status 0" "exit-code=0" "$GR98_DRYOUT"
 check "98.2 dry-run sends no label change to Google" "^0$" "$(count_gr98 MODIFY)"
 
@@ -6737,9 +6434,9 @@ done
 # patterns are assembled so that this file does not match itself.
 T100="/t""mp"
 SRC100=$(grep -rIl -e "$T100" tests/unit tests/pty tests/integration tests/common \
-    tests/functional/mock_imap_server.c tests/functional/mock_gmail_api_server.c || true)
+    tests/functional/mock_imap_server.c tests/functional/mock_gmail_api_server.c || [ $? -eq 1 ])
 check_empty "100.6 no test source uses $T100" "$SRC100"
-FIXED100=$(grep -rIn -E 'MOCK_[A-Z]+_PORT=[0-9]+|MOCK_[A-Z]+_PORT", *"[0-9]+' tests || true)
+FIXED100=$(grep -rIn -E 'MOCK_[A-Z]+_PORT=[0-9]+|MOCK_[A-Z]+_PORT", *"[0-9]+' tests || [ $? -eq 1 ])
 check_empty "100.7 no mock is started on a literal port" "$FIXED100"
 fi
 
@@ -6822,7 +6519,7 @@ f113() {
      export GMAIL_TEST_TOKEN_URL="http://127.0.0.1:$GMAIL113_PORT/token"
      export GMAIL_TEST_TOKEN=f113access
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL113_PORT/gmail/v1/users/me"
-     printf '%b' "$input" | "$BIN_DIR/email-cli" config reauth "$@" 2>&1
+     printf '%b' "$input" | "$IDLE" "$BIN_DIR/email-cli" config reauth "$@" 2>&1
      echo "exit-code=$?")
 }
 
@@ -6862,7 +6559,7 @@ check "113.18 import: the stored token is unchanged" "GMAIL_REFRESH_TOKEN=import
 # a token Google refuses is not taken over, and the old one stays
 OUT113=$( (export HOME="$H_F113"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME GMAIL_TEST_TOKEN
     export GMAIL_TEST_TOKEN_URL="http://127.0.0.1:$GMAIL113_PORT/token"
-    printf 'refused-token-abc\n' | "$BIN_DIR/email-cli" config reauth --import-token 2>&1
+    printf 'refused-token-abc\n' | "$IDLE" "$BIN_DIR/email-cli" config reauth --import-token 2>&1
     echo "exit-code=$?") )
 check "113.29 import: a refused token is not accepted" "The token was not accepted"  "$OUT113"
 check "113.30 import: and the command fails"     "exit-code=1"                       "$OUT113"
@@ -6880,7 +6577,7 @@ F113_OUT="$H_F113/loopback.out"
  export GMAIL_TEST_TOKEN_URL="http://127.0.0.1:$GMAIL113_PORT/token"
  export GMAIL_TEST_TOKEN=f113access
  export GMAIL_API_BASE_URL="http://localhost:$GMAIL113_PORT/gmail/v1/users/me"
- "$BIN_DIR/email-cli" config reauth --no-browser </dev/null >"$F113_OUT" 2>&1) &
+ "$IDLE" "$BIN_DIR/email-cli" config reauth --no-browser </dev/null >"$F113_OUT" 2>&1) &
 F113_PID=$!
 wait_for 10 grep -q "Waiting for authorization" "$F113_OUT" ||
     echo "  [113] no prompt in 10 s; the program printed: $(cat "$F113_OUT")" >&2
@@ -6944,7 +6641,7 @@ F113_OUT="$H_F113/browser.out"
  export GMAIL_TEST_TOKEN_URL="http://127.0.0.1:$GMAIL113_PORT/token"
  export GMAIL_TEST_TOKEN=f113access
  export GMAIL_API_BASE_URL="http://localhost:$GMAIL113_PORT/gmail/v1/users/me"
- "$BIN_DIR/email-cli" config reauth </dev/null >"$F113_OUT" 2>&1) &
+ "$IDLE" "$BIN_DIR/email-cli" config reauth </dev/null >"$F113_OUT" 2>&1) &
 F113_PID=$!
 wait_for 10 test -e "$H_F113/bin/browser-started" ||
     echo "  [113] the browser was not started in 10 s; the program printed: $(cat "$F113_OUT")" >&2
@@ -7004,7 +6701,7 @@ echo "attachment" > "$F114_TXT"
 # f114 <args...>: email-tui with a terminal type and the exit code appended
 f114() {
     (export HOME="$H_F114" TERM=xterm; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-tui" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-tui" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 
@@ -7042,7 +6739,7 @@ sed "s|smtps://localhost:$SMTP114_PORT|smtps://localhost:$DEAD_PORT|" \
     > "$H_F114D/.config/email-cli/accounts/testuser/config.ini"
 chmod 0600 "$H_F114D/.config/email-cli/accounts/testuser/config.ini"
 OUT114=$( (export HOME="$H_F114D" TERM=xterm; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-tui" send --to alice@example.com --subject s --body b </dev/null 2>&1
+    "$IDLE" "$BIN_DIR/email-tui" send --to alice@example.com --subject s --body b </dev/null 2>&1
     echo "exit-code=$?") )
 check "114.10 a send that fails says so"         "Error: Send failed."              "$OUT114"
 check "114.11 with the reason"                   "Error: send:"                     "$OUT114"
@@ -7055,12 +6752,12 @@ case "$H_F114W" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: 
 rm -rf "./build/tests/functional/work-$$/homes/f114w-$$"
 mkdir -p "$H_F114W"
 OUT114=$( (export HOME="$H_F114W" TERM=xterm; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-tui" send --to a@example.com </dev/null 2>&1; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-tui" send --to a@example.com </dev/null 2>&1; echo "exit-code=$?") )
 check "114.13 first run without answers is abandoned" "Configuration aborted. Exiting." "$OUT114"
 check "114.14 and exits non-zero"                "exit-code=1"                      "$OUT114"
 OUT114=$( (export HOME="$H_F114W" TERM=xterm; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
     printf '1\nimaps://localhost:%s\n\nwiz@example.com\nsecret\nINBOX\n' "$IMAP114_PORT" \
-        | "$BIN_DIR/email-tui" send --to a@example.com 2>&1; echo "exit-code=$?") )
+        | "$IDLE" "$BIN_DIR/email-tui" send --to a@example.com 2>&1; echo "exit-code=$?") )
 check "114.15 first run with answers saves the account" "Configuration saved."      "$OUT114"
 check "114.16 and the account file exists" "wiz@example.com" \
       "$(cat "$H_F114W"/.config/email-cli/accounts/*/config.ini)"
@@ -7113,7 +6810,7 @@ mk116_home "$H116E"
 c116() {
     local home="$1"; shift
     (export HOME="$home"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-cli" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-cli" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 
@@ -7221,7 +6918,7 @@ rm -rf "$H116W/.config/email-cli/settings.ini" "$H116W/.config"
 mkdir -p "$H116W"
 OUT=$( (export HOME="$H116W"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
     printf '1\nimaps://localhost:%s\n\nwiz116@example.org\nsecret\nINBOX\n' "$IMAP116_PORT" \
-        | "$BIN_DIR/email-cli" list 2>&1; echo "exit-code=$?") )
+        | "$IDLE" "$BIN_DIR/email-cli" list 2>&1; echo "exit-code=$?") )
 check "116.41 first run saves the account"       "Configuration saved."               "$OUT"
 check "116.42 and tries it"                      "Checking the connection"            "$OUT"
 
@@ -7230,7 +6927,7 @@ H116L="./build/tests/functional/work-$$/homes/f116l-$$"
 mk116_home "$H116L" testuser
 printf 'x' > "$H116L/not-a-dir"
 OUT=$( (export HOME="$H116L" XDG_CACHE_HOME="$H116L/not-a-dir"; unset XDG_DATA_HOME XDG_CONFIG_HOME
-    "$BIN_DIR/email-cli" --debug list-accounts </dev/null 2>&1; echo "exit-code=$?") )
+    "$IDLE" "$BIN_DIR/email-cli" --debug list-accounts </dev/null 2>&1; echo "exit-code=$?") )
 check "116.43 an unusable log directory is a warning" "Could not create log directory" "$OUT"
 check "116.44 and the logger says so, too"       "Logging system failed to initialize" "$OUT"
 check "116.45 the command still runs"            "testuser"                           "$OUT"
@@ -7254,11 +6951,11 @@ FAKE
 chmod +x "$H116C/bin/crontab"
 s116() {
     (export HOME="$H116C" PATH="$H116C/bin:$PATH"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-sync" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-sync" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 OUT=$( (export HOME="$H116E"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$BIN_DIR/email-sync" cron setup </dev/null 2>&1; echo "exit-code=$?") )
+        "$IDLE" "$BIN_DIR/email-sync" cron setup </dev/null 2>&1; echo "exit-code=$?") )
 check "116.47 cron setup without an account"     "No configuration found"             "$OUT"
 check "116.48 fails"                             "exit-code=1"                        "$OUT"
 OUT=$(s116 cron setup)
@@ -7294,7 +6991,7 @@ condition="AND (from,contains,newsletter@)"
 TBFILTER
 ir116() {
     (export HOME="$H116T"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-     "$BIN_DIR/email-import-rules" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-import-rules" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 OUT=$(ir116 --account ir116@example.org --dry-run)
@@ -7320,7 +7017,7 @@ check "116.68 an unknown option"                 "Unknown option '--bogus'"     
 OUT=$(ir116 --version)
 check "116.69 --version"                         "email-import-rules "                "$OUT"
 OUT=$( (export HOME="$H116E"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$BIN_DIR/email-import-rules" </dev/null 2>&1; echo "exit-code=$?") )
+        "$IDLE" "$BIN_DIR/email-import-rules" </dev/null 2>&1; echo "exit-code=$?") )
 check "116.70 no profile at all"                 "No Thunderbird profile found"       "$OUT"
 OUT=$(ir116)
 check "116.71 all accounts at once"              "Thunderbird profile: "              "$OUT"
@@ -7497,7 +7194,7 @@ w124() {
     (export HOME="$H124"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_TOKEN=testtoken
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL124_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" "$acc" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-cli" "$acc" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 IM=w124@example.org
@@ -7559,7 +7256,7 @@ check "124.35 Gmail move exits 0"                               "exit-code=0" "$
 check "124.36 Gmail move adds the target label"                 'addLabelIds":\["Work"\]' "$(glog)"
 check "124.37 Gmail move removes the source label"              'removeLabelIds":\["INBOX"\]' "$(glog)"
 OUT=$( (export HOME="$H124"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-        "$BIN_DIR/email-cli-ro" "$GM" move 1 Work </dev/null 2>&1
+        "$IDLE" "$BIN_DIR/email-cli-ro" "$GM" move 1 Work </dev/null 2>&1
         echo "exit-code=$?") )
 check "124.38 email-cli-ro refuses move"                        "not available in read-only" "$OUT"
 OUT=$(w124 $IM help move)
@@ -7651,9 +7348,9 @@ OUT=$(w132 email-cli-ro $IM trash 1)
 check "132.17 email-cli-ro refuses trash"                      "not available in read-only mode" "$OUT"
 OUT=$(w132 email-cli-ro $IM archive 1)
 check "132.18 email-cli-ro refuses archive"                    "not available in read-only mode" "$OUT"
-OUT=$("$BIN_DIR/email-cli" trash --help 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" trash --help 2>&1)
 check "132.19 trash --help describes both commands"            "archive <uid>" "$OUT"
-OUT=$("$BIN_DIR/email-cli" help archive 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" help archive 2>&1)
 check "132.20 help archive shows the page"                     "ARCHIVE_FOLDER" "$OUT"
 kill "$IMAP132_PID" "$GMAIL132_PID"
 
@@ -7732,7 +7429,7 @@ OUT=$(w133 email-cli reply 1 2)
 check "133.19 reply with two UIDs"                  "Unknown option" "$OUT"
 OUT=$(w133 email-cli-ro reply 1)
 check "133.20 email-cli-ro refuses reply"           "not available in read-only mode" "$OUT"
-OUT=$("$BIN_DIR/email-cli" help reply 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" help reply 2>&1)
 check "133.21 help reply shows the page"            "reply <uid> \[--all\]" "$OUT"
 MF133=$(find "$H133" -name INBOX.tsv | head -1)
 ans133() { awk -F'\t' -v u="$1" '$1==u {print int($NF/16)%2}' "$MF133"; }
@@ -7754,21 +7451,21 @@ H137="$PROJECT_ROOT/build/functional-137-home"
 mkdir -p "$H137"
 h137() { ( export HOME="$H137"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
            "$@" </dev/null 2>&1; echo "exit-code=$?" ); }
-OUT=$(h137 "$BIN_DIR/email-cli" help migrate-credentials)
+OUT=$(h137 "$IDLE" "$BIN_DIR/email-cli" help migrate-credentials)
 check "137.1 help migrate-credentials shows the usage"   "Usage: email-cli migrate-credentials" "$OUT"
 check "137.2 help migrate-credentials exits 0"           "exit-code=0" "$OUT"
-OUT2=$(h137 "$BIN_DIR/email-cli" migrate-credentials --help)
+OUT2=$(h137 "$IDLE" "$BIN_DIR/email-cli" migrate-credentials --help)
 [ "$OUT" = "$OUT2" ] && SAME137=same || SAME137=differs
 check "137.3 migrate-credentials --help equals the help page" "^same$" "$SAME137"
-OUT=$(h137 "$BIN_DIR/email-cli" help help)
+OUT=$(h137 "$IDLE" "$BIN_DIR/email-cli" help help)
 check "137.4 help help shows the usage"                  "Usage: email-cli help" "$OUT"
 check "137.5 help help exits 0"                          "exit-code=0" "$OUT"
-OUT2=$(h137 "$BIN_DIR/email-cli" help --help)
+OUT2=$(h137 "$IDLE" "$BIN_DIR/email-cli" help --help)
 check "137.6 help --help equals help help"               "Usage: email-cli help" "$OUT2"
-OUT=$(h137 "$BIN_DIR/email-cli-ro" help help)
+OUT=$(h137 "$IDLE" "$BIN_DIR/email-cli-ro" help help)
 check "137.7 email-cli-ro help help shows the usage"     "Usage: email-cli-ro help" "$OUT"
 check "137.8 email-cli-ro help help exits 0"             "exit-code=0" "$OUT"
-OUT2=$(h137 "$BIN_DIR/email-cli-ro" help --help)
+OUT2=$(h137 "$IDLE" "$BIN_DIR/email-cli-ro" help --help)
 check "137.9 email-cli-ro help --help shows the usage"   "Usage: email-cli-ro help" "$OUT2"
 
 fi
@@ -7844,9 +7541,9 @@ OUT=$(w134 email-cli forward 1 --to)
 check "134.18 --to without a value"                  "Error: --to requires an address" "$OUT"
 OUT=$(w134 email-cli-ro forward 1 --to a@example.org)
 check "134.19 email-cli-ro refuses forward"          "not available in read-only mode" "$OUT"
-OUT=$("$BIN_DIR/email-cli" forward --help 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" forward --help 2>&1)
 check "134.20 forward --help describes it"           "Fwd: <subject>" "$OUT"
-OUT=$("$BIN_DIR/email-cli" help forward 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" help forward 2>&1)
 check "134.21 help forward shows the page"           "\$Forwarded" "$OUT"
 kill "$IMAP134_PID" "$SMTP134_PID"
 
@@ -7903,7 +7600,7 @@ w140() {
      export HOME="$H140"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
      export GMAIL_TEST_TOKEN=testtoken
      export GMAIL_API_BASE_URL="http://localhost:$GMAIL140_PORT/gmail/v1/users/me"
-     "$BIN_DIR/email-cli" "$acc" "$@" </dev/null 2>&1
+     "$IDLE" "$BIN_DIR/email-cli" "$acc" "$@" </dev/null 2>&1
      echo "exit-code=$?")
 }
 IM=w140@example.org
@@ -8005,7 +7702,7 @@ check_not "140.50 no secret in the history file"            "testpass\|fakefaket
 
 OUT=$(w140 $IM help revert)
 check "140.52 help revert describes it"                     "revert" "$OUT"
-OUT=$("$BIN_DIR/email-cli" --help 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" --help 2>&1)
 check "140.53 the general help lists history"               "history" "$OUT"
 check "140.54 the general help names -q"                    "\-q" "$OUT"
 kill "$IMAP140_PID" "$GMAIL140_PID" "$SMTP140_PID"
@@ -8193,7 +7890,7 @@ check "150.51 help history names --sort"                             "\-\-sort" 
 OUT=$(c150 email-cli $A help rules list)
 check "150.52 help rules list names --columns"                     "\-\-columns" "$OUT"
 check "150.53 help rules list names --sort"                        "\-\-sort" "$OUT"
-OUT=$("$BIN_DIR/email-cli" --help 2>&1)
+OUT=$("$IDLE" "$BIN_DIR/email-cli" --help 2>&1)
 check "150.54 the general help names --columns"                      "\-\-columns" "$OUT"
 
 # the man pages name both options
@@ -8220,9 +7917,9 @@ D160="$H160/.cache/email-cli/logs"
 # r160 <env-assignment-or-NONE> <args...>: email-cli with stderr merged
 r160() {
     local envv="$1"; shift
-    (export HOME="$H160"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME EMAIL_CLI_DEBUG
-     [ "$envv" != NONE ] && export "$envv"
-     "$BIN_DIR/email-cli" "$@" 2>&1 || true)
+    (unset EMAIL_CLI_DEBUG
+     if [ "$envv" != NONE ]; then export "$envv"; fi
+     cli_run "$H160" email-cli "$@" 2>&1)
 }
 has160() { if [ -e "$L160" ]; then echo present; else echo absent; fi; }
 hasdir160() { if [ -e "$D160" ]; then echo present; else echo absent; fi; }
@@ -8242,19 +7939,15 @@ check "160.6 EMAIL_CLI_DEBUG=0 writes none" "absent" "$(has160)"
 check "160.8 help names --debug" "[-][-]debug" "$(r160 NONE --help)"
 check_not "160.9 help does not name EMAIL_CLI_DEBUG" "EMAIL_CLI_DEBUG" "$(r160 NONE --help)"
 rm -f "$L160"
-(export HOME="$H160"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME EMAIL_CLI_DEBUG
- "$BIN_DIR/email-cli-ro" list-accounts >/dev/null 2>&1 || true)
+(unset EMAIL_CLI_DEBUG; cli_run "$H160" email-cli-ro list-accounts >/dev/null)
 check "160.10 email-cli-ro: no log by default" "absent" "$(has160)"
-(export HOME="$H160"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME EMAIL_CLI_DEBUG
- "$BIN_DIR/email-cli-ro" --debug list-accounts >/dev/null 2>&1 || true)
+(unset EMAIL_CLI_DEBUG; cli_run "$H160" email-cli-ro --debug list-accounts >/dev/null)
 check "160.11 email-cli-ro --debug writes the log" "present" "$(has160)"
 rm -f "$L160"
 SL160="$H160/.cache/email-cli/logs/sync-session.log"
-(export HOME="$H160"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME EMAIL_CLI_DEBUG
- "$BIN_DIR/email-sync" cron setup >/dev/null 2>&1 || true)
+(unset EMAIL_CLI_DEBUG; cli_fail "$H160" email-sync cron setup >/dev/null)
 check "160.12 email-sync: no log by default" "absent" "$(if [ -e "$SL160" ]; then echo present; else echo absent; fi)"
-(export HOME="$H160"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME EMAIL_CLI_DEBUG
- "$BIN_DIR/email-sync" --debug cron setup >/dev/null 2>&1 || true)
+(unset EMAIL_CLI_DEBUG; cli_fail "$H160" email-sync --debug cron setup >/dev/null)
 check "160.13 email-sync --debug writes the log" "present" "$(if [ -e "$SL160" ]; then echo present; else echo absent; fi)"
 check "160.14 a run with no traffic leaves an empty log (no banner, no INFO line)" "^0$" "$(stat -c %s "$SL160")"
 
@@ -8326,8 +8019,8 @@ run162() {   # run162 NAME CC BCC  → output of `show 1`
     local h="./build/tests/functional/work-$$/homes/f162-$name"
     make_home "$h" "u162@example.org" "$port"
     local out
-    out=$(HOME="$h" "$BIN_DIR/email-cli" show 1 2>&1 || true)
-    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    out=$(cli_run "$h" email-cli show 1 2>&1)
+    stop_proc "$pid"
     wait_closed port
     printf '%s\n' "$out"
 }
@@ -8380,9 +8073,8 @@ when = from:*@nowhere.invalid
 then-add-label = NoTag
 R163
 c163() { (export HOME="$H163"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-          "$BIN_DIR/email-cli" "$@" 2>&1; echo "exit=$?"); }
-(export HOME="$H163"; unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
-    "$BIN_DIR/email-sync" 2>&1 || true) > /dev/null
+          "$IDLE" "$BIN_DIR/email-cli" "$@" 2>&1; echo "exit=$?"); }
+cli_run "$H163" email-sync 2>&1 > /dev/null
 
 OUT=$(c163 rules list)
 check "163.1 rules list: the cached messages a rule matches" "matches      = 3 cached message" "$OUT"
@@ -8452,9 +8144,37 @@ OUT=$(c163 rules edit --name "Tag alpha" --disable)
 OUT=$(c163 rules test 1)
 check "163.33 rules test: a switched-off rule that would match is named" "would match but is switched off" "$OUT"
 
-kill "$PID163" 2>/dev/null; wait "$PID163" 2>/dev/null || true
+stop_proc "$PID163"
 wait_closed P163
 rm -rf "./build/tests/functional/work-$$/homes/f163"
+
+fi
+
+# ════════════════════════════════════════════════════════════════════════════
+# Phase 164 — the runner of the programs itself: status and idle limit (EMAIL-338)
+# ════════════════════════════════════════════════════════════════════════════
+if phase_wanted 164; then
+echo ""
+echo "--- Phase 164: the test runner keeps the exit status and limits silence (EMAIL-338) ---"
+
+RC=0; OUT=$("$IDLE" sh -c 'echo out; echo err >&2; exit 3' 2>&1) || RC=$?
+check "164.1 idle_run: the status is the program's" "^3$" "$RC"
+check "164.2 idle_run: both streams arrive, in order" "^out|err|$" "$(printf '%s\n' "$OUT" | tr '\n' '|')"
+RC=0; OUT=$(IDLE_RUN_IDLE_S=1 "$IDLE" tail -f /dev/null 2>&1) || RC=$?
+check "164.3 idle_run: a silent program is killed" "^124$" "$RC"
+check "164.4 idle_run: and the limit is named" "killed tail: idle limit" "$OUT"
+RC=0; OUT=$(IDLE_RUN_CEILING_S=1 EMAIL_TEST_WAIT_SCALE=1 "$IDLE" yes 2>&1 >/dev/null) || RC=$?
+check "164.5 idle_run: a program that never ends meets the ceiling" "ceiling limit" "$OUT"
+
+# cli_exec records an unexpected status; this phase takes its own records back
+: > "$WORK_DIR/f164.fails"
+CLI_FAILS="$WORK_DIR/f164.fails" cli_run "$HOME" email-cli --zz-no-such-option >/dev/null 2>&1 97>"$WORK_DIR/f164.report"
+check "164.6 cli_run: the status is kept" "^1$" "$(cli_rc)"
+check "164.7 cli_run: a refusal where 0 was wanted is a failure" "email-cli status 1" "$(read_file "$WORK_DIR/f164.fails")"
+check "164.8 cli_run: and is reported with the status" "ended with status 1 (wanted: ok)" "$(read_file "$WORK_DIR/f164.report")"
+: > "$WORK_DIR/f164.fails"
+CLI_FAILS="$WORK_DIR/f164.fails" cli_fail "$HOME" email-cli --zz-no-such-option >/dev/null 2>&1
+check_empty "164.9 cli_fail: a wanted refusal is no failure" "$(read_file "$WORK_DIR/f164.fails")"
 
 fi
 
@@ -8463,6 +8183,7 @@ fi
 # ════════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- Functional Test Results ---"
+FAILED=$((FAILED + $(wc -l < "$CLI_FAILS")))
 echo "Passed: $PASSED / $((PASSED + FAILED))"
 
 if [ "$FAILED" -gt 0 ]; then

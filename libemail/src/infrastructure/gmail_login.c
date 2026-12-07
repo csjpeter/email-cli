@@ -4,6 +4,7 @@
 /* The programs' side of the Gmail authorization: what is shown and asked. */
 #include "gmail_login.h"
 #include "mail_account.h"
+#include "platform/terminal.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -85,6 +86,7 @@ static char *login_read_redirect(void *user)
     fflush(stderr);
     char *line = NULL;
     size_t cap = 0;
+    terminal_idle_mark(fileno(c->in));
     ssize_t n = getline(&line, &cap, c->in);
     if (n <= 0) {
         free(line);

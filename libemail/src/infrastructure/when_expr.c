@@ -288,36 +288,23 @@ static int when_label_match(const char *pattern, const char *csv) {
     return found;
 }
 
-int when_eval(const WhenNode *n,
-              const char *from, const char *subject,
-              const char *to, const char *labels_csv,
-              const char *body, time_t message_date)
+int when_eval(const WhenNode *n, const WhenFacts *f)
 {
     if (!n) return 1;
     switch (n->type) {
-    case WN_ALL:
-        return 1;
-    case WN_OR:
-        return when_eval(n->left,  from, subject, to, labels_csv, body, message_date) ||
-               when_eval(n->right, from, subject, to, labels_csv, body, message_date);
-    case WN_AND:
-        return when_eval(n->left,  from, subject, to, labels_csv, body, message_date) &&
-               when_eval(n->right, from, subject, to, labels_csv, body, message_date);
-    case WN_NOT:
-        return !when_eval(n->left, from, subject, to, labels_csv, body, message_date);
-    case WN_FROM:    return when_addr_glob(n->pattern, from);
-    case WN_TO:      return when_addr_glob(n->pattern, to);
-    case WN_SUBJECT: return when_glob(n->pattern, subject);
-    case WN_LABEL:   return when_label_match(n->pattern, labels_csv);
-    case WN_BODY:
-        if (!body) return 0;
-        return when_glob(n->pattern, body);
+    case WN_ALL:     return 1;
+    case WN_OR:      return when_eval(n->left, f) || when_eval(n->right, f);
+    case WN_AND:     return when_eval(n->left, f) && when_eval(n->right, f);
+    case WN_NOT:     return !when_eval(n->left, f);
+    case WN_FROM:    return when_addr_glob(n->pattern, f->from);
+    case WN_TO:      return when_addr_glob(n->pattern, f->to);
+    case WN_SUBJECT: return when_glob(n->pattern, f->subject);
+    case WN_LABEL:   return when_label_match(n->pattern, f->labels);
+    case WN_BODY:    return f->body ? when_glob(n->pattern, f->body) : 0;
     case WN_AGE_GT:
-        if (message_date <= 0) return 0;
-        return (int)((time(NULL) - message_date) / 86400) > n->age_val;
+        return f->date > 0 && (int)((f->now - f->date) / 86400) > n->age_val;
     case WN_AGE_LT:
-        if (message_date <= 0) return 0;
-        return (int)((time(NULL) - message_date) / 86400) < n->age_val;
+        return f->date > 0 && (int)((f->now - f->date) / 86400) < n->age_val;
     }
     return 0;
 }

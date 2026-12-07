@@ -6,6 +6,7 @@
 #define TESTS_COMMON_PTY_EDITOR_H
 
 #include "ptytest.h"
+#include "pty_keys.h"
 
 #include <stdio.h>
 #include <unistd.h>
@@ -19,10 +20,10 @@
  */
 static inline int pty_editor_type_and_leave(PtySession *s, const char *text) {
     if (pty_wait_for(s, PTY_EDITOR_MARK, 6000) != 0) return -1;
-    pty_settle(s, 150);
+    pty_keys_done(s);
     if (text && text[0]) {
         pty_send_str(s, text);
-        pty_settle(s, 150);
+        pty_keys_done(s);
     }
     pty_send_key(s, PTY_KEY_ESC);
     return 0;

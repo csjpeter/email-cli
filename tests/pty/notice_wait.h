@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "test_scratch.h"
 
 /**
@@ -61,7 +62,7 @@ static inline int notice_wait(const char *text, int ms) {
         int _nw = notice_wait((text), (ms));                                    \
         if (!_nw) pty_screen_dump((s), stdout);                                 \
         ASSERT(_nw, "the log has: " text);                                     \
-        pty_settle((s), 200);                                                   \
+        pty_keys_done(s);                                                   \
     } while (0)
 
 #endif /* PTY_NOTICE_WAIT_H */

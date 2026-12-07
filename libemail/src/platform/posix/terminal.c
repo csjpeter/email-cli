@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <time.h>
 
 /** Opaque saved terminal state. Definition lives here (hidden from header). */
 struct TermRawState {
@@ -120,6 +121,22 @@ static void show_too_small_notice(void) {
     }
 }
 
+void terminal_idle_mark(int fd) {
+    const char *path = getenv("EMAIL_TUI_KEY_LOG");
+    if (!path || !*path) return;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);          /* before the check, see terminal.h */
+    struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+    if (poll(&pfd, 1, 0) != 0) return;           /* not idle: input is waiting */
+    fflush(stdout);
+    static unsigned long seq;
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    fprintf(f, "idle %lu %lld\n", ++seq,
+            (long long)t.tv_sec * 1000000000LL + t.tv_nsec);
+    fclose(f);
+}
+
 /* Waits for input.  Returns 1 when a key is ready, 0 when the terminal was
  * resized (the caller returns "ignored" so that the screen is redrawn), -1
  * when waiting is not possible (not a terminal: read as before). */
@@ -136,6 +153,7 @@ static int wait_input_or_resize(void) {
         result = 0;
     } else {
         struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN, .revents = 0 };
+        terminal_idle_mark(STDIN_FILENO);
         int pr = ppoll(&pfd, 1, NULL, &orig);
         if (pr < 0 && errno == EINTR) {
             g_winch = 0;
@@ -314,6 +332,7 @@ int terminal_read_line(const char *prompt, int mask, char *buf, size_t size) {
     }
     for (;;) {
         tui_event ev;
+        terminal_idle_mark(fd);
         int r = tui_tty_read_key(fd, &ev);
         if (r <= 0) break;
         if (ev.type != TUI_EV_KEY) continue;

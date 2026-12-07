@@ -21,6 +21,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -238,7 +239,7 @@ static PtySession *at_accounts(void) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -247,7 +248,7 @@ static PtySession *at_folders(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -256,7 +257,7 @@ static PtySession *at_gmail_labels(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Labels", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -264,10 +265,10 @@ static PtySession *at_gmail_labels(void) {
 static void gmail_open_entry(PtySession *s, int downs) {
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < downs; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     pty_wait_for(s, "message(s)", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 static PtySession *at_gmail_entry(int downs) {
@@ -282,10 +283,10 @@ static PtySession *at_list(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -295,12 +296,12 @@ static PtySession *at_empty_folder(void) {
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, "l");               /* open INBOX's branch */
-    pty_settle(s, 200);
+    pty_keys_done(s);
     for (int i = 0; i < 2; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     pty_wait_for(s, "Empty", WAIT_MS);
-    pty_settle(s, SETTLE_MS * 2);
+    pty_keys_done(s);
     return s;
 }
 
@@ -315,7 +316,7 @@ static PtySession *at_reader(void) {
     PtySession *s = at_list();
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS * 2);
+    pty_keys_done(s);
     return s;
 }
 
@@ -330,7 +331,7 @@ static PtySession *at_attach_reader(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "a save(", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -352,7 +353,7 @@ static PtySession *at_error(int kind) {
     /* The message is there when the connect, login or handshake has ended; a
      * program under Valgrind needs far longer than the settle below. */
     pty_wait_for(s, "ERROR: ", WAIT_MS * 5);
-    pty_settle(s, SETTLE_MS * 4);
+    pty_keys_done(s);
     return s;
 }
 
@@ -410,7 +411,7 @@ static PtySession *at_subject(const char *subject, int reader) {
     if (!s) return NULL;
     if (reader) {
         pty_send_key(s, PTY_KEY_ENTER);
-        pty_settle(s, SETTLE_MS * 2);
+        pty_keys_done(s);
     }
     return s;
 }
@@ -420,7 +421,7 @@ static PtySession *at_rules(void) {
     if (!s) return NULL;
     pty_send_str(s, "l");
     if (pty_wait_for(s, "Rules for", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -683,20 +684,20 @@ static void to_editor(PtySession *s) {
     pty_send_str(s, "Hello");
     pty_send_key(s, PTY_KEY_ENTER);
     pty_wait_for(s, "Esc save and continue", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 static void editor_typed(PtySession *s) {
     to_editor(s);
     pty_send_str(s, "Dear Ann,\r\rWide: \xe4\xbd\xa0\xe5\xa5\xbd caf\xc3\xa9");
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 static void to_review(PtySession *s) {
     editor_typed(s);
     pty_send_key(s, PTY_KEY_ESC);
     pty_wait_for(s, "actions (send)", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 /* The compose flow to the review screen with Cc, Bcc and an attachment. */
@@ -717,15 +718,15 @@ static void to_review_full(PtySession *s, const char *to) {
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, path);
     pty_send_key(s, PTY_KEY_ENTER);   /* adds the attachment */
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);   /* confirms the dialog */
     pty_wait_for(s, "Esc save and continue", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_str(s, "Please find the report attached.");
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
     pty_wait_for(s, "actions (send)", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 /* Contacts for the address drop-down: seven "ann..." (more than the five the
@@ -752,7 +753,7 @@ static void compose_type_to(PtySession *s, const char *text) {
     pty_send_str(s, "c");
     pty_wait_for(s, "New Message", WAIT_MS);
     pty_send_str(s, text);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 /* Files for path completion under the view's home. */
@@ -771,7 +772,7 @@ static void compose_type_path(PtySession *s, const char *prefix) {
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_TAB);   /* To → Attach */
     snprintf(path, sizeof(path), "%s/att_dir/%s", g_home, prefix);
     pty_send_str(s, path);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 /* The setup wizard: `n` on the accounts screen, then the given answers, one
@@ -781,14 +782,14 @@ static void wizard_answers(PtySession *s, const char *const *answers, int n,
     pty_send_str(s, "n");
     pty_wait_for(s, "Account type", WAIT_MS);
     for (int i = 0; i < n; i++) {
-        pty_settle(s, 300);
+        pty_keys_done(s);
         pty_send_str(s, answers[i]);
         pty_send_key(s, PTY_KEY_ENTER);
     }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     if (typing && typing[0]) {
         pty_send_str(s, typing);
-        pty_settle(s, SETTLE_MS);
+        pty_keys_done(s);
     }
 }
 
@@ -815,7 +816,7 @@ static PtySession *at_list_help(void) {
     if (s) {
         pty_send_str(s, "?");
         pty_wait_for(s, "Press d", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
+        pty_keys_done(s);
     }
     return s;
 }
@@ -824,7 +825,7 @@ static PtySession *at_compose_form(void) {
     if (s) {
         pty_send_str(s, "c");
         pty_wait_for(s, "New Message", WAIT_MS);
-        pty_settle(s, SETTLE_MS);
+        pty_keys_done(s);
     }
     return s;
 }
@@ -833,7 +834,7 @@ static PtySession *at_compose_form(void) {
 static void menu_row(PtySession *s, int row) {
     pty_send_str(s, "-");
     pty_wait_for(s, "Actions", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     for (int i = 0; i < row; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
 }
@@ -880,34 +881,34 @@ VIEW(reader,           at_reader(),   (void)0)
 VIEW(rules_empty,      (remove_rules(), at_rules()), (void)0)
 VIEW(rules_list,       (write_rules(), at_rules()), (void)0)
 VIEW(compose_dialog,   at_list(),
-     (pty_send_str(s, "c"), pty_wait_for(s, "New Message", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "c"), pty_wait_for(s, "New Message", WAIT_MS), pty_keys_done(s)))
 VIEW(accounts_help,    at_accounts(),
-     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_keys_done(s)))
 VIEW(folders_help,     at_folders(),
-     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_keys_done(s)))
 VIEW(list_help,        at_list(),
-     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_keys_done(s)))
 VIEW(reader_help,      at_reader(),
-     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "?"), pty_wait_for(s, "Press d", WAIT_MS), pty_keys_done(s)))
 VIEW(list_search,      at_list(),
-     (pty_send_str(s, "/"), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "/"), pty_keys_done(s)))
 VIEW(wizard_type,      at_accounts(),
-     (pty_send_str(s, "n"), pty_wait_for(s, "Account type", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "n"), pty_wait_for(s, "Account type", WAIT_MS), pty_keys_done(s)))
 VIEW(account_delete,   at_accounts(),
      (pty_send_str(s, "d"), pty_wait_for(s, "(y/N)", WAIT_MS),
-      pty_send_str(s, "y"), pty_settle(s, SETTLE_MS)))
+      pty_send_str(s, "y"), pty_keys_done(s)))
 VIEW(account_delete_ask, at_accounts(),
-     (pty_send_str(s, "d"), pty_wait_for(s, "(y/N)", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "d"), pty_wait_for(s, "(y/N)", WAIT_MS), pty_keys_done(s)))
 
-VIEW(list_second_row,  at_list(), (pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+VIEW(list_second_row,  at_list(), (pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 VIEW(list_narrow,      at_narrow_list(), (void)0)
 VIEW(list_empty,       at_empty_folder(), (void)0)
-VIEW(folders_flat,     at_folders(), (pty_send_str(s, "t"), pty_settle(s, SETTLE_MS)))
-VIEW(folders_search,   at_folders(), (pty_send_str(s, "/"), pty_settle(s, SETTLE_MS)))
-VIEW(reader_source,    at_reader(), (pty_send_str(s, "v"), pty_settle(s, SETTLE_MS)))
-VIEW(reader_search,    at_reader(), (pty_send_str(s, "/"), pty_settle(s, SETTLE_MS)))
+VIEW(folders_flat,     at_folders(), (pty_send_str(s, "t"), pty_keys_done(s)))
+VIEW(folders_search,   at_folders(), (pty_send_str(s, "/"), pty_keys_done(s)))
+VIEW(reader_source,    at_reader(), (pty_send_str(s, "v"), pty_keys_done(s)))
+VIEW(reader_search,    at_reader(), (pty_send_str(s, "/"), pty_keys_done(s)))
 VIEW(rules_second,     (write_rules(), at_rules()),
-     (pty_send_str(s, "j"), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "j"), pty_keys_done(s)))
 /* EMAIL-164: Home, End, PgUp and PgDn move the rules list; the screens are
  * those of the list with the first and with the second rule selected. */
 #define SAMEVIEW(name, open_expr, setup, gold) \
@@ -922,60 +923,60 @@ VIEW(rules_second,     (write_rules(), at_rules()),
         pty_close(s); \
     }
 SAMEVIEW(rules_end,  (write_rules(), at_rules()),
-         (pty_send_key(s, PTY_KEY_END), pty_settle(s, SETTLE_MS)), rules_second)
+         (pty_send_key(s, PTY_KEY_END), pty_keys_done(s)), rules_second)
 SAMEVIEW(rules_pgdn, (write_rules(), at_rules()),
-         (pty_send_key(s, PTY_KEY_PGDN), pty_settle(s, SETTLE_MS)), rules_second)
+         (pty_send_key(s, PTY_KEY_PGDN), pty_keys_done(s)), rules_second)
 SAMEVIEW(rules_home, (write_rules(), at_rules()),
-         (pty_send_key(s, PTY_KEY_END), pty_send_key(s, PTY_KEY_HOME), pty_settle(s, SETTLE_MS)),
+         (pty_send_key(s, PTY_KEY_END), pty_send_key(s, PTY_KEY_HOME), pty_keys_done(s)),
          rules_list)
 SAMEVIEW(rules_pgup, (write_rules(), at_rules()),
-         (pty_send_key(s, PTY_KEY_END), pty_send_key(s, PTY_KEY_PGUP), pty_settle(s, SETTLE_MS)),
+         (pty_send_key(s, PTY_KEY_END), pty_send_key(s, PTY_KEY_PGUP), pty_keys_done(s)),
          rules_list)
 
 
 VIEW(compose_typed,    at_list(),
      (pty_send_str(s, "c"), pty_wait_for(s, "New Message", WAIT_MS),
-      pty_send_str(s, "ann@example.org"), pty_settle(s, SETTLE_MS)))
+      pty_send_str(s, "ann@example.org"), pty_keys_done(s)))
 VIEW(compose_empty_to, at_list(),
      (pty_send_str(s, "c"), pty_wait_for(s, "New Message", WAIT_MS),
       pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "To: is empty", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 
-VIEW(list_marked,       at_list(), (pty_send_str(s, " "), pty_settle(s, SETTLE_MS)))
+VIEW(list_marked,       at_list(), (pty_send_str(s, " "), pty_keys_done(s)))
 VIEW(list_marked_two,   at_list(),
-     (pty_send_str(s, " "), pty_send_str(s, " "), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, " "), pty_send_str(s, " "), pty_keys_done(s)))
 VIEW(list_bulk_prompt,  at_list(),
      (pty_send_str(s, " "), pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(list_bulk_cursor_prompt, at_list(),
-     (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_keys_done(s)))
 VIEW(list_move_prompt,  at_list(),
      (pty_send_str(s, " "), menu_row(s, 6), pty_wait_for(s, "Move to folder", WAIT_MS),
-      pty_send_str(s, "Archive"), pty_settle(s, SETTLE_MS)))
+      pty_send_str(s, "Archive"), pty_keys_done(s)))
 VIEW(list_delete_ask,   at_list(),
      (pty_send_str(s, " "), pty_send_str(s, "d"), pty_wait_for(s, "to Trash", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(list_bulk_done,    at_list(),
      (pty_send_str(s, " "), menu_row(s, 0), pty_wait_for(s, "tarred", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(list_sync_ask,     at_list(),
      (menu_row(s, 5), pty_wait_for(s, "Start a background sync", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(list_delete_key_ask, at_list(),
      (pty_send_key(s, PTY_KEY_DELETE), pty_wait_for(s, "to Trash", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 
 VIEW(att_reader,        at_attach_reader(), (void)0)
 VIEW(att_picker,        at_attach_reader(),
-     (pty_send_str(s, "a"), pty_wait_for(s, "Attachments", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "a"), pty_wait_for(s, "Attachments", WAIT_MS), pty_keys_done(s)))
 VIEW(att_picker_second, at_attach_reader(),
      (pty_send_str(s, "a"), pty_wait_for(s, "Attachments", WAIT_MS),
-      pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+      pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 VIEW(att_saved,         at_attach_reader(),
-     (pty_send_str(s, "a"), pty_wait_for(s, "Attachments", WAIT_MS), pty_settle(s, 200),
-      pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Save attachment as", WAIT_MS), pty_settle(s, 200),
+     (pty_send_str(s, "a"), pty_wait_for(s, "Attachments", WAIT_MS), pty_keys_done(s),
+      pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Save attachment as", WAIT_MS), pty_keys_done(s),
       pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Saved:", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 
 /* The save choosers (EMAIL-291) are libtuikit's tui_filechooser: the entries,
  * sizes and dates differ per machine, so these two are not cell-for-cell
@@ -987,7 +988,7 @@ static void test_screen_att_save_prompt(void) {
     ASSERT(s != NULL, "att_save_prompt: the view opens");
     pty_send_str(s, "a");
     pty_wait_for(s, "Attachments", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_SCREEN_CONTAINS(s, "Save attachment as");
     PTY_AWAIT(s, (pty_screen_contains(s, "notes.txt")) &&
@@ -1032,38 +1033,38 @@ static void test_screen_review_attach_ask(void) {
 }
 
 VIEW(reader_menu,       at_reader(),
-     (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_keys_done(s)))
 
 VIEW(review_full,       at_list(), (to_review_full(s, "ann@example.org"), (void)0))
 VIEW(review_long_to,    at_list(),
      (to_review_full(s, "annabelle.longname@example.org; bartholomew.longname@example.org; "
                         "cornelia.longname@example.org; dominic.longname@example.org"), (void)0))
 VIEW(review_attach_removed, at_list(),
-     (to_review_full(s, "ann@example.org"), menu_row(s, 2), pty_settle(s, SETTLE_MS)))
+     (to_review_full(s, "ann@example.org"), menu_row(s, 2), pty_keys_done(s)))
 VIEW(review_send_failed, at_list(),
      (to_review_full(s, "ann@example.org"), menu_row_yes(s, 0),
-      pty_wait_for(s, "Saved to Drafts", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Saved to Drafts", WAIT_MS), pty_keys_done(s)))
 VIEW(review_menu,       at_list(),
      (to_review_full(s, "ann@example.org"), pty_send_str(s, "-"),
-      pty_wait_for(s, "Actions", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Actions", WAIT_MS), pty_keys_done(s)))
 VIEW(review_send_ask,   at_list(),
      (to_review_full(s, "ann@example.org"), menu_row(s, 0),
-      pty_wait_for(s, "Yes", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Yes", WAIT_MS), pty_keys_done(s)))
 VIEW(compose_discard_ask, at_list(),
      (pty_send_str(s, "c"), pty_wait_for(s, "New Message", WAIT_MS),
-      pty_send_str(s, "ann@example.org"), pty_settle(s, 300), pty_send_key(s, PTY_KEY_ESC),
-      pty_settle(s, 300), pty_send_key(s, PTY_KEY_ESC),
-      pty_wait_for(s, "Discard what was typed?", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_send_str(s, "ann@example.org"), pty_keys_done(s), pty_send_key(s, PTY_KEY_ESC),
+      pty_keys_done(s), pty_send_key(s, PTY_KEY_ESC),
+      pty_wait_for(s, "Discard what was typed?", WAIT_MS), pty_keys_done(s)))
 
 VIEW(dd_many,           at_list(), (compose_type_to(s, "ann"), (void)0))
 VIEW(dd_one,            at_list(), (compose_type_to(s, "bart"), (void)0))
 VIEW(dd_second,         at_list(),
-     (compose_type_to(s, "ann"), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+     (compose_type_to(s, "ann"), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 VIEW(dd_none,           at_list(), (compose_type_to(s, "zzz"), (void)0))
 VIEW(dd_wide,           at_list(), (compose_type_to(s, "yam"), (void)0))
 VIEW(dd_accepted,       at_list(),
      (compose_type_to(s, "ann"), pty_send_key(s, PTY_KEY_DOWN), pty_send_key(s, PTY_KEY_ENTER),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(path_many,         at_list(), (compose_type_path(s, "al"), (void)0))
 VIEW(path_one,          at_list(), (compose_type_path(s, "be"), (void)0))
 
@@ -1071,14 +1072,14 @@ VIEW(err_connect,       at_error(1), (void)0)
 VIEW(err_login,         at_error(2), (void)0)
 VIEW(err_tls,           at_error(3), (void)0)
 VIEW(list_syncing,      at_cron_list(),
-     (menu_row_yes(s, 5), pty_wait_for(s, "syncing", WAIT_MS), pty_settle(s, 100)))
+     (menu_row_yes(s, 5), pty_wait_for(s, "syncing", WAIT_MS), pty_keys_done(s)))
 VIEW(list_new_mail,     at_cron_list(),
      (menu_row_yes(s, 5), pty_wait_for(s, "syncing", WAIT_MS),
-      pty_wait_until(s, sync_is_done, NULL, WAIT_MS * 10), pty_settle(s, 3000),
+      pty_wait_until(s, sync_is_done, NULL, WAIT_MS * 10), pty_keys_done(s),
       pty_send_key(s, PTY_KEY_DOWN), pty_wait_for(s, "New mail", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(list_star_feedback, at_list(),
-     (pty_send_str(s, "*"), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "*"), pty_keys_done(s)))
 
 static const char *const W_IMAP[] = { "1", "mail.example.org", "", "alice", "secret", "", "" };
 static const char *const W_SMTP[] = { "1", "mail.example.org", "", "alice", "secret", "", "smtp.example.org" };
@@ -1091,45 +1092,45 @@ VIEW(wiz_imap_masked, at_accounts(), (wizard_answers(s, W_IMAP, 4, "secret"), (v
 VIEW(wiz_imap_folder, at_accounts(), (wizard_answers(s, W_IMAP, 5, NULL), (void)0))
 VIEW(wiz_smtp_host,   at_accounts(), (wizard_answers(s, W_IMAP, 6, NULL), (void)0))
 VIEW(wiz_smtp_port,   at_accounts(), (wizard_answers(s, W_SMTP, 7, NULL), (void)0))
-VIEW(wiz_imap_done,   at_accounts(), (wizard_answers(s, W_IMAP, 7, NULL), pty_settle(s, 2000)))
+VIEW(wiz_imap_done,   at_accounts(), (wizard_answers(s, W_IMAP, 7, NULL), pty_keys_done(s)))
 VIEW(wiz_gmail,       at_accounts(), (wizard_answers(s, W_GMAIL, 1, NULL), (void)0))
 VIEW(wiz_bad_type,    at_accounts(),
-     (pty_send_str(s, "n"), pty_wait_for(s, "Account type", WAIT_MS), pty_settle(s, 300),
-      pty_send_str(s, "9"), pty_send_key(s, PTY_KEY_ENTER), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "n"), pty_wait_for(s, "Account type", WAIT_MS), pty_keys_done(s),
+      pty_send_str(s, "9"), pty_send_key(s, PTY_KEY_ENTER), pty_keys_done(s)))
 
 VIEW(rules_help,        (write_rules(), at_rules()),
-     (pty_send_str(s, "?"), pty_wait_for(s, "Rules help", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "?"), pty_wait_for(s, "Rules help", WAIT_MS), pty_keys_done(s)))
 VIEW(rules_delete_ask,  (write_rules(), at_rules()),
-     (pty_send_str(s, "d"), pty_wait_for(s, "Delete the rule", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "d"), pty_wait_for(s, "Delete the rule", WAIT_MS), pty_keys_done(s)))
 VIEW(rules_deleted,     (write_rules(), at_rules()),
      (pty_send_str(s, "d"), pty_wait_for(s, "Delete the rule", WAIT_MS), pty_send_str(s, "y"),
-      pty_settle(s, SETTLE_MS * 2)))
+      pty_keys_done(s)))
 VIEW(rules_apply_ask,   (write_rules_matching(), at_rules()),
      (pty_send_str(s, "A"), pty_wait_for(s, "Rules preview", WAIT_MS), pty_send_str(s, "y"),
-      pty_wait_for(s, "Change", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Change", WAIT_MS), pty_keys_done(s)))
 VIEW(rules_preview,     (write_rules_matching(), at_rules()),
-     (pty_send_str(s, "p"), pty_wait_for(s, "Rules dry-run:", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "p"), pty_wait_for(s, "Rules dry-run:", WAIT_MS), pty_keys_done(s)))
 VIEW(rules_applied,     (write_rules_matching(), at_rules()),
      (pty_send_str(s, "A"), pty_wait_for(s, "Rules preview", WAIT_MS), pty_send_str(s, "y"),
       pty_wait_for(s, "Change", WAIT_MS), pty_send_str(s, "y"),
-      pty_wait_for(s, "Rules applied:", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Rules applied:", WAIT_MS), pty_keys_done(s)))
 VIEW(rules_undo_offer,  (write_rules_matching(), at_rules()),
      (pty_send_str(s, "A"), pty_wait_for(s, "Rules preview", WAIT_MS), pty_send_str(s, "y"),
       pty_wait_for(s, "Change", WAIT_MS), pty_send_str(s, "y"),
       pty_wait_for(s, "Rules applied:", WAIT_MS), pty_send_key(s, PTY_KEY_ESC),
-      pty_wait_for(s, "Undo this apply now?", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Undo this apply now?", WAIT_MS), pty_keys_done(s)))
 VIEW(rule_form_edit,    (write_rules_matching(), at_rules()),
      (pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Edit rule for", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 VIEW(rule_form_new,     (remove_rules(), at_rules()),
-     (pty_send_str(s, "a"), pty_wait_for(s, "New rule for", WAIT_MS), pty_settle(s, SETTLE_MS)))
+     (pty_send_str(s, "a"), pty_wait_for(s, "New rule for", WAIT_MS), pty_keys_done(s)))
 VIEW(rule_condition_form, (remove_rules(), at_rules()),
      (pty_send_str(s, "a"), pty_wait_for(s, "New rule for", WAIT_MS), pty_send_str(s, "j"),
       pty_send_str(s, "j"), pty_send_key(s, PTY_KEY_ENTER),
-      pty_wait_for(s, "Add a condition", WAIT_MS), pty_send_str(s, "news"), pty_settle(s, SETTLE_MS)))
+      pty_wait_for(s, "Add a condition", WAIT_MS), pty_send_str(s, "news"), pty_keys_done(s)))
 VIEW(rule_form_help,    (write_rules(), at_rules()),
      (pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Edit rule for", WAIT_MS),
-      pty_send_str(s, "?"), pty_wait_for(s, "Rule form help", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      pty_send_str(s, "?"), pty_wait_for(s, "Rule form help", WAIT_MS), pty_keys_done(s)))
 
 VIEW(w80_accounts, at_cols(80, at_accounts), (void)0)
 VIEW(w80_folders, at_cols(80, at_folders), (void)0)
@@ -1151,15 +1152,15 @@ VIEW(w140_body_editor, at_cols(140, at_compose_editor), (void)0)
 VIEW(w140_review, at_cols(140, at_review_screen), (void)0)
 VIEW(w140_rules, at_cols(140, at_rules_written), (void)0)
 VIEW(w140_review_long_to, at_cols(140, at_review_long_to), (void)0)
-VIEW(list_third_row, at_list(), (pty_send_key(s, PTY_KEY_DOWN), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
-VIEW(folders_second_row, at_folders(), (pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+VIEW(list_third_row, at_list(), (pty_send_key(s, PTY_KEY_DOWN), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
+VIEW(folders_second_row, at_folders(), (pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 VIEW(list_wide_subject, at_subject("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe4\xbb\xb6\xe5\x90\x8d with mixed \xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88", 0), (void)0)
 VIEW(reader_wide_subject, at_subject("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe4\xbb\xb6\xe5\x90\x8d with mixed \xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88", 1), (void)0)
 VIEW(list_long_subject, at_subject("A very long subject line that cannot fit the subject column of the message list and must be cut with an ellipsis at the column edge", 0), (void)0)
 VIEW(accounts_8colour, at_term("linux", at_accounts), (void)0)
 VIEW(folders_8colour, at_term("linux", at_folders), (void)0)
 VIEW(list_8colour, at_term("linux", at_list), (void)0)
-VIEW(list_8colour_third, at_term("linux", at_list), (pty_send_key(s, PTY_KEY_DOWN), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+VIEW(list_8colour_third, at_term("linux", at_list), (pty_send_key(s, PTY_KEY_DOWN), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 VIEW(reader_8colour, at_term("linux", at_reader), (void)0)
 
 VIEW(body_editor,       at_list(), (to_editor(s), (void)0))
@@ -1167,44 +1168,44 @@ VIEW(body_editor_typed, at_list(), (editor_typed(s), (void)0))
 VIEW(review,            at_list(), (to_review(s), (void)0))
 VIEW(review_discard_ask, at_list(),
      (to_review(s), pty_send_str(s, "q"), pty_wait_for(s, "Discard draft?", WAIT_MS),
-      pty_settle(s, SETTLE_MS)))
+      pty_keys_done(s)))
 
 GVIEW(gmail_labels, at_gmail_labels(), (void)0)
 GVIEW(gmail_unread,     at_gmail_entry(0), (void)0)
 GVIEW(gmail_flagged,    at_gmail_entry(1), (void)0)
 GVIEW(gmail_inbox,      at_gmail_entry(2), (void)0)
 GVIEW(gmail_inbox_second, at_gmail_entry(2),
-      (pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+      (pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 GVIEW(gmail_inbox_d,    at_gmail_entry(2),
-      (menu_row(s, 9), pty_settle(s, SETTLE_MS)))
+      (menu_row(s, 9), pty_keys_done(s)))
 GVIEW(gmail_inbox_trash_mark, at_gmail_entry(2),
       (pty_send_str(s, "d"), pty_wait_for(s, "Yes", WAIT_MS), pty_send_str(s, "y"),
-       pty_settle(s, SETTLE_MS)))
+       pty_keys_done(s)))
 GVIEW(gmail_inbox_archive_mark, at_gmail_entry(2),
-      (menu_row(s, 8), pty_settle(s, SETTLE_MS)))
+      (menu_row(s, 8), pty_keys_done(s)))
 GVIEW(gmail_menu,       at_gmail_entry(2),
-      (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_keys_done(s)))
 GVIEW(gmail_delete_ask, at_gmail_entry(2),
-      (pty_send_str(s, "d"), pty_wait_for(s, "to Trash", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      (pty_send_str(s, "d"), pty_wait_for(s, "to Trash", WAIT_MS), pty_keys_done(s)))
 GVIEW(gmail_inbox_marked, at_gmail_entry(2),
-      (pty_send_str(s, " "), pty_settle(s, SETTLE_MS)))
+      (pty_send_str(s, " "), pty_keys_done(s)))
 GVIEW(gmail_inbox_d_off, at_gmail_entry(2),
-      (menu_row(s, 9), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+      (menu_row(s, 9), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 GVIEW(gmail_inbox_trash_off, at_gmail_entry(2),
       (pty_send_str(s, "d"), pty_wait_for(s, "Yes", WAIT_MS), pty_send_str(s, "y"),
-       pty_settle(s, 300), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+       pty_keys_done(s), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 GVIEW(gmail_inbox_archive_off, at_gmail_entry(2),
-      (menu_row(s, 8), pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+      (menu_row(s, 8), pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 GVIEW(gmail_starred_filled, at_gmail_entry(2),
-      (pty_send_str(s, "*"), pty_settle(s, SETTLE_MS), pty_send_key(s, PTY_KEY_ESC),
-       pty_wait_for(s, "Labels", WAIT_MS), pty_settle(s, SETTLE_MS), gmail_open_entry(s, 1)))
+      (pty_send_str(s, "*"), pty_keys_done(s), pty_send_key(s, PTY_KEY_ESC),
+       pty_wait_for(s, "Labels", WAIT_MS), pty_keys_done(s), gmail_open_entry(s, 1)))
 GVIEW(gmail_trash_filled, at_gmail_entry(2),
       (pty_send_str(s, "d"), pty_wait_for(s, "Yes", WAIT_MS), pty_send_str(s, "y"),
-       pty_settle(s, SETTLE_MS), pty_send_key(s, PTY_KEY_ESC),
-       pty_wait_for(s, "Labels", WAIT_MS), pty_settle(s, SETTLE_MS), gmail_open_entry(s, 7)))
+       pty_keys_done(s), pty_send_key(s, PTY_KEY_ESC),
+       pty_wait_for(s, "Labels", WAIT_MS), pty_keys_done(s), gmail_open_entry(s, 7)))
 GVIEW(gmail_archive_filled, at_gmail_entry(2),
-      (menu_row(s, 8), pty_settle(s, SETTLE_MS), pty_send_key(s, PTY_KEY_ESC),
-       pty_wait_for(s, "Labels", WAIT_MS), pty_settle(s, SETTLE_MS), gmail_open_entry(s, 5)))
+      (menu_row(s, 8), pty_keys_done(s), pty_send_key(s, PTY_KEY_ESC),
+       pty_wait_for(s, "Labels", WAIT_MS), pty_keys_done(s), gmail_open_entry(s, 5)))
 /* A label exists in the browser once a message carries it: add "Work" to the
  * first message through the action menu ("Add a label..."). */
 static void gmail_add_work_label(PtySession *s) {
@@ -1212,10 +1213,10 @@ static void gmail_add_work_label(PtySession *s) {
     pty_wait_for(s, "Add label", WAIT_MS);
     pty_send_str(s, "Work");
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
     pty_wait_for(s, "Labels", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
 }
 
 GVIEW(gmail_label_user, at_gmail_entry(2),
@@ -1224,21 +1225,21 @@ GVIEW(gmail_user_label, at_gmail_entry(2),
       (gmail_add_work_label(s), gmail_open_entry(s, 2)))
 
 GVIEW(gmail_picker,       at_gmail_entry(2),
-      (pty_send_str(s, "t"), pty_wait_for(s, "Toggle Labels", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      (pty_send_str(s, "t"), pty_wait_for(s, "Toggle Labels", WAIT_MS), pty_keys_done(s)))
 GVIEW(gmail_picker_second, at_gmail_entry(2),
       (pty_send_str(s, "t"), pty_wait_for(s, "Toggle Labels", WAIT_MS),
-       pty_send_key(s, PTY_KEY_DOWN), pty_settle(s, SETTLE_MS)))
+       pty_send_key(s, PTY_KEY_DOWN), pty_keys_done(s)))
 GVIEW(gmail_picker_toggled, at_gmail_entry(2),
       (pty_send_str(s, "t"), pty_wait_for(s, "Toggle Labels", WAIT_MS),
-       pty_send_key(s, PTY_KEY_DOWN), pty_send_str(s, " "), pty_settle(s, SETTLE_MS)))
+       pty_send_key(s, PTY_KEY_DOWN), pty_send_str(s, " "), pty_keys_done(s)))
 GVIEW(gmail_picker_done,  at_gmail_entry(2),
       (pty_send_str(s, "t"), pty_wait_for(s, "Toggle Labels", WAIT_MS),
-       pty_send_key(s, PTY_KEY_DOWN), pty_send_str(s, " "), pty_settle(s, 200),
+       pty_send_key(s, PTY_KEY_DOWN), pty_send_str(s, " "), pty_keys_done(s),
        pty_send_key(s, PTY_KEY_ENTER), pty_wait_for(s, "Label removed", WAIT_MS),
-       pty_settle(s, SETTLE_MS)))
+       pty_keys_done(s)))
 
 GVIEW(gmail_label_menu, at_gmail_labels(),
-      (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_settle(s, SETTLE_MS)))
+      (pty_send_str(s, "-"), pty_wait_for(s, "Actions", WAIT_MS), pty_keys_done(s)))
 
 GVIEW(gmail_archive,    at_gmail_entry(5), (void)0)
 GVIEW(gmail_trash,      at_gmail_entry(7), (void)0)

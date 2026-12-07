@@ -15,6 +15,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -127,16 +128,16 @@ static PtySession *inbox(void) {
     if (!s) return NULL;
     if (pty_run(s, args) != 0) { pty_close(s); return NULL; }
     if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_HOME);
-    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_settle(s, 50); }
+    for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
     if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -151,7 +152,7 @@ static PtySession *editor(const char *subject) {
     pty_send_str(s, subject);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, PTY_EDITOR_MARK, WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, 150);
+    pty_keys_done(s);
     return s;
 }
 
@@ -159,10 +160,10 @@ static PtySession *editor(const char *subject) {
 static PtySession *review(const char *subject, const char *text) {
     PtySession *s = editor(subject);
     if (!s) return NULL;
-    if (text && text[0]) { pty_send_str(s, text); pty_settle(s, 150); }
+    if (text && text[0]) { pty_send_str(s, text); pty_keys_done(s); }
     pty_send_key(s, PTY_KEY_ESC);
     if (pty_wait_for(s, "actions (send)", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, 150);
+    pty_keys_done(s);
     return s;
 }
 
@@ -171,7 +172,7 @@ static void discard(PtySession *s) {
     pty_send_str(s, "q");
     pty_wait_for(s, "Discard draft?", WAIT_MS);
     pty_send_str(s, "y");
-    pty_settle(s, 200);
+    pty_keys_done(s);
 }
 
 /* ══ Body editor ═════════════════════════════════════════════════════ */
@@ -320,7 +321,7 @@ static void test_ed_ctrl_c(void) {
     PtySession *s = editor("CtrlC");
     ASSERT(s != NULL, "ed ctrl-c: opens");
     pty_send_str(s, "kept");
-    pty_settle(s, 150);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_C);
     ASSERT(pty_wait_exit(s, WAIT_MS) >= 0, "ed ctrl-c: the program quits at once");
     ASSERT(draft_has("kept"), "ed ctrl-c: the text was saved");
@@ -351,7 +352,7 @@ static void test_ed_resize(void) {
     pty_resize(s, 60, 20);
     ASSERT_WAIT_FOR(s, "Terminal too small", WAIT_MS);
     pty_send_key(s, PTY_KEY_ESC);               /* Esc still saves and leaves */
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_resize(s, 80, 24);
     ASSERT_WAIT_FOR(s, "Body:    1 line", WAIT_MS);
     discard(s);
@@ -433,9 +434,9 @@ static void test_rv_a_attach_prompt(void) {
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     pty_send_str(s, "a");
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     type_rel_to_cwd(s, g_attach);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
     ASSERT_SCREEN_NOT_CONTAINS(s, "(none)");
@@ -451,9 +452,9 @@ static void test_rv_a_tab_completes(void) {
     ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments/not", g_home);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     type_rel_to_cwd(s, dir);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_TAB);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ENTER);
@@ -477,7 +478,7 @@ static void test_rv_colon_menu(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard draft?");
     pty_send_str(s, "-");                       /* Remove with nothing attached: nothing */
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_DOWN); pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
     PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "(none)")) && (pty_row_contains(s, 0, "Review: Message")));
@@ -503,7 +504,7 @@ static void test_rv_menu_keys(void) {
     char send = menu_letter(rows, n, "Send");
     char rm = menu_letter(rows, n, "Remove an attachment");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     char k[2] = { rm, 0 };
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
@@ -539,7 +540,7 @@ static void test_rv_send_asks_and_declines(void) {
     ASSERT(s != NULL, "rv send: reached");
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
     ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
@@ -557,7 +558,7 @@ static void test_rv_send_yes(void) {
     ASSERT(s != NULL, "rv send yes: reached");
     pty_send_str(s, "-");
     ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
     pty_send_str(s, "y");
@@ -628,7 +629,7 @@ static void test_rv_unbound_keys(void) {
     const char *keys[] = { "s", "d", "x", "S", "j", " " };
     for (int i = 0; i < 6; i++) {
         pty_send_str(s, keys[i]);
-        pty_settle(s, 150);
+        pty_keys_done(s);
     }
     pty_send_key(s, PTY_KEY_UP); pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER); pty_send_key(s, PTY_KEY_TAB);

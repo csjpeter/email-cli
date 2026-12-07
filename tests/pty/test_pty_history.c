@@ -17,6 +17,7 @@
 #define _XOPEN_SOURCE 600
 
 #include "ptytest.h"
+#include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
 #include "wait_scale.h"
@@ -119,16 +120,16 @@ static PtySession *at_list(void) {
     PtySession *s = tui_open();
     if (!s) return NULL;
     if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
-    pty_settle(s, 200);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -163,7 +164,7 @@ static PtySession *at_recent(void) {
     if (!s) return NULL;
     pty_send_str(s, "H");
     if (pty_wait_for(s, "Recent changes", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -217,7 +218,7 @@ static void test_hist_tui_help_empty(void) {
     CHECK(s, find_row(s, "Revert") >= 0 || find_row(s, "Back") >= 0 || find_row(s, "Esc") >= 0,
           "? opens a help made from the key table");
     pty_send_key(s, PTY_KEY_ESC);
-    pty_settle(s, 300);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
     CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0, "Esc leaves the view");
     pty_close(s);
@@ -270,7 +271,7 @@ static void test_hist_tui_overtaken(void) {
     if (!s) return;
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, 400);
+    pty_keys_done(s);
     pty_send_str(s, "y");
     PTY_AWAIT(s, (row_has(s, 23, "was overtaken")) && (find_row(s, "reverts") < 0));
     CHECK(s, row_has(s, 23, "was overtaken"), "an overtaken step is refused in words");
@@ -285,10 +286,10 @@ static PtySession *star_then_history(void) {
     PtySession *s = at_list();
     if (!s) return NULL;
     pty_send_str(s, "*");
-    pty_settle(s, 600);
+    pty_keys_done(s);
     pty_send_str(s, "H");
     if (pty_wait_for(s, "Recent changes", WAIT_MS) != 0) { pty_close(s); return NULL; }
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     return s;
 }
 
@@ -309,7 +310,7 @@ static void test_hist_tui_revert_and_revert_again(void) {
           "the revert is the newest step and names the step it reverts");
     CHECK(s, row_has(s, 3, "flag") && !row_has(s, 3, "reverts"), "the first step stays");
     pty_send_key(s, PTY_KEY_UP);      /* the selection stays on step 1 */
-    pty_settle(s, 300);
+    pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);   /* the revert, on the first row */
     PTY_AWAIT(s, find_row(s, "Revert step 2") >= 0);
     CHECK(s, find_row(s, "Revert step 2") >= 0, "the revert can be reverted");
@@ -326,7 +327,7 @@ static void test_hist_tui_reader(void) {
     ASSERT(s != NULL, "the message list opens");
     if (!s) return;
     pty_send_key(s, PTY_KEY_ENTER);
-    pty_settle(s, SETTLE_MS);
+    pty_keys_done(s);
     pty_send_str(s, "H");
     CHECK(s, pty_wait_for(s, "History of mail INBOX/", WAIT_MS) == 0,
           "H in the reader opens the history of this message");

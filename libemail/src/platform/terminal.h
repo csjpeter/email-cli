@@ -96,6 +96,20 @@ static inline void terminal_raw_exit_ptr(TermRawState **p) {
 TermKey terminal_read_key(void);
 
 /**
+ * @brief Observable progress of the input loops (EMAIL-338).
+ *
+ * Every place that is about to wait for input from @p fd calls this.  With
+ * $EMAIL_TUI_KEY_LOG naming a file, and no input waiting on @p fd, standard
+ * output is flushed and one line "idle SEQ NS" is appended: SEQ counts the
+ * records of this process, NS is CLOCK_MONOTONIC in nanoseconds taken before
+ * the input was checked.  A record whose NS is later than the moment a key was
+ * written therefore says that the key has been handled and its drawing written.
+ * Does nothing without the variable.  For the tests and for scripts that drive
+ * the programs through a terminal.
+ */
+void terminal_idle_mark(int fd);
+
+/**
  * Whether a key (or any input byte) is waiting on standard input, without
  * blocking (EMAIL-305).  A long job driven by the event loop (the body
  * search) asks this between its steps, so that a key press is answered at

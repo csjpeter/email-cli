@@ -37,6 +37,8 @@ typedef struct {
     pid_t feeder;
     pthread_t drainer;          /* reads what the unit writes, so the pty never fills up */
     volatile int stop;
+    char keys[PATH_MAX];        /* the unit's key log (terminal_idle_mark()) */
+    char *saved_keys;           /* $EMAIL_TUI_KEY_LOG before, or NULL */
     char *buf;
     size_t len, cap;
 } PtyStdio;
@@ -68,6 +70,7 @@ static inline void *pty_stdio_drain(void *arg) {
 /** Starts the redirection; returns 0, or -1 when no terminal could be made. */
 static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *input) {
     memset(p, 0, sizeof(*p));
+    if (require_quiet_machine("the start of a unit on a terminal") != 0) return -1;
     p->master = posix_openpt(O_RDWR | O_NOCTTY);
     if (p->master < 0 || grantpt(p->master) != 0 || unlockpt(p->master) != 0) return -1;
     const char *name = ptsname(p->master);
@@ -87,25 +90,34 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
     clearerr(stdin);
     alarm(30);   /* a unit that waits for a key that never comes ends the run, loudly */
     p->feeder = -1;
+    char log[48];
+    snprintf(log, sizeof log, "unit-keys-%ld.log", (long)getpid());
+    snprintf(p->keys, sizeof p->keys, "%s", test_path(log));
+    unlink(p->keys);
+    const char *had = getenv("EMAIL_TUI_KEY_LOG");
+    p->saved_keys = had ? strdup(had) : NULL;
+    setenv("EMAIL_TUI_KEY_LOG", p->keys, 1);
     if (input && *input) {
         p->feeder = fork();
         if (p->feeder == 0) {
             /* Type once the unit waits for input (EMAIL-324): no guess at
              * how long it takes to get there. */
             (void)test_wait_sleeping(getppid(), 5000);
-            /* A '|' in the input is a pause, so that an Esc is not taken
-             * for the start of an Alt+key.  A stand, not a wait: the pause
-             * must outlast the key decoder's Esc timeout, a duration by
-             * definition. */
+            /* A '|' in the input ends a step: the next keys are typed once
+             * the unit has handled these and waits again, by its key log
+             * (EMAIL-338).  So an Esc is never taken for the start of an
+             * Alt+key, without any pause. */
+            long long sent = 0;
             for (const char *s = input; *s;) {
                 if (*s == '|') {
-                    struct timespec gap = { 0, 250 * 1000000L };
-                    nanosleep(&gap, NULL);
+                    if (test_key_log_wait(p->keys, sent, 5000 * test_wait_scale()) != 0)
+                        fprintf(stderr, "pty_stdio: no key log record before '%.20s'\n", s);
                     s++;
                     continue;
                 }
                 size_t len = strcspn(s, "|");
                 if (write(p->master, s, len) != (ssize_t)len) break;
+                sent = test_now_ns();
                 s += len;
             }
             /* A unit still waiting for a key after this is stuck: Ctrl-C frees it,
@@ -135,6 +147,10 @@ static inline void pty_stdio_end(PtyStdio *p, char *out, size_t cap) {
         kill(p->feeder, SIGKILL);
         waitpid(p->feeder, &st, 0);
     }
+    if (p->saved_keys) setenv("EMAIL_TUI_KEY_LOG", p->saved_keys, 1);
+    else unsetenv("EMAIL_TUI_KEY_LOG");
+    free(p->saved_keys);
+    unlink(p->keys);
     p->stop = 1;
     pthread_join(p->drainer, NULL);
     if (out && cap) {

@@ -3,6 +3,7 @@
 /* Created: 2026-10-16 */
 /* The event wait that also reports a terminal resize. */
 #include "key_events.h"
+#include "platform/terminal.h"
 
 #include <tuikit/tty.h>
 #include <errno.h>
@@ -61,6 +62,7 @@ int key_events_next(int fd, tui_decoder *d, tui_event *ev, int idle_ms) {
             ts.tv_nsec = (long)(wait % 1000) * 1000000L;
             tsp = &ts;
         }
+        if (!pending) terminal_idle_mark(fd);
         int pr = ppoll(&pfd, 1, tsp, &orig);
         int err = errno;
         sigprocmask(SIG_SETMASK, &orig, NULL);

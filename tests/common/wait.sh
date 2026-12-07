@@ -36,3 +36,19 @@ port_listens() {
 port_closed() {
     ! port_listens "$1"
 }
+
+# no_mocks_left PREFIX: succeeds when no process whose command line starts
+# with PREFIX (the path of the runner's own mock binaries) is left; one that
+# is gets named and killed, and the call fails (EMAIL-339).
+no_mocks_left() {
+    local left rc=0 pid
+    left=$(pgrep -af "^$1") || rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    if [ "$rc" -ne 0 ]; then echo "  [FAIL] pgrep failed ($rc)" >&2; return 1; fi
+    echo "  [FAIL] mock servers left running (killed):" >&2
+    echo "$left" >&2
+    for pid in $(echo "$left" | cut -d' ' -f1); do
+        kill "$pid" || echo "  kill $pid failed" >&2
+    done
+    return 1
+}

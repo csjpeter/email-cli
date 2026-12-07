@@ -693,6 +693,7 @@ static void handle_connection(int fd) {
 /* ── Main ─────────────────────────────────────────────────────────── */
 
 int main(void) {
+    mock_die_with_parent();
     /* A client that goes away mid-response must not kill the server (EMAIL-42). */
     signal(SIGPIPE, SIG_IGN);
 

@@ -26,8 +26,12 @@ cleanup() {
     local p
     for p in $PIDS; do
         [ -d "/proc/$p" ] && kill "$p"
+        wait "$p"    # death by SIGTERM, not a verdict
     done
+    local left=0
+    no_mocks_left "$WORK/mocks/" || left=1    # EMAIL-339
     [ -n "$WORK" ] && [ -d "$WORK" ] && ( cd "$WORK" && rm -rf home mocks ports ) && rmdir "$WORK"
+    [ "$left" -eq 0 ] || exit 1
 }
 trap cleanup EXIT
 

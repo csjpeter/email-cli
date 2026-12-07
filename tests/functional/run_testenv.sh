@@ -62,7 +62,23 @@ for fn in testenv_create testenv_install testenv_push testenv_exec testenv_destr
     type "$fn" >/dev/null && ok "5.$fn defined" || bad "5.$fn missing"
 done
 
-rm -f "$WORK/bin/sudo" "$SUDO_LOG" "$WORK/rc"
+# EMAIL-339: no_mocks_left names, kills and fails for a mock a runner left.
+# shellcheck source=../common/wait.sh
+. "$ROOT/tests/common/wait.sh"
+ln -s "$(command -v sleep)" "$WORK/bin/mock_stand"
+"$WORK/bin/mock_stand" 60 &     # a stand for a mock the cleanup missed
+left_pid=$!
+is_running() { pgrep -f "^$WORK/bin/mock_" >/dev/null; }    # exit status only
+wait_for 10 is_running || bad "6.0 the stand did not start"
+out=$(no_mocks_left "$WORK/bin/mock_" 2>&1); rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q "$left_pid .*mock_stand" \
+    && ok "6.1 a mock that was left fails the check and is named" || bad "6.1 (rc=$rc: $out)"
+wait "$left_pid"; rc=$?
+[ "$rc" -eq 143 ] && ok "6.2 and it is killed" || bad "6.2 (status $rc)"
+out=$(no_mocks_left "$WORK/bin/mock_" 2>&1); rc=$?
+[ "$rc" -eq 0 ] && [ -z "$out" ] && ok "6.3 with none left it passes" || bad "6.3 (rc=$rc: $out)"
+
+rm -f "$WORK/bin/sudo" "$WORK/bin/mock_stand" "$SUDO_LOG" "$WORK/rc"
 rmdir "$WORK/bin" "$WORK"
 echo "=== run_testenv: $PASSED passed, $FAILED failed ==="
 [ "$FAILED" -eq 0 ]

@@ -4,6 +4,7 @@
 /* Per-process scratch directory of the C test suites, under build/. */
 #include "test_scratch.h"
 
+#include <dirent.h>
 #include <fnmatch.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,8 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -34,6 +37,99 @@ static char  g_root[PATH_MAX];
 static pid_t g_owner;
 static char *g_paths[MAX_PATHS];
 static int   g_npaths;
+
+/* ── No process outlives its test (EMAIL-339) ───────────────────────────── */
+
+static pid_t g_guard;
+
+/* Every child a test program forks itself (a mock in-process or exec'd, a pty
+ * feeder) is killed when its parent ends, however it ends.  Not a grandchild:
+ * the code under test detaches processes on purpose (the browser launcher),
+ * and those must outlive the child that started them. */
+static void die_with_parent(void)
+{
+    if (getppid() != g_guard) return;
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
+        perror("prctl(PR_SET_PDEATHSIG)");
+        _exit(126);
+    }
+}
+
+/* The parent of @p pid, or -1 when it cannot be read (it has just gone). */
+static pid_t parent_of(pid_t pid)
+{
+    char path[64], buf[512];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    const char *p = strrchr(buf, ')');       /* the name may hold anything */
+    int ppid = -1;
+    if (!p || sscanf(p + 1, " %*c %d", &ppid) != 1) return -1;
+    return ppid;
+}
+
+static int no_child_runs(void *arg)
+{
+    (void)arg;
+    pid_t r;
+    while ((r = waitpid(-1, NULL, WNOHANG)) > 0)
+        ;                                     /* reap what has ended */
+    return r < 0;                             /* ECHILD: none at all */
+}
+
+int test_children_left(int ms)
+{
+    if (test_wait_until(no_child_runs, NULL, ms) == 0) return 0;
+    DIR *d = opendir("/proc");
+    if (!d) { perror("/proc"); return 1; }
+    int left = 0;
+    for (struct dirent *e; (e = readdir(d)) != NULL; ) {
+        pid_t pid = (pid_t)atoi(e->d_name);
+        if (pid <= 0 || parent_of(pid) != getpid()) continue;
+        char path[64], cmd[256] = "?";
+        snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            size_t n = fread(cmd, 1, sizeof(cmd) - 1, f);
+            if (n > 0) cmd[n] = '\0';         /* argv[0] */
+            fclose(f);
+        }
+        fprintf(stderr, "  [FAIL] left running by the test: pid %d %s (killed)\n",
+                (int)pid, cmd);
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        left++;
+    }
+    closedir(d);
+    return left;
+}
+
+static void check_children_at_exit(void)
+{
+    if (g_guard != getpid()) return;
+    if (test_children_left(2000) == 0) return;
+    fflush(NULL);
+    _exit(EXIT_FAILURE);
+}
+
+void test_guard_children(void)
+{
+    g_guard = getpid();
+}
+
+/* Before main(): registered first, so it runs after every other atexit step. */
+__attribute__((constructor)) static void guard_init(void)
+{
+    int rc = pthread_atfork(NULL, NULL, die_with_parent);
+    if (rc != 0 || atexit(check_children_at_exit) != 0) {
+        fprintf(stderr, "test_scratch: cannot guard the child processes\n");
+        exit(EXIT_FAILURE);
+    }
+    test_guard_children();
+}
 
 static int mkdir_p(const char *path)
 {

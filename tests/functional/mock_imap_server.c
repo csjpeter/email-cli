@@ -907,6 +907,7 @@ static void handle_client(SSL *ssl) {
 }
 
 int main(void) {
+    mock_die_with_parent();
     /* A client that disconnects while the server is still writing (a PTY
      * test closing its terminal, a killed email-cli) must not take the
      * server with it: SIGPIPE's default action terminates the process, and

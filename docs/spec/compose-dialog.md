@@ -96,7 +96,12 @@ To and Subject; the bottom line is the status line: `Esc save and continue  Ctrl
 * The draft is `<data dir>/email-cli/compose-draft` (mode 0600): the lines
   `To:`, `Cc:`, `Bcc:`, `Subject:`, `In-Reply-To:`, one `Attach:` per file,
   a blank line, the body (`libemail/src/core/compose_draft.c`).
-* A later compose finds it and asks `Resume it? [y/N]`.
+* Each field of the file is one line: a CR or LF in a field is saved as a space
+  (`?` in an attachment path), and forward and reply-all strip control
+  characters from the decoded Subject, To and Cc (EMAIL-341).
+* A later compose finds it and asks `Resume it?` (Yes/No, No by default),
+  naming To, Cc, Bcc, Subject and every attachment the draft restores (an empty
+  Cc or Bcc is left out; the dialog scrolls when the list is long).
 * The draft is removed by sending, by a send that was kept in Drafts, and by
   the review screen's confirmed discard.  Bcc is stripped from the bytes sent over SMTP
   and the SMTP envelope is To + Cc + Bcc (EMAIL-303); the copy kept in Sent keeps the Bcc header.

@@ -23,6 +23,15 @@ static int draft_path(char *buf, size_t size, const char *suffix) {
     return 0;
 }
 
+/* Writes "Name: value" as exactly one line (EMAIL-341): a CR or LF in the value
+ * would otherwise be read back as further fields (a Bcc, an attachment). */
+static void put_field(FILE *f, const char *name, const char *value, char subst) {
+    fprintf(f, "%s: ", name);
+    for (const char *p = value; *p; p++)
+        fputc(*p == '\r' || *p == '\n' ? subst : *p, f);
+    fputc('\n', f);
+}
+
 int compose_draft_save(const ComposeDraft *d) {
     char path[1100], tmp[1110];
     if (draft_path(path, sizeof(path), "") != 0 ||
@@ -36,10 +45,14 @@ int compose_draft_save(const ComposeDraft *d) {
         return -1;
     }
     fchmod(fileno(f), 0600);
-    fprintf(f, "To: %s\nCc: %s\nBcc: %s\nSubject: %s\nIn-Reply-To: %s\n",
-            d->to, d->cc, d->bcc, d->subject, d->in_reply_to);
+    put_field(f, "To", d->to, ' ');
+    put_field(f, "Cc", d->cc, ' ');
+    put_field(f, "Bcc", d->bcc, ' ');
+    put_field(f, "Subject", d->subject, ' ');
+    put_field(f, "In-Reply-To", d->in_reply_to, ' ');
+    /* '?', not a space: a changed path stays visibly wrong on the review screen */
     for (int i = 0; i < d->attach_count; i++)
-        fprintf(f, "Attach: %s\n", d->attach[i]);
+        put_field(f, "Attach", d->attach[i], '?');
     fputc('\n', f);
     if (d->body) fputs(d->body, f);
     if (fclose(f) != 0 || rename(tmp, path) != 0) {
@@ -90,6 +103,28 @@ void compose_draft_remove(void) {
     if (draft_path(path, sizeof(path), "") != 0) return;
     if (unlink(path) != 0 && errno != ENOENT)
         fprintf(stderr, "email-cli: compose draft: %s: %s\n", path, strerror(errno));
+}
+
+/* Appends "label: value" and a newline at @p off; an empty optional field is left out. */
+static size_t add_line(char *buf, size_t size, size_t off,
+                       const char *label, const char *value) {
+    if (off >= size) return off;
+    int n = snprintf(buf + off, size - off, "%s: %s\n", label, value);
+    return n < 0 ? off : off + (size_t)n;
+}
+
+char *compose_draft_question(const ComposeDraft *d) {
+    size_t size = sizeof(*d) + 512;   /* every field, its label and the question */
+    char *q = malloc(size);
+    if (!q) return NULL;
+    size_t off = add_line(q, size, 0, "To", d->to);
+    if (d->cc[0])  off = add_line(q, size, off, "Cc", d->cc);
+    if (d->bcc[0]) off = add_line(q, size, off, "Bcc", d->bcc);
+    off = add_line(q, size, off, "Subject", d->subject);
+    for (int i = 0; i < d->attach_count; i++)
+        off = add_line(q, size, off, "Attach", d->attach[i]);
+    if (off < size) snprintf(q + off, size - off, "\nResume it?");
+    return q;
 }
 
 void compose_draft_free(ComposeDraft *d) {

@@ -1323,12 +1323,10 @@ static int cmd_compose_interactive(Config *cfg,
     {
         ComposeDraft old;
         if (compose_draft_load(&old) == 0) {
-            char qtext[2048];
-            snprintf(qtext, sizeof qtext, "To: %s\nSubject: %s\n\nResume it?",
-                     old.to, old.subject);
+            RAII_STRING char *qtext = compose_draft_question(&old);
             int resume = 0;
             tui_dialog qd;
-            if (tui_dialog_confirm(&qd, "Unsent draft found", qtext, 0) == 0) {
+            if (qtext && tui_dialog_confirm(&qd, "Unsent draft found", qtext, 0) == 0) {
                 RAII_TERM_RAW TermRawState *rawq = terminal_raw_enter();
                 tui_frame_run_dialog(&qd);
                 resume = qd.state == TUI_DIALOG_OK && qd.answer == 1;

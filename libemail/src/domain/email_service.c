@@ -9460,6 +9460,19 @@ static char *original_text(const char *raw) {
     return body_text;
 }
 
+/* A decoded header value is one line (EMAIL-341): an encoded word may hold CR,
+ * LF or any other control character.  TAB becomes a space, the rest is dropped. */
+static void strip_header_controls(char *s) {
+    if (!s) return;
+    char *w = s;
+    for (const char *r = s; *r; r++) {
+        unsigned char c = (unsigned char)*r;
+        if (c == '\t') *w++ = ' ';
+        else if (c >= 0x20 && c != 0x7f) *w++ = (char)c;
+    }
+    *w = '\0';
+}
+
 /* ── Forward (the TUI's 'F', EMAIL-134) ───────────────────────────────── */
 
 int email_service_forward_compose(const char *raw, const char *note,
@@ -9471,6 +9484,7 @@ int email_service_forward_compose(const char *raw, const char *note,
     char *subj_raw = mime_get_header(raw, "Subject");
     char *subj_dec = subj_raw ? mime_decode_words(subj_raw) : strdup("");
     free(subj_raw);
+    strip_header_controls(subj_dec);
     size_t slen = strlen("Fwd: ") + (subj_dec ? strlen(subj_dec) : 0) + 1;
     char *subject = malloc(slen);
     if (!subject) { free(subj_dec); return -1; }
@@ -9636,6 +9650,8 @@ char *email_service_reply_all_cc(const char *raw, const char *own) {
     char *dec_to  = orig_to ? mime_decode_words(orig_to) : NULL;
     char *dec_cc  = orig_cc ? mime_decode_words(orig_cc) : NULL;
     free(orig_to); free(orig_cc);
+    strip_header_controls(dec_to);
+    strip_header_controls(dec_cc);
 
     char combined[2048] = "";
     if (dec_to && dec_to[0])

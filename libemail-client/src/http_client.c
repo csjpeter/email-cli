@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-10-16 */
 /* A small HTTP/1.1 client on OpenSSL: the REST calls of the library. */
+#include "platform/clock.h"
 #include "http_client.h"
 #include "logger.h"
 #include "net_tls.h"
@@ -121,22 +122,15 @@ typedef struct {
     NetConn      *c;
     unsigned char buf[8192];
     size_t        pos, len;
-    long long     deadline_ms;   /* CLOCK_MONOTONIC; 0 = no total limit */
+    long long     deadline_ms;   /* clock_mono_ms(); 0 = no total limit */
     char          why[400];      /* why the response was given up; "" = see c */
     const char   *host;
     int           port, total_s;
 } Reader;
 
-static long long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static int rd_fill(Reader *r)
 {
-    if (r->deadline_ms && now_ms() >= r->deadline_ms) {
+    if (r->deadline_ms && clock_mono_ms() >= r->deadline_ms) {
         snprintf(r->why, sizeof(r->why),
                  "read from %s:%d failed: the request took longer than %d s",
                  r->host, r->port, r->total_s);
@@ -272,7 +266,7 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     int timeout = req->timeout_s > 0 ? req->timeout_s : 30;
     int total = req->total_timeout_s > 0 ? req->total_timeout_s : 0;
     if (total && total < timeout) timeout = total;
-    long long deadline = total ? now_ms() + (long long)total * 1000 : 0;
+    long long deadline = total ? clock_mono_ms() + (long long)total * 1000 : 0;
 
     NetConn *c = net_connect(u.host, u.port, u.tls, u.tls /* verify https */,
                              timeout, err, err_len);

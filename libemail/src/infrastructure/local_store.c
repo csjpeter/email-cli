@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-03-26 */
 /* Local message storage with reverse digit bucketing and text indexes. */
+#include "platform/clock.h"
 #include "local_store.h"
 #include "fs_util.h"
 #include "mime_util.h"
@@ -2419,10 +2420,7 @@ int local_save_outgoing(const char *folder, const char *msg, size_t msg_len) {
     /* Generate temporary UID: t<milliseconds_since_epoch> */
     char uid[17];
     {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        long long ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-        snprintf(uid, sizeof(uid), "t%lld", ms);
+        snprintf(uid, sizeof(uid), "t%lld", clock_now_ms());
     }
 
     /* Save full message */

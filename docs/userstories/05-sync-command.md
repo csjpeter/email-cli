@@ -11,7 +11,8 @@ email-cli sync
 
 ## Behaviour
 1. Checks for a running sync via PID file (`~/.cache/email-cli/sync.pid`).
-   If another `email-cli sync` is already running, exits immediately.
+   If another sync is running (the pid belongs to `email-cli`, `email-sync` or
+   `email-tui`), exits immediately.  One run holds the lock for all its accounts.
 2. Fetches the full folder list from the IMAP server (`LIST "" "*"`).
 3. Saves the folder list to the local cache (`folders.cache`) for instant future use.
 4. For each folder:

@@ -42,4 +42,43 @@ int platform_pid_is_program(pid_t pid, const char *progname);
  */
 int platform_comm_file_is_program(const char *comm_path, const char *progname);
 
+/** @brief What a program run by PlatformProcessPort.run did. */
+typedef struct {
+    int   status;   /**< exit status; 127 not started, 128+N killed by signal N */
+    char *out;      /**< its whole standard output, never NULL after run() == 0 */
+    char *err;      /**< its whole standard error, never NULL after run() == 0 */
+} PlatformRunResult;
+
+/** @brief Frees the texts of @p result. */
+void platform_run_result_free(PlatformRunResult *result);
+
+/**
+ * @brief The calls that start processes (policies/code-design-model.md: the
+ *        logic gets the port; a test gives a fake).
+ */
+typedef struct {
+    /**
+     * Runs argv[0] (found on PATH) and waits for it.  @p input (may be NULL)
+     * is its standard input.
+     * @return 0 with @p result filled in (whatever the exit status), -1 with
+     *         errno when no process could be made.
+     */
+    int (*run)(char *const argv[], const char *input, PlatformRunResult *result);
+    /**
+     * Runs work(arg) in a background process with its stdio on /dev/null.
+     * @return 0, or -1 with errno when no process could be made.
+     */
+    int (*spawn_work)(void (*work)(void *arg), void *arg);
+    /**
+     * Starts argv[0] in a session of its own with its stdio on /dev/null.
+     * @p done is called from a signal handler when it exits, so it may only
+     * set flags; the signal interrupts a blocked read().
+     * @return 0, or -1 with errno when no process could be made.
+     */
+    int (*spawn_program)(char *const argv[], void (*done)(void));
+} PlatformProcessPort;
+
+/** @brief The real processes of this system. */
+const PlatformProcessPort *platform_process_port(void);
+
 #endif /* PLATFORM_PROCESS_H */

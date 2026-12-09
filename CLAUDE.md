@@ -70,13 +70,14 @@ The project follows a strict layered CLEAN architecture with zero circular depen
 
 ```
 Application    →  src/main.c, main_ro.c, main_sync.c, main_tui.c, main_import_rules.c
-Domain         →  libemail/src/domain/{email_service,history_service,history_view}.c
+Domain         →  libemail/src/domain/{email_service,history_service,history_view,
+                                        sync_lock,cron_table}.c
 Infrastructure →  libemail/src/infrastructure/{config_store,local_store,setup_wizard,
                                                   mail_rules,when_expr,op_history}.c + mail_account.h
 Core           →  libemail/src/core/{logger,fs_util,config,mime_util,html_parser,html_render,
                                      imap_util,input_line,path_complete}.c + raii.h
-Platform       →  libemail/src/platform/{terminal,path,process,credential_key}.h + html_medium.h
-                    libemail/src/platform/posix/{terminal,path,process,credential_key,html_medium}.c    (Linux)
+Platform       →  libemail/src/platform/{terminal,path,process,clock,credential_key}.h + html_medium.h
+                    libemail/src/platform/posix/{terminal,path,process,clock,credential_key,html_medium}.c    (Linux)
 Mail client    →  libemail-client/src/{email_client,mail_client,imap_client,gmail_client,
                                          gmail_auth,gmail_sync,smtp_adapter,tls_revocation,net_tls,http_client,compose_service,
                                          json_util}.c   (shared library libemail-client)
@@ -186,6 +187,9 @@ authoritative.
 
 ## Platform
 
+The time is read only through `platform/clock.h`, and processes are started only
+through the port of `platform/process.h` (EMAIL-340); a test gives fakes.
+
 **The target platform is Linux (Debian).** A release for, or support of, macOS,
 iOS, Android or Windows is not a goal and nothing in this project may claim it
 (see `../policies/platform-scope-model.md`).  What binds the project to Linux is
@@ -194,7 +198,7 @@ dependency is added.
 
 Platform-specific behaviour is isolated in `libemail/src/platform/`: a thin C
 header per concern (`terminal.h`, `path.h`, `process.h`, `credential_key.h`,
-`html_medium.h`) and its implementation in `platform/posix/`, chosen by CMake.
+`html_medium.h`, `clock.h`) and its implementation in `platform/posix/`, chosen by CMake.
 No `#ifdef` platform guards in shared code, and none written for a platform
 nobody builds on.  Prefer standard C11 / POSIX where the portable form is no
 harder to write; GCC is the compiler.

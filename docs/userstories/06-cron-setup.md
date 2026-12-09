@@ -13,7 +13,9 @@ email-sync cron setup
 1. Reads `sync_interval` from config (minutes between syncs).
 2. If `sync_interval` is not configured (≤ 0), defaults to 5 minutes, saves the
    default to config, and informs the user.
-3. Checks the current user crontab for an existing `email-sync` entry.
+3. Checks the current user crontab for an existing `email-sync` entry.  A user
+   without a crontab has an empty one; when `crontab -l` fails otherwise, the
+   command stops with its exit status and message and writes nothing.
 4. If an entry already exists, prints a message and exits without modifying the crontab.
 5. Otherwise, adds a new crontab entry:
    `*/<interval> * * * * /path/to/email-sync >> ~/.cache/email-cli/sync.log 2>&1`
@@ -32,4 +34,4 @@ Cron job already installed. Run 'email-sync cron remove' first to change the int
 
 ## Exit Codes
 - `0` success or already installed
-- `1` error (e.g., `crontab` command not found)
+- `1` error (e.g., `crontab` command not found, or the crontab cannot be read or written)

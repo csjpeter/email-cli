@@ -9,7 +9,8 @@ email-sync cron remove
 ```
 
 ## Behaviour
-1. Reads the current user crontab.
+1. Reads the current user crontab.  If it cannot be read, prints what `crontab`
+   said, changes nothing and exits with `1`.
 2. Removes any line containing `email-sync` (or legacy `email-cli sync`).
 3. Installs the filtered crontab.
 4. If no such entry was found, prints a message and exits normally.

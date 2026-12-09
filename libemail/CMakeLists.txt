@@ -8,6 +8,7 @@ set(LIBEMAIL_PLATFORM_SOURCES
     src/platform/posix/path.c
     src/platform/posix/html_medium.c
     src/platform/posix/process.c
+    src/platform/posix/clock.c
     src/platform/posix/credential_key.c
 )
 
@@ -39,6 +40,8 @@ add_library(libemail STATIC
     src/infrastructure/mail_rules.c
     src/infrastructure/op_history.c
     src/domain/email_service.c
+    src/domain/sync_lock.c
+    src/domain/cron_table.c
     src/domain/history_service.c
     src/domain/history_view.c
     ${LIBEMAIL_PLATFORM_SOURCES}

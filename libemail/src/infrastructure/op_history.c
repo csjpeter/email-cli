@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-10-22 */
 /* The operation history: an append-only file of recorded steps. */
+#include "platform/clock.h"
 #include "op_history.h"
 #include "fs_util.h"
 #include "platform/path.h"
@@ -133,7 +134,7 @@ long op_history_record(const OpRecord *rec) {
 
     unsigned long id = last_id(fd) + 1;
     char ts[32];
-    time_t now = time(NULL);
+    time_t now = clock_now();
     struct tm tmv;
     gmtime_r(&now, &tmv);
     strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", &tmv);

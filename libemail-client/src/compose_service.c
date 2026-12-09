@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-04-13 */
 /* Builds RFC 2822 messages and extracts reply and forward metadata. */
+#include "platform/clock.h"
 #include "compose_service.h"
 #include "mime_util.h"
 #include <stdio.h>
@@ -160,7 +161,7 @@ int compose_build_message(const ComposeParams *p, char **out, size_t *outlen) {
     }
 
     /* Date header in RFC 2822 format */
-    time_t now = time(NULL);
+    time_t now = clock_now();
     struct tm tm_local;
     localtime_r(&now, &tm_local);
     char date_str[64];

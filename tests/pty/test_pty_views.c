@@ -3696,14 +3696,57 @@ static void test_lk_filter_without_match(void) {
     lk_env(0);
 }
 
+/* The pipe that stands for cached message @p uid of the 30. */
+static const char *bs_gate_path(int uid) {
+    static char path[1024];
+    char rel[256];
+    snprintf(rel, sizeof(rel), "home/.local/share/email-cli/accounts/testuser/store/INBOX/%d/%d/%016d.eml",
+             uid % 10, uid / 10 % 10, uid);
+    snprintf(path, sizeof(path), "%s", TP(rel));
+    return path;
+}
+
+static void bs_gates(void) {
+    for (int uid = 1; uid <= 30; uid++) {
+        char dir[1024];
+        snprintf(dir, sizeof(dir), "%s", bs_gate_path(uid));
+        *strrchr(dir, '/') = '\0';
+        for (char *p = dir + 1; ; p++) {
+            if (*p && *p != '/') continue;
+            char c = *p;
+            *p = '\0';
+            mkdir(dir, 0700);              /* an existing one is fine */
+            *p = c;
+            if (!c) break;
+        }
+        ASSERT(mkfifo(bs_gate_path(uid), 0600) == 0, "body search: a gate is made");
+    }
+}
+
+/* Lets the message the search stands on go, if any, until the screen shows
+ * @p text (@p shown 1) or no longer shows it (0).  A pipe without a reader
+ * refuses the writer, so nothing is lost.  @return 1 when it came to that. */
+static int bs_release(PtySession *s, const char *text, int shown) {
+    for (int tries = 0; tries < 100; tries++) {
+        if ((pty_wait_for(s, shown ? text : "no such text", 50) == 0) == shown &&
+            pty_screen_contains(s, text) == shown) return 1;
+        for (int uid = 1; uid <= 30; uid++) {
+            int fd = open(bs_gate_path(uid), O_WRONLY | O_NONBLOCK);
+            if (fd >= 0) { close(fd); break; }
+        }
+    }
+    return 0;
+}
+
 /* EMAIL-305: the body search runs a step at a time, so keys answer at once.
- * A pause per message (the test hook) makes the 30-message search last about
- * three seconds; during it Tab switches the scope, a new character restarts
+ * Every cached message is a pipe with no writer, so the search stands on the
+ * one it reads until the test lets that one go (EMAIL-340); during it Tab switches the scope, a new character restarts
  * the search, Esc stops it, and the line says how far it has got. */
 static void lk_body_search_body(void) {
     PtySession *s = lk_open();
     ASSERT(s != NULL, "body search: opens");
     if (!s) return;
+    bs_gates();
     pty_send_str(s, "/");
     ASSERT_WAIT_FOR(s, "Filter", WAIT_MS);
     pty_send_str(s, "zzzz");
@@ -3720,14 +3763,16 @@ static void lk_body_search_body(void) {
     /* A key during the search is answered at once: Tab leaves the Body scope
      * and cancels the search (Since with a text that is no date: everything). */
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT(pty_wait_for(s, "Showing 30 of 30", 1000) == 0, "body search: Tab answers during the search");
+    ASSERT(bs_release(s, "Showing 30 of 30", 1), "body search: Tab answers during the search");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Searching ");
     /* Back to Body (Shift+Tab from Since) and a new search. */
     pty_send_key(s, PTY_KEY_SHIFT_TAB);
     ASSERT(pty_wait_for(s, "Searching ", 1000) == 0, "body search: restarts on the scope change");
     pty_send_key(s, PTY_KEY_BACK);                       /* the query changes: restart */
-    ASSERT(pty_wait_for(s, "Searching ", 1000) == 0, "body search: restarts on a changed query");
+    ASSERT(bs_release(s, "]: zzz_", 1), "body search: restarts on a changed query");
+    ASSERT_SCREEN_CONTAINS(s, "Searching ");
     pty_send_key(s, PTY_KEY_ESC);                        /* Esc cancels it */
+    ASSERT(bs_release(s, "Searching ", 0), "body search: Esc stops the search");
     PTY_AWAIT(s, (!pty_screen_contains(s, "Searching ")) && (pty_screen_contains(s, "Filter [")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Searching ");
     ASSERT_SCREEN_CONTAINS(s, "Filter [");               /* the filter itself stays */
@@ -3740,9 +3785,7 @@ static void lk_body_search_body(void) {
 
 static void test_lk_body_search_background(void) {
     lk_env(30);
-    setenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS", "100", 1);
     lk_body_search_body();
-    unsetenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS");
     lk_env(0);
 }
 

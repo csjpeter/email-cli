@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-11-30 */
 /* The log of email-tui: the notices that the header does not show (EMAIL-325). */
+#include "platform/clock.h"
 #include "notice_log.h"
 #include "status_line.h"
 #include "tui_frame.h"
@@ -45,7 +46,7 @@ void notice_log_add(NoticeLevel level, const char *text) {
         g_first = (g_first + 1) % NOTICE_LOG_MAX;
     }
     NoticeEntry *e = &g_entries[slot];
-    e->time = time(NULL);
+    e->time = clock_now();
     e->level = level;
     size_t n = 0;
     while (text[n] && text[n] != '\n' && n + 1 < sizeof(e->text)) n++;

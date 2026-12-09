@@ -44,6 +44,7 @@ add_library(email-client-objects OBJECT
     ${EMC_SRC}/core/config.c
     ${EMC_SRC}/platform/posix/path.c
     ${EMC_SRC}/platform/posix/process.c
+    ${EMC_SRC}/platform/posix/clock.c
     ${EMC_SRC}/platform/posix/credential_key.c
     ${EMC_SRC}/platform/posix/html_medium.c
 )

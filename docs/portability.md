@@ -19,6 +19,7 @@ no code branch for a platform nobody builds on.
 | Dependency | Where | Would need |
 |---|---|---|
 | `termios` raw mode, `ioctl(TIOCGWINSZ)`, `wcwidth(3)` | `libemail/src/platform/posix/terminal.c`, `html_medium.c` | a console-API implementation of `platform/terminal.h` and a bundled `wcwidth` |
+| `fork`, `SIGCHLD`, pipes and `poll` (background and captured processes), `clock_gettime` | `libemail/src/platform/posix/{process,clock}.c` | per-OS process and clock calls behind `platform/process.h` and `platform/clock.h` |
 | `$HOME`, `getpwuid`, XDG base directories | `libemail/src/platform/posix/path.c` | per-OS application directories behind `platform/path.h` |
 | `readlink("/proc/self/exe")` | `libemail/src/platform/posix/path.c` | a per-OS executable-path call |
 | `/proc/<pid>/comm`, `kill(pid, 0)` for PID-file liveness | `libemail/src/platform/posix/process.c` | a per-OS process-identity query behind `platform/process.h` |
@@ -27,7 +28,7 @@ no code branch for a platform nobody builds on.
 | `fopencookie(3)` (glibc) for the plain-output filter | `libemail/src/platform/posix/terminal.c` | a per-OS stream wrapper |
 | `open_memstream(3)` | `libemail/src/platform/posix/html_medium.c` | a `tmpfile`-based replacement |
 | `forkpty`/`<pty.h>`, `-lutil` | `deps/libptytest/`, `tests/pty/` | a ConPTY or per-OS pty layer (test harness only) |
-| `crontab` via `popen` (scheduled sync) | `libemail/src/domain/email_service.c` | a per-OS scheduler (launchd, Task Scheduler) |
+| the `crontab` program (scheduled sync), run through `platform/process.h` | `libemail/src/domain/email_service.c` | a per-OS scheduler (launchd, Task Scheduler) |
 | static glibc: `getaddrinfo` reads `/etc/hosts` and `/etc/resolv.conf` through the NSS modules `files` and `dns` built into glibc 2.34+; other `nsswitch` modules (mdns, systemd-resolved's) are not available, and `iconv` finds only the built-in character sets without the system's gconv modules (`libemail/src/core/charset.c` carries the common single-byte ones) | `src/`, `libemail-client/` (fully static link, EMAIL-103) | a different libc (musl) would need the same checks |
 | CA bundle paths of Debian, RHEL, openSUSE, Alpine | `libemail-client/src/net_tls.c` | a per-OS certificate store |
 | `xdg-open` | `libemail-client/src/gmail_auth.c` | a per-OS URL launcher |

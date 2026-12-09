@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-04-17 */
 /* OAuth2 authorisation and token refresh for the Gmail API. */
+#include "platform/clock.h"
 #include "gmail_auth.h"
 #include "json_util.h"
 #include "logger.h"
@@ -233,9 +234,9 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
         "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n"
         "<html><body><h2>Authorization failed.</h2>"
         "<p>This request does not belong to the login in progress.</p></body></html>";
-    time_t deadline = time(NULL) + 300;
+    time_t deadline = clock_now() + 300;
     for (;;) {
-        time_t left = deadline - time(NULL);
+        time_t left = deadline - clock_now();
         if (left <= 0) {
             ui_error(ui, "Did not receive the authorization code (timed out)");
             return NULL;

@@ -323,7 +323,8 @@ static void fake_crontab_begin(void) {
     snprintf(script, sizeof(script),
              "#!/bin/sh\n"
              "store='%s'\n"
-             "if [ \"$1\" = \"-l\" ]; then [ -f \"$store\" ] && cat \"$store\"; [ -f \"$store\" ]; exit; fi\n"
+             "if [ \"$1\" = \"-l\" ]; then [ -f \"$store\" ] && exec cat \"$store\"; "\
+             "echo 'no crontab for tester' >&2; exit 1; fi\n"
              "if [ \"$1\" = \"-\" ]; then cat > \"$store\"; exit 0; fi\n"
              "exit 2\n", TP("tools-crontab"));
     write_file(TP("tools-bin/crontab"), script);
@@ -384,6 +385,20 @@ static void test_sync_cron(void) {
     c.folder = (char *)"INBOX";
     ASSERT(config_save_account(&c) == 0, "an account without an interval");
     OK(SYNC("cron", "setup"), "sync_interval not configured; using default of 5 minutes.");
+    fake_crontab_end();
+    home_end();
+
+    /* A crontab that cannot be read is left as it is, and crontab is quoted. */
+    home_begin("sync-cron-unreadable");
+    fake_crontab_begin();
+    write_file(TP("tools-bin/crontab"),
+               "#!/bin/sh\n[ \"$1\" = -l ] && { echo 'cannot open your crontab' >&2; exit 1; }\n"
+               "echo written > \"$0.written\"\n");
+    add_imap(ALICE);
+    FAILS(SYNC("cron", "setup"), "cannot open your crontab");
+    FAILS(SYNC("cron", "remove"), "nothing was changed");
+    FAILS(SYNC("cron", "status"), "Cannot read the crontab");
+    ASSERT(access(TP("tools-bin/crontab.written"), F_OK) != 0, "the crontab was not written");
     fake_crontab_end();
     home_end();
 }

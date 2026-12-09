@@ -31,6 +31,7 @@ target_link_libraries(mock-smtp-server OpenSSL::SSL OpenSSL::Crypto)
 set(HARNESS_PLATFORM_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/terminal.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/path.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/clock.c
 )
 
 add_executable(input-line-harness EXCLUDE_FROM_ALL

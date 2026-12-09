@@ -187,7 +187,8 @@ authoritative.
 
 ## Platform
 
-The time is read only through `platform/clock.h`, and processes are started only
+Outside `platform/posix` the time is read only through `platform/clock.h`; the
+mail service starts processes only
 through the port of `platform/process.h` (EMAIL-340); a test gives fakes.
 
 **The target platform is Linux (Debian).** A release for, or support of, macOS,

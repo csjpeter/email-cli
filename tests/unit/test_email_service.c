@@ -215,6 +215,13 @@ static void test_process_port_use(void) {
 
 /* The lock is held for the whole run, not dropped after each account. */
 static void test_sync_lock_span(void) {
+    /* the suites after this one keep the home they had */
+    static const char *const vars[] = { "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" };
+    char *saved[4];
+    for (int i = 0; i < 4; i++) {
+        const char *v = getenv(vars[i]);
+        saved[i] = v ? strdup(v) : NULL;
+    }
     test_set_home(TP("sync-lock-span"));
     local_store_init("imaps://127.0.0.1:1", "span@example.org");
     Config cfg = {0};
@@ -234,6 +241,12 @@ static void test_sync_lock_span(void) {
     int rc_one = email_service_sync(&cfg, 0);
     fflush(stdout); fflush(stderr);
     dup2(out, STDOUT_FILENO); dup2(err, STDERR_FILENO); close(out); close(err);
+    for (int i = 0; i < 4; i++) {
+        if (saved[i]) setenv(vars[i], saved[i], 1);
+        else unsetenv(vars[i]);
+        free(saved[i]);
+    }
+    local_store_init("imaps://test.example.com", "testuser");
     ASSERT(rc == -1 && kept, "sync lock: an account's sync leaves the run's lock");
     ASSERT(rc_one == -1 && access(path, F_OK) != 0, "sync lock: a single sync releases it");
 }

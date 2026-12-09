@@ -211,10 +211,16 @@ static int run_program(char *const argv[], const char *input, PlatformRunResult 
     struct sigaction ignore = {0}, old_pipe;
     ignore.sa_handler = SIG_IGN;
     sigaction(SIGPIPE, &ignore, &old_pipe);
+    /* the reaper of the background processes must not take this child */
+    sigset_t chld, old_mask;
+    sigemptyset(&chld);
+    sigaddset(&chld, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &chld, &old_mask);
     fflush(NULL);
     pid_t pid = fork();
     if (pid == 0) {
         sigaction(SIGPIPE, &old_pipe, NULL);
+        sigprocmask(SIG_SETMASK, &old_mask, NULL);
         dup2(in[0], STDIN_FILENO);
         dup2(out[1], STDOUT_FILENO);
         dup2(err[1], STDERR_FILENO);
@@ -240,6 +246,7 @@ static int run_program(char *const argv[], const char *input, PlatformRunResult 
     }
     close_pipe(in); close_pipe(out); close_pipe(err);
     sigaction(SIGPIPE, &old_pipe, NULL);
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
     if (rc != 0) platform_run_result_free(r);
     errno = failure;
     return rc;

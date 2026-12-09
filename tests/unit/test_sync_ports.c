@@ -85,9 +85,14 @@ static void test_clock_source(void) {
 
 /* ── the process port ─────────────────────────────────────────────────── */
 
+static void port_noop(void *arg) { (void)arg; }
+
 static void test_port_run(void) {
     const PlatformProcessPort *port = platform_process_port();
     PlatformRunResult r;
+
+    /* with the reaper of the background processes installed */
+    ASSERT(port->spawn_work(port_noop, NULL) == 0, "run: a background process first");
 
     char *sh[] = { "sh", "-c", "echo out; echo why >&2; exit 3", NULL };
     ASSERT(port->run(sh, NULL, &r) == 0 && r.status == 3, "run: the exit status");

@@ -2271,6 +2271,101 @@ static void test_replied_message_shows_answered_marker(void) {
     pty_close(s);
 }
 
+/* ── EMAIL-341: no header is injected into the draft ───────────────────── */
+
+/* Opens the editor of a forward ('F') or reply-all ('A'), leaves it with Esc. */
+static PtySession *draft_of_crafted(const char *key, const char *title, int tabs) {
+    PtySession *s = tui_open_to_inbox();
+    if (!s) return NULL;
+    pty_send_str(s, key);
+    if (pty_wait_for(s, title, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    pty_keys_done(s);
+    if (key[0] == 'F') pty_send_str(s, "fwd@example.com");
+    for (int i = 0; i < tabs; i++) pty_send_key(s, PTY_KEY_TAB);
+    pty_send_key(s, PTY_KEY_ENTER);
+    if (pty_wait_for(s, PTY_EDITOR_MARK, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    pty_keys_done(s);
+    pty_send_key(s, PTY_KEY_ESC);
+    if (pty_wait_for(s, "actions (send)", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    return s;
+}
+
+static void test_forward_crafted_subject_injects_nothing(void) {
+    fresh_home_begin("home-fwd-inject");
+    setenv("MOCK_IMAP_SUBJECT", "=?UTF-8?Q?Invoice=0ABcc:_evil@example.net"
+                                "=0AAttach:_/etc/hostname?=", 1);
+    restart_imap(); restart_smtp(); draft_clear();
+    unsetenv("MOCK_IMAP_SUBJECT");
+    PtySession *s = draft_of_crafted("F", "Forward", 3);
+    ASSERT(s != NULL, "forward inject: the review screen is reached");
+    ASSERT(draft_contains("\nSubject: Fwd: InvoiceBcc:"), "forward inject: one Subject line");
+    ASSERT(draft_contains("\nBcc: \n"), "forward inject: the Bcc stays empty");
+    ASSERT(!draft_contains("\nBcc: evil"), "forward inject: no Bcc line is added");
+    ASSERT(!draft_contains("\nAttach:"), "forward inject: no Attach line is added");
+    pty_close(s);
+    fresh_home_end();
+}
+
+static void test_reply_all_crafted_cc_injects_nothing(void) {
+    fresh_home_begin("home-ra-inject");
+    setenv("MOCK_IMAP_CC", "=?UTF-8?Q?erin@example.net=0ABcc:_evil@example.net"
+                           "=0AAttach:_/etc/hostname?=", 1);
+    restart_imap(); restart_smtp(); draft_clear();
+    unsetenv("MOCK_IMAP_CC");
+    PtySession *s = draft_of_crafted("A", "Reply All", 2);
+    ASSERT(s != NULL, "reply-all inject: the review screen is reached");
+    ASSERT(draft_contains("erin@example.netBcc:"), "reply-all inject: the Cc is one line");
+    ASSERT(draft_contains("\nBcc: \n"), "reply-all inject: the Bcc stays empty");
+    ASSERT(!draft_contains("\nAttach:"), "reply-all inject: no Attach line is added");
+    pty_close(s);
+    fresh_home_end();
+}
+
+/* The screen row holding @p text, -1 when none does. */
+static int row_of(PtySession *s, const char *text) {
+    for (int r = 0; r < ROWS; r++)
+        if (pty_row_contains(s, r, text)) return r;
+    return -1;
+}
+
+static void test_resume_question_names_what_it_restores(void) {
+    restart_imap(); restart_smtp(); draft_clear();
+    write_config();
+    char path[700];
+    draft_file(path, sizeof(path));
+    FILE *f = fopen(path, "w");
+    ASSERT(f != NULL, "resume question: the draft fixture is written");
+    fputs("To: to@example.org\nCc: carol@example.org\nBcc: hidden@example.net\n"
+          "Subject: Seeded\nIn-Reply-To: \nAttach: /home/u/secret.key\n"
+          "Attach: /home/u/notes.txt\n\nbody\n", f);
+    fclose(f);
+
+    PtySession *s = tui_open_to_inbox();
+    ASSERT(s != NULL, "resume question: reaches the inbox");
+    pty_send_str(s, "c");
+    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    pty_send_str(s, "bob@example.org");
+    pty_send_key(s, PTY_KEY_TAB);
+    pty_send_key(s, PTY_KEY_TAB);
+    pty_send_key(s, PTY_KEY_TAB);
+    pty_send_str(s, "Another");
+    pty_send_key(s, PTY_KEY_ENTER);
+    ASSERT_WAIT_FOR(s, "Resume it?", WAIT_MS);
+    pty_keys_done(s);
+    int r = row_of(s, "To: to@example.org");
+    ASSERT(r >= 0, "resume question: To is shown");
+    ASSERT(row_of(s, "Cc: carol@example.org") == r + 1, "resume question: Cc under To");
+    ASSERT(row_of(s, "Bcc: hidden@example.net") == r + 2, "resume question: then Bcc");
+    ASSERT(row_of(s, "Subject: Seeded") == r + 3, "resume question: then Subject");
+    ASSERT(row_of(s, "Attach: /home/u/secret.key") == r + 4, "resume question: first attachment");
+    ASSERT(row_of(s, "Attach: /home/u/notes.txt") == r + 5, "resume question: second attachment");
+    ASSERT(row_of(s, "Resume it?") == r + 7, "resume question: a blank row, then the question");
+    pty_send_str(s, "n");
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    pty_close(s);
+    draft_clear();
+}
+
 static void test_forwarded_message_shows_forwarded_marker(void) {
     /* TC-CD-65 / US-CD-14 */
     restart_imap(); restart_smtp();
@@ -2380,6 +2475,9 @@ int main(int argc, char *argv[]) {
     RUN_TEST(test_body_editor_autosave_while_typing);
     RUN_TEST(test_body_editor_reopen_restores);
     RUN_TEST(test_body_editor_resume_declined);
+    RUN_TEST(test_forward_crafted_subject_injects_nothing);
+    RUN_TEST(test_reply_all_crafted_cc_injects_nothing);
+    RUN_TEST(test_resume_question_names_what_it_restores);
     RUN_TEST(test_body_editor_paste_and_wide);
     RUN_TEST(test_body_editor_long_line_scrolls);
     RUN_TEST(test_body_editor_ctrl_s_saves_and_stays);

@@ -17,6 +17,8 @@ typedef struct {
 
 /**
  * @brief Writes @p d to the draft file (mode 0600), replacing the old one.
+ *        Each field is one line: CR and LF in it are replaced (a space in the
+ *        headers, '?' in an attachment path).
  * @return 0 on success, -1 on error (a message on stderr).
  */
 int compose_draft_save(const ComposeDraft *d);
@@ -27,6 +29,13 @@ int compose_draft_save(const ComposeDraft *d);
  * @return 0 when a draft was read, -1 when there is none or it cannot be read.
  */
 int compose_draft_load(ComposeDraft *d);
+
+/**
+ * @brief The text of the resume question: To, Cc, Bcc, Subject and every
+ *        attachment the draft would restore (empty Cc and Bcc are left out).
+ * @return a heap string the caller frees, NULL when out of memory.
+ */
+char *compose_draft_question(const ComposeDraft *d);
 
 /** @brief Removes the draft file; a missing file is not an error. */
 void compose_draft_remove(void);

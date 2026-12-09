@@ -54,6 +54,43 @@ void test_compose_draft(void) {
     ASSERT(d.body && strcmp(d.body, w.body) == 0, "compose_draft: header-like body lines are kept");
     compose_draft_free(&d);
 
+    /* EMAIL-341: one field is one line, whatever it holds. */
+    ComposeDraft x;
+    memset(&x, 0, sizeof(x));
+    snprintf(x.to, sizeof(x.to), "a@example.org\nBcc: evil@example.net");
+    snprintf(x.cc, sizeof(x.cc), "c@example.org\r\nAttach: /etc/passwd");
+    snprintf(x.subject, sizeof(x.subject), "Invoice\nBcc: evil@example.net\nAttach: /etc/passwd");
+    snprintf(x.in_reply_to, sizeof(x.in_reply_to), "<i@example.org>\n\nbody");
+    snprintf(x.attach[0], sizeof(x.attach[0]), "/home/u/a\nBcc: evil@example.net");
+    x.attach_count = 1;
+    x.body = "the body\n";
+    ASSERT(compose_draft_save(&x) == 0, "compose_draft: a draft with line breaks is saved");
+    ASSERT(compose_draft_load(&d) == 0, "compose_draft: and loads");
+    ASSERT(d.bcc[0] == '\0', "compose_draft: no Bcc is injected");
+    ASSERT(d.attach_count == 1 && strcmp(d.attach[0], "/home/u/a?Bcc: evil@example.net") == 0,
+           "compose_draft: no attachment is injected, the path is one line");
+    ASSERT(strcmp(d.subject, "Invoice Bcc: evil@example.net Attach: /etc/passwd") == 0,
+           "compose_draft: the Subject is one line");
+    ASSERT(strcmp(d.to, "a@example.org Bcc: evil@example.net") == 0, "compose_draft: To is one line");
+    ASSERT(strcmp(d.cc, "c@example.org  Attach: /etc/passwd") == 0, "compose_draft: Cc is one line");
+    ASSERT(d.body && strcmp(d.body, x.body) == 0, "compose_draft: In-Reply-To does not start the body");
+    compose_draft_free(&d);
+
+    /* EMAIL-341: the resume question names everything the draft restores. */
+    char *q = compose_draft_question(&w);
+    ASSERT(q && strcmp(q, "To: alice@example.org; bob@example.org\nCc: carol@example.org\n"
+                          "Subject: Meeting: tomorrow\nAttach: /home/u/report.pdf\n"
+                          "Attach: /home/u/notes.txt\n\nResume it?") == 0,
+           "compose_draft_question: To, Cc, Subject, attachments; an empty Bcc is left out");
+    free(q);
+    memset(&x, 0, sizeof(x));
+    snprintf(x.to, sizeof(x.to), "a@example.org");
+    snprintf(x.bcc, sizeof(x.bcc), "hidden@example.net");
+    q = compose_draft_question(&x);
+    ASSERT(q && strcmp(q, "To: a@example.org\nBcc: hidden@example.net\nSubject: \n\nResume it?") == 0,
+           "compose_draft_question: Bcc is named, an empty Cc is left out");
+    free(q);
+
     /* The file is private. */
     char path[1024];
     snprintf(path, sizeof(path), "%s/.local/share/email-cli/compose-draft", TP("compose-draft-home"));

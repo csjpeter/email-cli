@@ -4329,6 +4329,24 @@ void test_forward_compose(void) {
 
     ASSERT(email_service_forward_compose(NULL, NULL, &subj, &body) == -1,
            "forward_compose: NULL message is refused");
+
+    /* EMAIL-341: encoded line breaks must not become draft header lines. */
+    const char *evil =
+        "From: m@example.net\r\n"
+        "To: =?UTF-8?Q?x@example.org=0ABcc:_evil@example.net?=\r\n"
+        "Cc: =?UTF-8?Q?y@example.org=0D=0AAttach:_/etc/passwd?=\r\n"
+        "Subject: =?UTF-8?Q?Invoice=0ABcc:_evil@example.net=0D=0AAttach:_/etc/passwd=09end?=\r\n"
+        "\r\nbody\r\n";
+    subj = body = NULL;
+    ASSERT(email_service_forward_compose(evil, NULL, &subj, &body) == 0,
+           "forward_compose of a crafted Subject succeeds");
+    ASSERT(subj && strcmp(subj, "Fwd: InvoiceBcc: evil@example.netAttach: /etc/passwd end") == 0,
+           "forward_compose: control characters are stripped from the Subject");
+    char *cc = email_service_reply_all_cc(evil, "me@example.org");
+    ASSERT(cc && strcmp(cc, "x@example.orgBcc: evil@example.net; "
+                            "y@example.orgAttach: /etc/passwd") == 0,
+           "reply_all_cc: control characters are stripped from To and Cc");
+    free(subj); free(body); free(cc);
 }
 
 /* The tests that drive the service against in-process mocks (EMAIL-335); they see the statics above. */

@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-04-17 */
 /* Full and incremental Gmail synchronisation into the local store. */
+#include "platform/clock.h"
 #include "gmail_sync.h"
 #include "gmail_client.h"
 #include "local_store.h"
@@ -125,7 +126,7 @@ static void apply_rules_to_new_message(const MailRules *rules, const char *uid,
     if (!rules || rules->count == 0) return;
 
     MailMsgCtx mctx;   /* EMAIL-313: the same context as rules apply */
-    mail_msg_ctx_from_raw(&mctx, raw_msg, time(NULL));   /* the clock of this sync step */
+    mail_msg_ctx_from_raw(&mctx, raw_msg, clock_now());   /* the clock of this sync step */
 
     /* Build labels_csv using friendly names where available */
     size_t lcsz = 1;

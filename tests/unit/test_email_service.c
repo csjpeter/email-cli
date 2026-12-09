@@ -31,6 +31,226 @@ static int no_child_left(void *arg) {
     return r < 0 && errno == ECHILD;
 }
 
+static int bg_sync_ended(void *arg) {
+    (void)arg;
+    return bg_sync_done != 0;
+}
+
+/* ── the fake processes (EMAIL-340) ──────────────────────────────────── */
+
+static struct {
+    int         fail;             /* every spawn fails with EAGAIN */
+    int         works, programs;  /* background requests seen */
+    char        program[1024];
+    void      (*done)(void);
+    int         read_status;      /* what "crontab -l" answers */
+    const char *read_out, *read_err;
+    int         writes;
+    char       *written;          /* the last table handed to "crontab -" */
+} fk;
+
+static int fk_run(char *const argv[], const char *input, PlatformRunResult *r) {
+    memset(r, 0, sizeof(*r));
+    int writing = strcmp(argv[1], "-") == 0;
+    if (writing) {
+        fk.writes++;
+        free(fk.written);
+        fk.written = strdup(input);
+    }
+    r->status = writing ? 0 : fk.read_status;
+    r->out = strdup(writing || !fk.read_out ? "" : fk.read_out);
+    r->err = strdup(writing || !fk.read_err ? "" : fk.read_err);
+    return 0;
+}
+
+static int fk_spawn_work(void (*work)(void *), void *arg) {
+    (void)work; (void)arg;
+    if (fk.fail) { errno = EAGAIN; return -1; }
+    fk.works++;
+    return 0;
+}
+
+static int fk_spawn_program(char *const argv[], void (*done)(void)) {
+    if (fk.fail) { errno = EAGAIN; return -1; }
+    fk.programs++;
+    snprintf(fk.program, sizeof(fk.program), "%s", argv[0]);
+    fk.done = done;
+    return 0;
+}
+
+static const PlatformProcessPort fk_port = { fk_run, fk_spawn_work, fk_spawn_program };
+
+static void fk_begin(void) {
+    free(fk.written);
+    memset(&fk, 0, sizeof(fk));
+    fk.read_status = 1;
+    fk.read_err = "no crontab for tester\n";
+    email_service_set_process_port(&fk_port);
+}
+
+static void fk_end(void) {
+    free(fk.written);
+    fk.written = NULL;
+    email_service_set_process_port(NULL);
+}
+
+/* The list of @p cfg drawn once and left with Esc; its screen output. */
+static char *fk_draw_list(const Config *cfg, const EmailListOpts *opts) {
+    const char *path = TP("sync-done-screen");
+    int in[2];
+    if (pipe(in) != 0 || write(in[1], "\033", 1) != 1) return NULL;
+    close(in[1]);
+    int saved_in = dup(STDIN_FILENO);
+    dup2(in[0], STDIN_FILENO);
+    close(in[0]);
+    fflush(stdout);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int saved_out = dup(STDOUT_FILENO);
+    dup2(fd, STDOUT_FILENO);
+    close(fd);
+    EmailListOpts o = *opts;
+    (void)email_service_list(cfg, &o);
+    fflush(stdout);
+    dup2(saved_out, STDOUT_FILENO);
+    close(saved_out);
+    dup2(saved_in, STDIN_FILENO);
+    close(saved_in);
+    static char screen[65536];
+    FILE *f = fopen(path, "r");
+    size_t n = f ? fread(screen, 1, sizeof(screen) - 1, f) : 0;
+    if (f) fclose(f);
+    screen[n] = '\0';
+    return screen;
+}
+
+/* The background sync, the pushes and crontab through the port. */
+static void test_process_port_use(void) {
+    local_store_init("imaps://test.example.com", "testuser");
+    const char *folder = "sd";
+    Manifest *m = calloc(1, sizeof(Manifest));
+    manifest_upsert(m, "0000000000008101", strdup("alice@example.com"),
+                    strdup("Hello"), strdup("2026-01-15 10:00"), 0);
+    manifest_save(folder, m);
+    manifest_free(m);
+    Config cfg = {0};
+    cfg.host = "imaps://test.example.com";
+    cfg.user = "testuser";
+    cfg.folder = (char *)folder;
+    cfg.sync_interval = 1;
+    EmailListOpts opts = {0};
+    opts.folder = folder;
+    opts.pager = 1;
+
+    /* the sync is started, runs, and is done: the list says so */
+    fk_begin();
+    bg_sync_done = 0;
+    ASSERT(sync_start_background(NULL, 0) == 1 && fk.programs == 1,
+           "background sync: one program is started");
+    ASSERT(strstr(fk.program, "email-sync") != NULL, "background sync: it is email-sync");
+    char *screen = fk_draw_list(&cfg, &opts);
+    ASSERT(screen && strstr(screen, "syncing") && !strstr(screen, "New mail"),
+           "background sync: the list says it runs");
+    fk.done();
+    screen = fk_draw_list(&cfg, &opts);
+    ASSERT(screen && strstr(screen, "New mail") && !strstr(screen, "syncing"), "background sync: the list says it is done");
+    bg_sync_done = 0;
+
+    /* a process that cannot be made is reported with its cause */
+    fk.fail = 1;
+    char err[256] = "";
+    ASSERT(sync_start_background(err, sizeof(err)) == -1 && strstr(err, "email-sync")
+           && strstr(err, strerror(EAGAIN)), "background sync: a failed start says why");
+    ASSERT(!bg_sync_running, "background sync: a failed start is not running");
+    ASSERT(flag_push_background(&cfg, "0000000000001111", "\\Seen", 1, err, sizeof(err)) == -1
+           && strstr(err, "\\Seen") && strstr(err, strerror(EAGAIN)),
+           "flag_push_background: a failed start says why");
+    ASSERT(junk_push_background(&cfg, "0000000000001111", 1, err, sizeof(err)) == -1
+           && strstr(err, "junk") && strstr(err, strerror(EAGAIN)),
+           "junk_push_background: a failed start says why");
+    fk.fail = 0;
+    ASSERT(flag_push_background(&cfg, "0000000000001111", "\\Seen", 1, err, sizeof(err)) == 0
+           && junk_push_background(&cfg, "0000000000001111", 0, err, sizeof(err)) == 0
+           && fk.works == 2, "flag and junk push: one background request each");
+
+    /* crontab: a table that cannot be read is never written over */
+    Config cron_cfg = {0};
+    cron_cfg.sync_interval = 30;
+    fk.read_status = 1;
+    fk.read_err = "crontabs/tester: Permission denied\n";
+    int out, errfd;
+    fflush(stdout); fflush(stderr);
+    const char *msg_path = TP("cron-error");
+    errfd = dup(STDERR_FILENO);
+    out = open(msg_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    dup2(out, STDERR_FILENO);
+    close(out);
+    int setup = email_service_cron_setup(&cron_cfg);
+    int removed = email_service_cron_remove();
+    int status = email_service_cron_status();
+    fflush(stderr);
+    dup2(errfd, STDERR_FILENO);
+    close(errfd);
+    ASSERT(setup == -1 && removed == -1 && status == -1 && fk.writes == 0,
+           "cron: an unreadable crontab fails and nothing is written");
+    char said[2048] = "";
+    FILE *f = fopen(msg_path, "r");
+    if (f) { size_t n = fread(said, 1, sizeof(said) - 1, f); said[n] = '\0'; fclose(f); }
+    ASSERT(strstr(said, "exit 1") && strstr(said, "Permission denied"),
+           "cron: the message holds what crontab said");
+
+    /* a table past 64 KiB is written back whole */
+    size_t big = 100000;
+    char *table = malloc(big + 1);
+    memset(table, '#', big);
+    for (size_t i = 79; i < big; i += 80) table[i] = '\n';
+    table[big] = '\0';
+    fk.read_status = 0;
+    fk.read_out = table;
+    ASSERT(email_service_cron_setup(&cron_cfg) == 0 && fk.written
+           && strncmp(fk.written, table, big) == 0 && strstr(fk.written + big, "email-sync"),
+           "cron: a long crontab is kept whole");
+    free(table);
+    fk_end();
+}
+
+/* The lock is held for the whole run, not dropped after each account. */
+static void test_sync_lock_span(void) {
+    /* the suites after this one keep the home they had */
+    static const char *const vars[] = { "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" };
+    char *saved[4];
+    for (int i = 0; i < 4; i++) {
+        const char *v = getenv(vars[i]);
+        saved[i] = v ? strdup(v) : NULL;
+    }
+    test_set_home(TP("sync-lock-span"));
+    local_store_init("imaps://127.0.0.1:1", "span@example.org");
+    Config cfg = {0};
+    cfg.host = "imaps://127.0.0.1:1";
+    cfg.user = "span@example.org";
+    cfg.pass = "x";
+    cfg.folder = "INBOX";
+    char path[2048];
+    snprintf(path, sizeof(path), "%s/email-cli/sync.pid", platform_cache_dir());
+    ASSERT(sync_lock_take() == 0 && access(path, F_OK) == 0, "sync lock: taken");
+    int out = dup(STDOUT_FILENO), err = dup(STDERR_FILENO);
+    int null = open("/dev/null", O_WRONLY);
+    fflush(stdout); fflush(stderr);
+    dup2(null, STDOUT_FILENO); dup2(null, STDERR_FILENO); close(null);
+    int rc = sync_account(&cfg, 0);
+    int kept = access(path, F_OK) == 0;
+    int rc_one = email_service_sync(&cfg, 0);
+    fflush(stdout); fflush(stderr);
+    dup2(out, STDOUT_FILENO); dup2(err, STDERR_FILENO); close(out); close(err);
+    for (int i = 0; i < 4; i++) {
+        if (saved[i]) setenv(vars[i], saved[i], 1);
+        else unsetenv(vars[i]);
+        free(saved[i]);
+    }
+    local_store_init("imaps://test.example.com", "testuser");
+    ASSERT(rc == -1 && kept, "sync lock: an account's sync leaves the run's lock");
+    ASSERT(rc_one == -1 && access(path, F_OK) != 0, "sync lock: a single sync releases it");
+}
+
 void test_email_service(void) {
 
     setlocale(LC_ALL, "");
@@ -2052,6 +2272,7 @@ void test_email_service(void) {
     /* ── email_service_cron_status / cron_remove ─────────────────────── */
     {
         int sout, serr;
+        fk_begin();
         SUPPRESS_OUT(sout, serr);
         int cs = email_service_cron_status();
         RESTORE_OUT(sout, serr);
@@ -2063,6 +2284,7 @@ void test_email_service(void) {
         int cr = email_service_cron_remove();
         RESTORE_OUT(sout, serr);
         ASSERT(cr == 0, "email_service_cron_remove: no entry → returns 0");
+        fk_end();
     }
 
     /* ── email_service_list_folders (batch, no server) ──────────────── */
@@ -2137,23 +2359,18 @@ void test_email_service(void) {
         (void)acc_out;
     }
 
-    /* ── email_service_cron_setup (exercises path, may fail w/o binary) ─ */
+    /* ── email_service_cron_setup (a user without a crontab) ─────────── */
     {
         Config cscfg = {0};
         cscfg.sync_interval = 30;
+        fk_begin();
         int sout, serr;
         SUPPRESS_OUT(sout, serr);
         int csr = email_service_cron_setup(&cscfg);
         RESTORE_OUT(sout, serr);
-        /* May return 0 (already present or installed) or -1 (no binary path).
-         * Either is acceptable; we just exercise the code path. */
-        ASSERT(csr == 0 || csr == -1, "email_service_cron_setup: returns 0 or -1");
-        /* If installed, clean it up */
-        if (csr == 0) {
-            SUPPRESS_OUT(sout, serr);
-            email_service_cron_remove();
-            RESTORE_OUT(sout, serr);
-        }
+        ASSERT(csr == 0 && fk.written && strncmp(fk.written, "*/30 * * * * ", 13) == 0,
+               "email_service_cron_setup: returns 0 or -1");
+        fk_end();
     }
 
     /* ── email_service_set_label (IMAP mode: no-op / Gmail fails) ────── */
@@ -2256,30 +2473,19 @@ void test_email_service(void) {
         local_store_init("imaps://test.example.com", "testuser");
     }
 
-    /* ── bg_sync_sigchld (direct call of signal handler) ─────────────── */
-    {
-        /* Simulate the handler being called with no active child */
-        bg_sync_pid = 99999999; /* set to unreachable PID */
-        bg_sync_sigchld(SIGCHLD);
-        /* Handler calls waitpid(-1, WNOHANG) which returns 0 (no child) */
-        ASSERT(1, "bg_sync_sigchld: no crash on direct call");
-        bg_sync_pid = -1; /* restore */
-    }
+    /* ── the background processes and crontab, through the port ──────── */
+    test_process_port_use();
 
-    /* ── sync_start_background (spawns child that fails exec) ────────── */
+    /* ── sync_start_background (the real port) ───────────────────────── */
     {
-        /* bg_sync_pid must be -1 so sync_is_running() returns false */
-        bg_sync_pid = -1;
+        bg_sync_running = 0;
         bg_sync_done = 0;
-        int sbr = sync_start_background();
-        /* May return 1 (forked) or -1 (fork error). Either is acceptable. */
-        ASSERT(sbr == 1 || sbr == -1 || sbr == 0,
-               "sync_start_background: returns expected value");
-        /* The child fails exec and exits; wait until it is reaped (by us or
-         * by bg_sync_sigchld), so it cannot interrupt a later test. */
-        if (sbr == 1)
-            ASSERT(test_wait_until(no_child_left, NULL, 5000) == 0,
-                   "sync_start_background: the child has exited");
+        ASSERT(sync_start_background(NULL, 0) == 1, "sync_start_background: started");
+        /* The program ends (or is not found); the port reaps it and says so. */
+        ASSERT(test_wait_until(bg_sync_ended, NULL, 5000) == 0,
+               "sync_start_background: the child has exited");
+        ASSERT(bg_sync_done && !bg_sync_running, "sync_start_background: the end is reported");
+        bg_sync_done = 0;
     }
 
     /* ── flag_push_background (spawns child that fails connect) ─────── */
@@ -2288,9 +2494,10 @@ void test_email_service(void) {
         fpbcfg.host   = "imaps://127.0.0.1"; /* will fail connection */
         fpbcfg.user   = "nobody";
         fpbcfg.folder = "INBOX";
+        char err[256] = "";
         /* fork child that will try to connect and exit immediately */
-        flag_push_background(&fpbcfg, "0000000000001111", "\\Seen", 1);
-        ASSERT(1, "flag_push_background: no crash");
+        ASSERT(flag_push_background(&fpbcfg, "0000000000001111", "\\Seen", 1,
+                                    err, sizeof(err)) == 0, "flag_push_background: started");
         /* The child fails to connect and exits; wait until it is reaped. */
         ASSERT(test_wait_until(no_child_left, NULL, 10000) == 0,
                "flag_push_background: the child has exited");
@@ -2962,9 +3169,11 @@ void test_email_service(void) {
     /* ── email_service_cron_status ─────────────────────────────────────── */
     {
         int sout, serr;
+        fk_begin();
         SUPPRESS_OUT(sout, serr);
         int cst = email_service_cron_status();
         RESTORE_OUT(sout, serr);
+        fk_end();
         ASSERT(cst == 0, "email_service_cron_status: returns 0");
     }
 
@@ -4296,6 +4505,8 @@ void test_email_service(void) {
         ASSERT(cc && cc[0] == '\0', "reply_all_cc: no To/Cc gives an empty list");
         free(cc);
     }
+
+    test_sync_lock_span();
 }
 
 /* EMAIL-134: the forward composition shared by the TUI and `email-cli forward` */

@@ -150,10 +150,12 @@ static void test_term_resize_returns_ignored(void) {
     PtyStdio p;
     ASSERT(pty_stdio_begin(&p, 24, 80, NULL) == 0, "pty");
     pid_t parent = getpid();
+    long long before = test_now_ns();
     pid_t kid = fork();
     if (kid == 0) {
-        /* the parent is blocked in terminal_read_key() (EMAIL-324) */
-        (void)test_wait_sleeping(parent, 5000);
+        /* The key log is written inside terminal_read_key() with SIGWINCH
+         * held back, just before it waits: the signal cannot come early. */
+        (void)test_key_log_wait(p.keys, before, 5000 * test_wait_scale());
         kill(parent, SIGWINCH);
         _exit(0);
     }

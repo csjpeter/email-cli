@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-03-24 */
 /* Traffic log (--debug only) with rotation, and the stderr error output. */
+#include "platform/clock.h"
 #include "logger.h"
 #include "raii.h"
 #include <stdarg.h>
@@ -206,7 +207,7 @@ void logger_traffic(const char *format, ...) {
     if (n < 0) return;
     logger_mask_secret(buf, sizeof(buf));
 
-    time_t now = time(NULL);
+    time_t now = clock_now();
     struct tm tm_info;
     localtime_r(&now, &tm_info);
     char time_str[26];

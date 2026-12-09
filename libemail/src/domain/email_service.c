@@ -7,6 +7,8 @@
 #include "config_store.h"
 #include "history_service.h"
 #include "history_view.h"
+#include "sync_lock.h"
+#include "cron_table.h"
 #include "notice_log.h"
 #include "input_line.h"
 #include "tui_frame.h"
@@ -27,6 +29,7 @@
 #include "platform/terminal.h"
 #include "platform/path.h"
 #include "platform/process.h"
+#include "platform/clock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +40,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <signal.h>
 #include <time.h>
 
@@ -228,9 +232,22 @@ static void warn_charset(const MimeTextInfo *info, const char *uid);
 static void show_label_picker(const Config *cfg, emc_client *mc, const char *uid,
                                char *feedback_out, int feedback_cap);
 static int is_system_or_special_label(const char *name);
-static void flag_push_background(const Config *cfg, const char *uid,
-                                  const char *flag_name, int add_flag);
-static void junk_push_background(const Config *cfg, const char *uid, int mark_junk);
+static int flag_push_background(const Config *cfg, const char *uid,
+                                const char *flag_name, int add_flag,
+                                char *err, size_t errsize);
+static int junk_push_background(const Config *cfg, const char *uid, int mark_junk,
+                                char *err, size_t errsize);
+
+/* The processes the service starts; NULL: the real ones (EMAIL-340). */
+static const PlatformProcessPort *g_process_port;
+
+void email_service_set_process_port(const PlatformProcessPort *port) {
+    g_process_port = port;
+}
+
+static const PlatformProcessPort *process_port(void) {
+    return g_process_port ? g_process_port : platform_process_port();
+}
 
 /**
  * Pager prompt for the standalone `show` command.
@@ -1500,6 +1517,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 int currently = reader_flags & MSG_FLAG_FLAGGED;
                 int add_flag  = currently ? 0 : 1;
                 reader_flags ^= MSG_FLAG_FLAGGED;
+                char push_err[256] = "";
                 if (is_gmail) local_hdr_update_flags("", uid, reader_flags);
                 local_pending_flag_add(folder, uid, "\\Flagged", add_flag);
                 if (is_gmail) {
@@ -1511,7 +1529,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                         label_idx_add(lbl, uid);
                         local_hdr_update_labels("", uid, &lbl, 1, NULL, 0);
                     }
-                    flag_push_background(cfg, uid, "\\Flagged", add_flag);
+                    flag_push_background(cfg, uid, "\\Flagged", add_flag,
+                                         push_err, sizeof(push_err));
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
@@ -1521,12 +1540,14 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                                   currently != 0, add_flag);
                 snprintf(info_msg, sizeof(info_msg),
                          currently ? "Unstarred" : "Starred");
+                if (push_err[0]) snprintf(info_msg, sizeof(info_msg), "%s", push_err);
                 break;
             } else if (act == EA_READ) {
                 /* Toggle read / unread ('+') */
                 int currently = reader_flags & MSG_FLAG_UNSEEN;
                 int add_flag  = currently ? 1 : 0; /* add \\Seen if currently unseen */
                 reader_flags ^= MSG_FLAG_UNSEEN;
+                char push_err[256] = "";
                 if (is_gmail) local_hdr_update_flags("", uid, reader_flags);
                 local_pending_flag_add(folder, uid, "\\Seen", add_flag);
                 if (is_gmail) {
@@ -1538,7 +1559,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                         label_idx_add(lbl, uid);
                         local_hdr_update_labels("", uid, &lbl, 1, NULL, 0);
                     }
-                    flag_push_background(cfg, uid, "\\Seen", add_flag);
+                    flag_push_background(cfg, uid, "\\Seen", add_flag,
+                                         push_err, sizeof(push_err));
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
@@ -1548,6 +1570,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                                   currently != 0, !add_flag);
                 snprintf(info_msg, sizeof(info_msg),
                          currently ? "Marked as read" : "Marked as unread");
+                if (push_err[0]) snprintf(info_msg, sizeof(info_msg), "%s", push_err);
                 break;
             } else if (act == EA_DONE) {
                 /* IMAP only: toggle Done flag */
@@ -1565,7 +1588,9 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
             } else if (act == EA_JUNK) {
                 int want = !(reader_flags & MSG_FLAG_JUNK);
                 reader_flags ^= MSG_FLAG_JUNK;
-                if (is_gmail) junk_push_background(cfg, uid, want);
+                char push_err[256] = "";
+                if (is_gmail)
+                    junk_push_background(cfg, uid, want, push_err, sizeof(push_err));
                 else if (mc) {
                     if (want) emc_mark_junk(mc, uid);
                     else      emc_mark_notjunk(mc, uid);
@@ -1573,6 +1598,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 history_note_junk(cfg, uid, want != 0);
                 snprintf(info_msg, sizeof(info_msg),
                          want ? "Marked as junk" : "Marked as not-junk");
+                if (push_err[0]) snprintf(info_msg, sizeof(info_msg), "%s", push_err);
                 break;
             } else if (act == EA_DELETE) {
                 /* IMAP trash / permanent delete from reader */
@@ -1738,7 +1764,7 @@ void email_service_print_json_string(const char *s) { print_json_string(s); }
  * The '-' menu of a list with no rows: only a sync can be started, after a
  * confirmation that names the account and the folder (EMAIL-175).
  */
-static int sync_start_background(void);
+static int sync_start_background(char *err, size_t errsize);
 
 /**
  * The key-table view of a message list: the IMAP list, or one of the Gmail
@@ -1761,7 +1787,7 @@ static void sync_menu(const Config *cfg, const char *folder, const char *folder_
              cfg->user ? cfg->user : "?");
     tt[EA_SYNC] = t;
     if (ekeys_menu(list_view_for(cfg, folder), tt) == EA_SYNC)
-        sync_start_background();
+        sync_start_background(NULL, 0);     /* a failure is in the notice log */
 }
 
 static int list_filters_off(const EmailListOpts *o) {
@@ -1821,23 +1847,6 @@ static time_t parse_manifest_date(const char *d) {
     return mktime(&tm);
 }
 
-/* Return 1 if a background sync process is currently running. */
-static int sync_is_running(void) {
-    const char *cache_base = platform_cache_dir();
-    if (!cache_base) return 0;
-    char pid_path[2048];
-    snprintf(pid_path, sizeof(pid_path), "%s/email-cli/sync.pid", cache_base);
-    RAII_FILE FILE *pf = fopen(pid_path, "r");
-    if (!pf) return 0;
-    int pid = 0;
-    if (fscanf(pf, "%d", &pid) != 1) pid = 0;
-    if (pid <= 0) return 0;
-    /* Accept any of the binary names that may be running sync */
-    return platform_pid_is_program((pid_t)pid, "email-cli") ||
-           platform_pid_is_program((pid_t)pid, "email-sync") ||
-           platform_pid_is_program((pid_t)pid, "email-tui");
-}
-
 /* Build path to email-sync binary (same directory as the running binary). */
 static void get_sync_bin_path(char *buf, size_t size) {
     snprintf(buf, size, "email-sync"); /* fallback: PATH lookup */
@@ -1849,118 +1858,87 @@ static void get_sync_bin_path(char *buf, size_t size) {
     }
 }
 
-/* Set by the SIGCHLD handler when the background sync child exits. */
+/* The background sync: running, and ended since the last refresh.  Both are
+ * set from the port's "done" call, which runs in a signal handler. */
+static volatile sig_atomic_t bg_sync_running = 0;
 static volatile sig_atomic_t bg_sync_done = 0;
-static pid_t bg_sync_pid = -1;
 
-static void bg_sync_sigchld(int sig) {
-    (void)sig;
-    int status;
-    pid_t p;
-    /* Reap all children; only bg_sync_pid triggers bg_sync_done. */
-    while ((p = waitpid(-1, &status, WNOHANG)) > 0) {
-        if (p == bg_sync_pid) {
-            bg_sync_pid = -1;
-            bg_sync_done = 1;
-        }
-    }
+static void bg_sync_finished(void) {
+    bg_sync_running = 0;
+    bg_sync_done = 1;
+}
+
+/* One state change to send to the server from a background process. */
+typedef struct {
+    const Config *cfg;
+    const char   *uid;
+    const char   *flag_name;   /* NULL: the junk mark */
+    int           on;
+} PushRequest;
+
+static void push_work(void *arg) {
+    const PushRequest *q = arg;
+    emc_client *mc = make_mail(q->cfg);
+    if (!mc) return;
+    if (q->flag_name) emc_set_flag(mc, q->uid, q->flag_name, q->on);
+    else if (q->on)   emc_mark_junk(mc, q->uid);
+    else              emc_mark_notjunk(mc, q->uid);
+    emc_close(mc);
 }
 
 /**
- * Fork a minimal child to push a single flag change to the mail server.
- * The parent returns immediately; the child connects, sets the flag, and exits.
- * The pending queue already records the change so failures are retried on sync.
+ * Pushes a single flag change to the mail server in the background.  The
+ * pending queue already records the change, so a failure is retried on sync.
+ * @return 0, or -1 with the cause in @p err.
  */
-static void flag_push_background(const Config *cfg, const char *uid,
-                                  const char *flag_name, int add_flag) {
-    /* Ensure SIGCHLD is handled so the child is reaped without polling. */
-    struct sigaction sa = {0};
-    sa.sa_handler = bg_sync_sigchld;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-    sigaction(SIGCHLD, &sa, NULL);
-
-    pid_t pid = fork();
-    if (pid < 0) return; /* fork failed; pending queue retries on next sync */
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) close(devnull);
-        }
-        emc_client *mc = make_mail(cfg);
-        if (mc) {
-            emc_set_flag(mc, uid, flag_name, add_flag);
-            emc_close(mc);
-        }
-        _exit(0);
-    }
-    /* Parent continues; child reaped by bg_sync_sigchld. */
+static int flag_push_background(const Config *cfg, const char *uid,
+                                const char *flag_name, int add_flag,
+                                char *err, size_t errsize) {
+    PushRequest q = { cfg, uid, flag_name, add_flag };
+    if (process_port()->spawn_work(push_work, &q) == 0) return 0;
+    snprintf(err, errsize, "Cannot send %s of %s now: no background process (%s); "
+             "the next sync sends it", flag_name, uid, strerror(errno));
+    return -1;
 }
 
-static void junk_push_background(const Config *cfg, const char *uid, int mark_junk) {
-    struct sigaction sa = {0};
-    sa.sa_handler = bg_sync_sigchld;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGCHLD, &sa, NULL);
-    pid_t pid = fork();
-    if (pid < 0) return;
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO); dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) close(devnull);
-        }
-        emc_client *mc = make_mail(cfg);
-        if (mc) {
-            if (mark_junk) emc_mark_junk(mc, uid);
-            else           emc_mark_notjunk(mc, uid);
-            emc_close(mc);
-        }
-        _exit(0);
-    }
+/** As flag_push_background() for the junk mark, which no queue retries. */
+static int junk_push_background(const Config *cfg, const char *uid, int mark_junk,
+                                char *err, size_t errsize) {
+    PushRequest q = { cfg, uid, NULL, mark_junk };
+    if (process_port()->spawn_work(push_work, &q) == 0) return 0;
+    snprintf(err, errsize, "Cannot send the junk mark of %s: no background process (%s); "
+             "mark it again", uid, strerror(errno));
+    return -1;
 }
 
 /**
- * Fork and exec email-sync in the background.
- * Installs a SIGCHLD handler (without SA_RESTART) so the blocked read() in
- * terminal_read_key() is interrupted when the child exits — this lets the TUI
- * react immediately without any polling.
- * Returns 1 if the child was spawned, 0 if already running, -1 on error.
+ * Starts email-sync in the background; bg_sync_done is set when it ends.
+ * @return 1 started, 0 a sync is already running, -1 with the cause in
+ *         @p err (which is also recorded in the notice log).
  */
-static int sync_start_background(void) {
-    if (sync_is_running()) return 0;
-
-    struct sigaction sa = {0};
-    sa.sa_handler = bg_sync_sigchld;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0; /* no SA_RESTART: read() must be interrupted on SIGCHLD */
-    sigaction(SIGCHLD, &sa, NULL);
-
+static int sync_start_background(char *err, size_t errsize) {
+    if (sync_lock_holder()) return 0;
     char sync_bin[1024];
     get_sync_bin_path(sync_bin, sizeof(sync_bin));
+    char *args[] = { sync_bin, NULL };
+    bg_sync_running = 1;
+    if (process_port()->spawn_program(args, bg_sync_finished) == 0) return 1;
+    int failure = errno;
+    bg_sync_running = 0;
+    char text[256];
+    snprintf(text, sizeof(text), "Cannot start email-sync: %s (%.160s)",
+             strerror(failure), sync_bin);
+    notice_log_add(NOTICE_ERROR, text);
+    if (err) snprintf(err, errsize, "%s", text);
+    return -1;
+}
 
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        /* Child: detach from the TUI session */
-        setsid();
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) close(devnull);
-        }
-        char *args[] = {sync_bin, NULL};
-        execvp(sync_bin, args);
-        _exit(1); /* exec failed */
-    }
-    bg_sync_pid = pid;
-    return 1;
+/* What the count line of the list says after the count. */
+static const char *list_status_suffix(int sync_done, int sync_running, int gmail_trash) {
+    if (sync_done)    return "  ✉ New mail may have arrived!  U=refresh";
+    if (sync_running) return "  ↻ syncing...";
+    if (gmail_trash)  return "  ⚠ auto-delete: 30 days";
+    return "";
 }
 
 /* Sort group: 0=unseen, 1=flagged (read), 2=rest */
@@ -2480,30 +2458,20 @@ static void list_filter_rebuild(
 static int list_filter_body_step(const MsgEntry *entries, int show_count,
                                  const Config *cfg, const char *folder,
                                  const char *fbuf, int *pos,
-                                 int *fentries, int *fcount, long budget_ms)
+                                 int *fentries, int *fcount, long budget_ms,
+                                 int (*key_waiting)(void))
 {
-    struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    const long long t0 = clock_mono_ms();
     const char *lf = cfg->gmail_mode ? "" : folder;
-    /* Test hook: a pause per message makes the search long enough for a test
-     * to press keys during it (a cache of a few messages is read in no time). */
-    const char *dl = getenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS");
-    long delay_ms = dl ? atol(dl) : 0;
     while (*pos < show_count) {
         int i = (*pos)++;
-        if (delay_ms > 0) {
-            struct timespec d = { delay_ms / 1000, (delay_ms % 1000) * 1000000L };
-            nanosleep(&d, NULL);
-        }
         char *body = local_msg_load(lf, entries[i].uid);
         if (body) {
             if (strcasestr(body, fbuf)) fentries[(*fcount)++] = i;
             free(body);
         }
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        long ms = (t1.tv_sec - t0.tv_sec) * 1000L +
-                  (t1.tv_nsec - t0.tv_nsec) / 1000000L;
-        if (ms >= budget_ms) break;
+        /* the slice ends on its time, and at once for a waiting key */
+        if (clock_mono_ms() - t0 >= budget_ms || (key_waiting && key_waiting())) break;
     }
     return *pos >= show_count;
 }
@@ -2675,7 +2643,10 @@ static int bulk_set_flag(BulkCtx *b, int ei, int bit, const char *flag_name,
         } else {
             local_hdr_update_flags("", uid, e->flags);
         }
-        flag_push_background(b->cfg, uid, flag_name, add_flag);
+        char push_err[256];
+        rc = flag_push_background(b->cfg, uid, flag_name, add_flag,
+                                  push_err, sizeof(push_err));
+        if (rc != 0) notice_log_add(NOTICE_ERROR, push_err);
     } else if (b->mc) {
         rc = emc_set_flag(b->mc, uid, flag_name, add_flag);
     }
@@ -2814,9 +2785,11 @@ static int bulk_junk(BulkCtx *b, int ei, int want) {
     bulk_save_flags(b, ei);
     history_note_junk(b->cfg, uid, want != 0);
     int rc = 0;
-    if (b->is_gmail)
-        junk_push_background(b->cfg, uid, want != 0);
-    else if (b->mc)
+    if (b->is_gmail) {
+        char push_err[256];
+        rc = junk_push_background(b->cfg, uid, want != 0, push_err, sizeof(push_err));
+        if (rc != 0) notice_log_add(NOTICE_ERROR, push_err);
+    } else if (b->mc)
         rc = want ? emc_mark_junk(b->mc, uid) : emc_mark_notjunk(b->mc, uid);
     return rc == 0 ? 0 : -1;
 }
@@ -3843,16 +3816,9 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
          * a single parseable document and nothing else. */
         if (!opts->json) {
             char cl[512];
-            int sync = (bg_sync_pid > 0) || sync_is_running();
-            const char *suffix;
-            if (bg_sync_done)
-                suffix = "  \u2709 New mail may have arrived!  U=refresh";
-            else if (sync)
-                suffix = "  \u21bb syncing...";
-            else if (is_gmail && strcmp(folder, "_trash") == 0)
-                suffix = "  \u26a0 auto-delete: 30 days";
-            else
-                suffix = "";
+            const char *suffix = list_status_suffix(
+                bg_sync_done, bg_sync_running || sync_lock_holder(),
+                is_gmail && strcmp(folder, "_trash") == 0);
             /* The account in brackets goes first when the line does not fit
              * (the Trash note must stay whole, EMAIL-205). */
             for (int with_user = 1; with_user >= 0; with_user--) {
@@ -4254,7 +4220,8 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         if (filter_scanning && !terminal_key_pending()) {
             if (list_filter_body_step(entries, show_count, cfg, folder,
                                       filter_buf, &filter_scan_pos,
-                                      fentries, &fcount, 30))
+                                      fentries, &fcount, 30,
+                                      terminal_key_pending))
                 filter_scanning = 0;
             continue;
         }
@@ -4515,7 +4482,8 @@ read_key_again: ;
                     }
                 }
                 if (act == EA_SYNC) {
-                    sync_start_background();   /* the confirmation was the menu's */
+                    /* the confirmation was the menu's */
+                    sync_start_background(feedback_msg, sizeof(feedback_msg));
                 } else if (act == EA_LABELS && targets && nt > 0) {
                     const char *uid = entries[targets[0]].uid;
                     /* Remember whether this message is currently in Archive or Trash
@@ -6838,45 +6806,17 @@ static char *msg_to_crlf(const char *msg, size_t *len_out) {
     return out;
 }
 
-int email_service_sync(const Config *cfg, int force_reconcile) {
-    /* ── PID-file lock: exit immediately if another sync is running ──────── */
-    char pid_path[2048] = {0};
-    const char *cache_base = platform_cache_dir();
-    if (cache_base)
-        snprintf(pid_path, sizeof(pid_path),
-                 "%s/email-cli/sync.pid", cache_base);
-
-    if (pid_path[0]) {
-        {
-            RAII_FILE FILE *pf = fopen(pid_path, "r");
-            if (pf) {
-                int other = 0;
-                if (fscanf(pf, "%d", &other) != 1) other = 0;
-                if (other > 0 && (pid_t)other != platform_getpid() &&
-                    platform_pid_is_program((pid_t)other, "email-cli")) {
-                    fprintf(stderr,
-                            "email-cli sync is already running (PID %d). Skipping.\n",
-                            other);
-                    return 0;
-                }
-            }
-        }
-        /* Write our own PID */
-        RAII_FILE FILE *pf = fopen(pid_path, "w");
-        if (pf) fprintf(pf, "%d\n", (int)platform_getpid());
-    }
-
+/* The sync of the current account; the caller holds the sync lock. */
+static int sync_account(const Config *cfg, int force_reconcile) {
     /* ── Gmail: delegate to gmail_sync (flat store + label indexes) ────── */
     if (cfg->gmail_mode) {
         emc_client *gc = mail_connect(cfg);
         if (!gc) {
             fprintf(stderr, "sync: could not connect to Gmail API.\n");
-            if (pid_path[0]) unlink(pid_path);
             return -1;
         }
         int rc = emc_sync(gc, force_reconcile) == EMC_OK ? 0 : -1;
         emc_close(gc);
-        if (pid_path[0]) unlink(pid_path);
         return rc;
     }
 
@@ -6888,7 +6828,6 @@ int email_service_sync(const Config *cfg, int force_reconcile) {
     if (!folders || folder_count == 0) {
         fprintf(stderr, "sync: could not retrieve folder list.\n");
         if (folders) free(folders);
-        if (pid_path[0]) unlink(pid_path);
         return -1;
     }
     qsort(folders, (size_t)folder_count, sizeof(char *), cmp_str);
@@ -6950,12 +6889,11 @@ int email_service_sync(const Config *cfg, int force_reconcile) {
         fprintf(stderr, "sync: could not connect to mail server.\n");
         for (int i = 0; i < folder_count; i++) free(folders[i]);
         free(folders);
-        if (pid_path[0]) unlink(pid_path);
         return -1;
     }
 
     MailRules *imap_rules = mail_rules_load(local_store_account_name());
-    const time_t rules_now = time(NULL);   /* the age conditions of this run (EMAIL-338) */
+    const time_t rules_now = clock_now();   /* the age conditions of this run (EMAIL-338) */
     mail_rules_report_errors(stderr, local_store_account_name(), imap_rules);   /* EMAIL-314 */
 
     for (int fi = 0; fi < folder_count; fi++) {
@@ -7290,10 +7228,22 @@ int email_service_sync(const Config *cfg, int force_reconcile) {
     mail_rules_free(imap_rules);
     imap_rules = NULL;
 
-    /* Release PID lock */
-    if (pid_path[0]) unlink(pid_path);
-
     return errors ? -1 : 0;
+}
+
+/* Takes the sync lock, or says who has it.  @return 1 when taken. */
+static int sync_begin(void) {
+    int holder = sync_lock_take();
+    if (holder)
+        fprintf(stderr, "email-cli sync is already running (PID %d). Skipping.\n", holder);
+    return holder == 0;
+}
+
+int email_service_sync(const Config *cfg, int force_reconcile) {
+    if (!sync_begin()) return 0;
+    int rc = sync_account(cfg, force_reconcile);
+    sync_lock_release();
+    return rc;
 }
 
 int email_service_sync_all(const char *only_account, int force_reconcile) {
@@ -7305,6 +7255,12 @@ int email_service_sync_all(const char *only_account, int force_reconcile) {
         return -1;
     }
 
+    /* one lock for the whole run, so that none can start between two accounts */
+    if (!sync_begin()) {
+        config_free_account_list(accounts, count);
+        return 0;
+    }
+
     int errors = 0;
     int synced = 0;
     for (int i = 0; i < count; i++) {
@@ -7314,10 +7270,11 @@ int email_service_sync_all(const char *only_account, int force_reconcile) {
         if (count > 1)
             printf("\n=== Syncing account: %s ===\n", accounts[i].name);
         local_store_init(accounts[i].cfg->host, accounts[i].cfg->user);
-        if (email_service_sync(accounts[i].cfg, force_reconcile) < 0)
+        if (sync_account(accounts[i].cfg, force_reconcile) < 0)
             errors++;
         synced++;
     }
+    sync_lock_release();
     config_free_account_list(accounts, count);
 
     if (synced == 0) {
@@ -7508,7 +7465,7 @@ static int move_is_queued(const char *folder, const char *uid, const char *targe
 
 static void rules_apply_id(char *buf, size_t size) {
     static int seq;
-    snprintf(buf, size, "A%lx-%d-%d", (unsigned long)time(NULL), (int)getpid(), ++seq);
+    snprintf(buf, size, "A%lx-%d-%d", (unsigned long)clock_now(), (int)getpid(), ++seq);
 }
 
 /* EMAIL-312: the step's `thing` says which rules gave the changes: "rules: NAME => +A -B | NAME2 => +C".
@@ -7912,7 +7869,7 @@ static void print_rule_matches(FILE *out, const MailRules *rules,
 
 int email_service_apply_rules_to(FILE *out, const char *only_account,
                                  int dry_run, int verbose) {
-    const time_t rules_now = time(NULL);   /* the age conditions of this run (EMAIL-338) */
+    const time_t rules_now = clock_now();   /* the age conditions of this run (EMAIL-338) */
     int count = 0;
     AccountEntry *accounts = config_list_accounts(&count);
     if (!accounts || count == 0) {
@@ -8328,7 +8285,7 @@ static int stats_cb(const RuleScanMsg *m, void *vctx) {
 
 int email_service_rules_stats(const char *account, const MailRules *rules, RuleStat *stats) {
     memset(stats, 0, (size_t)rules->count * sizeof(RuleStat));
-    StatsCtx c = { rules, stats, time(NULL) };
+    StatsCtx c = { rules, stats, clock_now() };
     if (email_service_rules_scan(account, stats_cb, &c) < 0) return -1;
     OpHistory h = {0};
     if (op_history_load(account, NULL, &h) == 0) {
@@ -8381,7 +8338,7 @@ int email_service_rules_preview(const char *account, const char *when, int *tota
     WhenNode *t = when_parse(when);
     if (!t) return -1;
     when_node_free(t);
-    PreviewCtx c = { {0}, 0, 0, max_first, first, time(NULL) };
+    PreviewCtx c = { {0}, 0, 0, max_first, first, clock_now() };
     c.rule.when = (char *)when;
     if (email_service_rules_scan(account, preview_cb, &c) < 0) return -1;
     *total = c.total;
@@ -8465,7 +8422,7 @@ int email_service_rules_test(FILE *out, const char *account, const char *key) {
     char *move = NULL;
     MailMsgCtx mc;
     apply_ctx_for(&mc, fc.folder ? fc.folder : "", fc.uid, fc.from, fc.subject,
-                  time(NULL));
+                  clock_now());
     if (n > 0)
         fired = mail_rules_apply_ctx_trace(rules, &mc, fc.labels,
                                            &add, &na, &rm, &nr, &move, fired_idx, 64);
@@ -8557,21 +8514,55 @@ int email_service_rebuild_contacts(const char *only_account) {
     return 0;
 }
 
+/* Says what crontab did, in its own words. */
+static void crontab_failed(const char *what, const PlatformRunResult *r) {
+    size_t n = strlen(r->err);
+    while (n > 0 && r->err[n - 1] == '\n') n--;
+    fprintf(stderr, "%s (exit %d): %.*s\n", what, r->status,
+            (int)(n > 1024 ? 1024 : n), n ? r->err : "no message");
+}
+
+/* The user's crontab, "" when there is none; NULL (reported) when it cannot
+ * be read, so that nothing is ever written over an unread table. */
+static char *crontab_load(void) {
+    char *argv[] = { "crontab", "-l", NULL };
+    PlatformRunResult r;
+    if (process_port()->run(argv, NULL, &r) != 0) {
+        fprintf(stderr, "Cannot run 'crontab -l': %s\n", strerror(errno));
+        return NULL;
+    }
+    char *table = NULL;
+    if (r.status == 0)                          table = strdup(r.out);
+    else if (cron_read_means_empty(r.status, r.err)) table = strdup("");
+    else crontab_failed("Cannot read the crontab with 'crontab -l', nothing was changed", &r);
+    platform_run_result_free(&r);
+    return table;
+}
+
+/* Installs @p table as the user's crontab; -1 is reported. */
+static int crontab_store(const char *table) {
+    char *argv[] = { "crontab", "-", NULL };
+    PlatformRunResult r;
+    if (!table || process_port()->run(argv, table, &r) != 0) {
+        fprintf(stderr, "Failed to update crontab: %s\n", strerror(errno));
+        return -1;
+    }
+    int rc = r.status == 0 ? 0 : -1;
+    if (rc != 0) crontab_failed("crontab update failed", &r);
+    platform_run_result_free(&r);
+    return rc;
+}
+
 int email_service_cron_setup(const Config *cfg) {
 
-    /* Find the path to this binary */
+    /* email-sync stands beside the running binary */
     char self_path[1024] = {0};
     if (platform_executable_path(self_path, sizeof(self_path)) != 0) {
         fprintf(stderr, "Cannot determine binary path.\n");
         return -1;
     }
-
-    /* Build path to email-sync (same directory as current binary) */
-    char sync_bin[1024] = "email-sync";
-    char *last_slash = strrchr(self_path, '/');
-    if (last_slash)
-        snprintf(sync_bin, sizeof(sync_bin), "%.*s/email-sync",
-                 (int)(last_slash - self_path), self_path);
+    char sync_bin[1024];
+    get_sync_bin_path(sync_bin, sizeof(sync_bin));
 
     /* Build the cron line */
     char cron_line[2048];
@@ -8579,105 +8570,29 @@ int email_service_cron_setup(const Config *cfg) {
              "*/%d * * * * %s >> ~/.cache/email-cli/sync.log 2>&1",
              cfg->sync_interval, sync_bin);
 
-    /* Read existing crontab */
-    char existing[65536] = {0};
-    size_t total = 0;
-    {
-        RAII_PFILE FILE *fp = popen("crontab -l 2>/dev/null", "r");
-        if (fp) {
-            size_t n2;
-            while ((n2 = fread(existing + total, 1, sizeof(existing) - total - 1, fp)) > 0)
-                total += n2;
-        }
-    }
-    existing[total] = '\0';
-
-    /* Check if already present (email-sync or legacy email-cli sync) */
-    if (strstr(existing, "email-sync") ||
-        (strstr(existing, "email-cli") && strstr(existing, " sync"))) {
+    RAII_STRING char *table = crontab_load();
+    if (!table) return -1;
+    if (cron_has_sync_line(table)) {
         printf("Cron job already installed. "
                "Run 'email-sync cron remove' first to change the interval.\n");
         return 0;
     }
-
-    /* Append our line (ensure existing ends with newline) */
-    if (total > 0 && existing[total - 1] != '\n')
-        strncat(existing, "\n", sizeof(existing) - total - 1);
-    strncat(existing, cron_line, sizeof(existing) - strlen(existing) - 1);
-    strncat(existing, "\n", sizeof(existing) - strlen(existing) - 1);
-
-    RAII_PFILE FILE *cp = popen("crontab -", "w");
-    if (!cp) {
-        fprintf(stderr, "Failed to update crontab.\n");
-        return -1;
-    }
-    fputs(existing, cp);
-    int rc = pclose(cp);
-    cp = NULL; /* prevent RAII double-close */
-    if (rc != 0) {
-        fprintf(stderr, "crontab update failed (exit %d).\n", rc);
-        return -1;
-    }
+    RAII_STRING char *changed = cron_add_line(table, cron_line);
+    if (crontab_store(changed) != 0) return -1;
 
     printf("Cron job installed: %s\n", cron_line);
     return 0;
 }
 
 int email_service_cron_remove(void) {
-    char existing[65536] = {0};
-    size_t total = 0;
-    {
-        RAII_PFILE FILE *fp = popen("crontab -l 2>/dev/null", "r");
-        if (fp) {
-            size_t n;
-            while ((n = fread(existing + total, 1, sizeof(existing) - total - 1, fp)) > 0)
-                total += n;
-        }
-    }
-    existing[total] = '\0';
-
-#define IS_SYNC_LINE(s) \
-    (strstr((s), "email-sync") || \
-     (strstr((s), "email-cli") && strstr((s), " sync")))
-
-    if (!IS_SYNC_LINE(existing)) {
+    RAII_STRING char *table = crontab_load();
+    if (!table) return -1;
+    if (!cron_has_sync_line(table)) {
         printf("No email-sync cron entry found.\n");
         return 0;
     }
-
-    /* Filter out sync cron lines */
-    char filtered[65536] = {0};
-    size_t flen = 0;
-    char *p = existing;
-    while (*p) {
-        char *nl = strchr(p, '\n');
-        char *end = nl ? nl : p + strlen(p);
-        char saved = *end; *end = '\0';
-        if (!IS_SYNC_LINE(p)) {
-            size_t llen = strlen(p);
-            if (flen + llen + 2 < sizeof(filtered)) {
-                memcpy(filtered + flen, p, llen);
-                flen += llen;
-                filtered[flen++] = '\n';
-                filtered[flen]   = '\0';
-            }
-        }
-        *end = saved;
-        p = nl ? nl + 1 : end;
-    }
-
-    RAII_PFILE FILE *cp = popen("crontab -", "w");
-    if (!cp) {
-        fprintf(stderr, "Failed to update crontab.\n");
-        return -1;
-    }
-    fputs(filtered, cp);
-    int rc = pclose(cp);
-    cp = NULL; /* prevent RAII double-close */
-    if (rc != 0) {
-        fprintf(stderr, "crontab update failed.\n");
-        return -1;
-    }
+    RAII_STRING char *changed = cron_remove_sync_lines(table);
+    if (crontab_store(changed) != 0) return -1;
 
     printf("Cron job removed.\n");
     return 0;
@@ -8709,23 +8624,25 @@ int email_service_check_credential(const Config *cfg) {
 }
 
 int email_service_cron_status(void) {
-    RAII_PFILE FILE *fp = popen("crontab -l 2>/dev/null", "r");
-    if (!fp) {
-        printf("No crontab found for this user.\n");
-        return 0;
+    char *table = crontab_load();
+    if (!table) return -1;
+    RAII_STRING char *lines = cron_sync_lines(table);
+    free(table);
+    if (!lines) {
+        fprintf(stderr, "Out of memory.\n");
+        return -1;
     }
-    char line[1024];
-    int found = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        if (IS_SYNC_LINE(line)) {
-            if (!found) printf("Cron entry found:\n");
-            printf("  %s", line);
-            found = 1;
+    if (lines[0]) {
+        printf("Cron entry found:\n");
+        for (char *line = lines; *line; ) {
+            char *nl = strchr(line, '\n');
+            *nl = '\0';
+            printf("  %s\n", line);
+            line = nl + 1;
         }
-    }
-    if (!found)
+    } else {
         printf("No email-sync cron entry found.\n");
-#undef IS_SYNC_LINE
+    }
     return 0;
 }
 

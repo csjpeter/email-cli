@@ -835,6 +835,9 @@ static void test_es_net_bulk(void) {
 
 /* ── small statics and the reader's one-shot paths ─────────────────────── */
 
+static long long fk_advance_ms(void *ctx) { return *(long long *)ctx += 20; }
+static int fk_key_waits(void) { return 1; }
+
 static void test_es_net_small(void) {
     char sts[8];
     list_sts_plain(MSG_FLAG_PHISHING | MSG_FLAG_FLAGGED | MSG_FLAG_DONE | MSG_FLAG_ATTACH | MSG_FLAG_FORWARDED | MSG_FLAG_DMARC_FAIL, sts);
@@ -863,16 +866,22 @@ static void test_es_net_small(void) {
     sc.host = "imaps://small.example.org";
     sc.user = "small@example.org";
     int fe[3], fc = 0, pos = 0;
-    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000) == 1 && fc == 1,
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000, NULL) == 1 && fc == 1,
            "body search: the one message with the word is found");
     pos = 0; fc = 0;
-    setenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS", "2", 1);
-    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 0) == 0 && pos == 1,
-           "body search: a spent budget stops after one message");
-    unsetenv("EMAIL_CLI_BODY_SEARCH_DELAY_MS");
+    /* a fake clock on which every message takes 20 ms */
+    long long fake_ms = 0;
+    const ClockSource step_clock = { fk_advance_ms, fk_advance_ms, &fake_ms };
+    clock_set_source(&step_clock);
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 30, NULL) == 0 && pos == 2,
+           "body search: a spent budget stops the slice");
+    clock_set_source(NULL);
+    pos = 0; fc = 0;
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 1000, fk_key_waits) == 0
+           && pos == 1, "body search: a waiting key ends the slice");
     sc.gmail_mode = 1;
     pos = 0; fc = 0;
-    (void)list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000);
+    (void)list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000, NULL);
 
     /* a UID held by two folders */
     int fatal = 0;
@@ -984,6 +993,8 @@ static void rs_write_rules(const char *account, const char *when, const char *ad
     mail_rules_save(account, &rules);
 }
 
+static long long fk_fixed_ms(void *ctx) { return *(long long *)ctx; }
+
 static void test_es_net_rules(void) {
     char *out = NULL;
     size_t outn = 0;
@@ -1031,6 +1042,29 @@ static void test_es_net_rules(void) {
         RuleStat stats[1];
         MailRules *rl = mail_rules_load(acc);
         ASSERT(rl && email_service_rules_stats(acc, rl, stats) == 0, "rules_stats");
+        if (gm) {
+            /* a fixed now: the three messages are 10, 9 and 8 days old */
+            struct tm at = { .tm_year = 126, .tm_mon = 0, .tm_mday = 11,
+                             .tm_hour = 12, .tm_isdst = -1 };
+            long long at_ms = (long long)mktime(&at) * 1000;
+            const ClockSource fixed = { fk_fixed_ms, fk_fixed_ms, &at_ms };
+            for (int k = 0; k < 3; k++) {          /* the age comes from the message */
+                char raw[160];
+                snprintf(raw, sizeof(raw), "Date: %d Jan 2026 10:00:00 +0000\r\n"
+                         "From: sender%d@example.org\r\n\r\nbody\r\n", k + 1, k);
+                local_msg_save("", g_gids[k], raw, strlen(raw));
+            }
+            clock_set_source(&fixed);
+            ASSERT(email_service_rules_preview(acc, "age-gt:8", &total, &count, first, 4) == 0
+                   && total == 3 && count == 2, "rules_preview: age at a fixed now");
+            rs_write_rules(acc, "age-gt:9", "Old", NULL);
+            MailRules *aged = mail_rules_load(acc);
+            ASSERT(aged && email_service_rules_stats(acc, aged, stats) == 0
+                   && stats[0].matches == 1, "rules_stats: age at a fixed now");
+            mail_rules_free(aged);
+            clock_set_source(NULL);
+            rs_write_rules(acc, "from:*example.org", "Matched", "INBOX");
+        }
 
         /* apply for real, then ask why */
         FILE *mem = open_memstream(&out, &outn);

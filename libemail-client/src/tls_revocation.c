@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-10-16 */
 /* Revocation check (OCSP, then CRL) of a verified server certificate. */
+#include "platform/clock.h"
 #include "tls_revocation.h"
 #include "fs_util.h"
 #include "http_client.h"
@@ -155,7 +156,7 @@ static int ocsp_check(X509 *cert, X509 *issuer, STACK_OF(X509) *chain,
         if (urls) X509_email_free(urls);
         return -1;
     }
-    time_t now = time(NULL);
+    time_t now = clock_now();
     for (int i = 0; i < REV_OCSP_CACHE_SLOTS; i++) {
         if (g_ocsp_cache[i].until > now &&
             memcmp(g_ocsp_cache[i].fp, fp, 32) == 0) {
@@ -382,7 +383,7 @@ static int signalled_recently(const unsigned char fp[32])
 {
     char hex[65];
     hex32(fp, hex);
-    time_t now = time(NULL);
+    time_t now = clock_now();
     if (!state_dir()[0]) return 0;
     char path[1200];
     snprintf(path, sizeof(path), "%s/signals", state_dir());

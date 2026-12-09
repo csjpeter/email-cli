@@ -19,6 +19,7 @@ set(UNIT_TEST_PLATFORM_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/terminal.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/path.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/process.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/clock.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/credential_key.c
 )
 
@@ -65,6 +66,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_run_test.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_output.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_table.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_sync_ports.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tuikit_link.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_cli.c
     ${CMAKE_SOURCE_DIR}/src/main.c
@@ -105,6 +107,8 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/mail_rules.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/op_history.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/history_service.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/sync_lock.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/cron_table.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/history_view.c
     ${CMAKE_SOURCE_DIR}/tests/unit/html_medium_stub.c
     ${UNIT_TEST_PLATFORM_SOURCES}

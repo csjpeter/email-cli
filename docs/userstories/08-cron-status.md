@@ -10,7 +10,8 @@ email-sync cron status
 ```
 
 ## Behaviour
-1. Reads the current user crontab.
+1. Reads the current user crontab.  If it cannot be read, prints what `crontab`
+   said, changes nothing and exits with `1`.
 2. Searches for any line containing `email-sync` (or legacy `email-cli sync`).
 3. If found, prints the matching crontab entry.
 4. If not found, prints a message indicating no entry is installed.

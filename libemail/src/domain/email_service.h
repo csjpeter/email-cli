@@ -5,6 +5,7 @@
 #ifndef EMAIL_SERVICE_H
 #define EMAIL_SERVICE_H
 
+#include "platform/process.h"
 #include <stdio.h>
 #include <stddef.h>
 #include "config.h"
@@ -702,5 +703,11 @@ int email_service_save_attachment(const Config *cfg, const char *uid,
  * @param n      Number of rows.
  */
 void email_service_help_popup(const char *view, const char *title, const char *rows[][2], int n);
+
+/**
+ * @brief Replaces the processes the service starts (background pushes, the
+ *        background sync, crontab); NULL gives the real ones back.
+ */
+void email_service_set_process_port(const PlatformProcessPort *port);
 
 #endif /* EMAIL_SERVICE_H */

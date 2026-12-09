@@ -47,6 +47,7 @@ void test_imap_util(void);
 void test_platform(void);
 void test_platform_identity(void);
 void test_email_service(void);
+void test_sync_ports(void);
 void test_email_service_net(void);
 void test_email_service_ui(void);
 void test_forward_compose(void);
@@ -222,6 +223,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_wait_helpers);
     RUN_TEST(test_cli_output);
     RUN_TEST(test_cli_table);
+    RUN_TEST(test_sync_ports);
     RUN_TEST(test_when_expr);
     RUN_TEST(test_tuikit_link);
     RUN_TEST(test_config_settings);

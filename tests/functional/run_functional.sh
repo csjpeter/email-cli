@@ -6961,6 +6961,17 @@ OUT=$(s116 cron setup)
 check "116.56 a second setup, now the interval is stored" "exit-code=0"               "$OUT"
 check_not "116.57 and does not say the default again" "using default of 5 minutes"   "$OUT"
 
+# a crontab that cannot be read is not written over (EMAIL-340)
+cat > "$H116C/bin/crontab" <<'FAKE'
+#!/bin/sh
+[ "$1" = -l ] && { echo "crontabs/testuser: Permission denied" >&2; exit 1; }
+cat > "$(dirname "$0")/crontab.overwritten"
+FAKE
+OUT=$(s116 cron setup)
+check "116.90 an unreadable crontab fails the setup"  "exit-code=1"                   "$OUT"
+check "116.91 and the message quotes crontab"         "Permission denied"             "$OUT"
+check "116.92 and nothing is written"                 "^no$" "$(test -f "$H116C/bin/crontab.overwritten" && echo yes || echo no)"
+
 # email-import-rules: a profile found by itself, --output, and the option errors
 H116T="./build/tests/functional/work-$$/homes/f116t-$$"
 mk116_home "$H116T" ir116@example.org

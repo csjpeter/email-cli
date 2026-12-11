@@ -118,7 +118,7 @@ for g in test functional pty integration; do
 done
 echo "$out" | grep -q "Running unit tests with Valgrind" && bad "7.6 check started valgrind" || ok "7.6 check never starts valgrind"
 qa check-deep
-for g in valgrind sanitize coverage; do
+for g in valgrind sanitize coverage code-quality; do
     echo "$out" | grep -q "^=== check-deep: $g ===$" && ok "7.7 check-deep runs $g" || bad "7.7 check-deep did not run $g"
 done
 echo "$out" | grep -q "Running unit tests with Valgrind" && ok "7.8 check-deep starts valgrind" || bad "7.8 valgrind not started: $out"
@@ -135,12 +135,12 @@ echo "$out" | grep -Eq "^step [0-9]+/[0-9]+: (unit|component|pty|integration)$" 
     && bad "8.2 a skipped suite is announced" || ok "8.2 skipped suites have no step line"
 printf 'int y;\n' >> "$G7/tests/unit/t.c"
 qa check
-for want in "1/7: package" "2/7: package" "3/7: package" "4/7: unit" "5/7: component" "6/7: pty" "7/7: integration"; do
+for want in "1/8: package" "2/8: package" "3/8: package" "4/8: static" "5/8: unit" "6/8: component" "7/8: pty" "8/8: integration"; do
     echo "$out" | grep -q "^step $want$" && ok "8.3 step $want" || bad "8.3 no 'step $want'"
 done
-[ "$(echo "$out" | grep -c '^step ')" -eq 7 ] && ok "8.4 exactly seven step lines" || bad "8.4 wrong count"
+[ "$(echo "$out" | grep -c '^step ')" -eq 8 ] && ok "8.4 exactly eight step lines" || bad "8.4 wrong count"
 qa check-deep
-for want in "1/3: valgrind" "2/3: sanitizer" "3/3: coverage"; do
+for want in "1/4: valgrind" "2/4: sanitizer" "3/4: coverage" "4/4: code-quality"; do
     echo "$out" | grep -q "^step $want$" && ok "8.5 step $want" || bad "8.5 no 'step $want'"
 done
 

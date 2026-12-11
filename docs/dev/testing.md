@@ -9,8 +9,9 @@
 ./manage.sh memcheck # The same suites with every program under Valgrind
 ./manage.sh coverage    # Unit scope and external scope (functional + pty + integration)
 ./manage.sh integration # Against a per-agent Dovecot process (no container)
-./manage.sh check       # QA 1: headers, names, declared, test, functional, pty, integration
-./manage.sh check-deep  # QA 2: valgrind, sanitize, coverage; results in build/result/
+./manage.sh static      # the code quality check against code-quality.allow
+./manage.sh check       # QA 1: headers, names, declared, static, test, functional, pty, integration
+./manage.sh check-deep  # QA 2: valgrind, sanitize, coverage, code-quality; results in build/result/
 ```
 
 `check` is QA 1 and is the developer's gate; it never runs valgrind, a sanitizer
@@ -128,6 +129,29 @@ every PTY program, mock server and terminal unit, and before a measured time.  I
 is silent while the 1-minute load is at most 2 per core; else it logs the load
 and the level wanted, waits (at most 5 minutes), logs how long it waited, and
 reports `machine overloaded: load X, wanted below Y`, which fails the test.
+
+## The code quality check (EMAIL-342)
+
+The code measures (function length, parameters, nesting, branches, file size,
+unused functions, writable globals, headers that compile alone, forbidden symbols
+of the logic modules) are held by the devboard's tool, `devboard-cli
+code-quality` (`../policies/code-design-model.md`); the project has no script of
+its own.  The machine that runs it needs the `devboard` package.
+
+| File | Holds |
+|---|---|
+| `code-quality.conf` | source and test directories, compiler options, logic modules |
+| `code-quality.allow` | the sites past a measure, made by the tool; it can only shrink |
+
+| Step | Runs | Fails on |
+|---|---|---|
+| `./manage.sh static` (gate 1) | the ratchet | a new, grown or stale site; a line the mainline's allow file lacks |
+| `./manage.sh static --gate2` (in `check-deep`) | the full analysis | more listed sites than at the last green gate 2 |
+| `./manage.sh static --full` | the report by payoff | nothing (no verdict) |
+
+The last green gate 2 is the commit in `MANAGE_QA2_SINCE`, else the one a green
+run kept in `build/code-quality-gate2.commit`.  A finding leaves only by fixing
+the code: repair the site and remove (or lower) its line.  No line is added.
 
 ## Unit Tests (`tests/unit/`)
 

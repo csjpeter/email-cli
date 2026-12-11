@@ -107,6 +107,7 @@ project_test(functional run_sanitize SCRIPT functional/run_sanitize.sh)
 project_test(functional run_result SCRIPT functional/run_result.sh)
 project_test(functional run_sigterm SCRIPT functional/run_sigterm.sh)
 project_test(functional run_coverage SCRIPT functional/run_coverage.sh)
+project_test(functional run_code_quality SCRIPT functional/run_code_quality.sh)
 
 project_test(pty test-pty-views SOURCES pty/test_pty_views.c ${SCRATCH} INCLUDES ${PTY_INCLUDES} LINK ${PTY_LIBS} NEEDS email-cli email-cli-ro email-sync email-tui mock-imap-server)
 project_test(pty test-pty-gmail-tui SOURCES pty/test_pty_gmail_tui.c ${SCRATCH} INCLUDES ${PTY_INCLUDES} LINK ${PTY_LIBS} NEEDS email-tui email-sync mock-gmail-server)

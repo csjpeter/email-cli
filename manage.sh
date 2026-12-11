@@ -48,10 +48,12 @@ show_help() {
     echo "  headers [DIR]  Fail on a source file or script without the source header"
     echo "  names [DIR]    Fail when a tracked file names the owner's private domain"
     echo "  declared       Fail when a declared test is not built or a built test is not declared"
-    echo "  check          QA 1: headers, names, declared, test, functional, pty, integration; summary."
+    echo "  static [--full|--gate2]  The code quality check (devboard-cli code-quality) against"
+    echo "                 code-quality.allow; --full lists every site; --gate2 fails when the list grew"
+    echo "  check          QA 1: headers, names, declared, static, test, functional, pty, integration; summary."
     echo "                 Only non-code paths changed against the mainline: cheap gates only, says so."
     echo "                 Never runs valgrind, sanitizers or coverage"
-    echo "  check-deep     QA 2: valgrind, sanitize and coverage one after the other; results in build/result/"
+    echo "  check-deep     QA 2: valgrind, sanitize, coverage and code-quality in turn; results in build/result/"
     echo "  coverage       Run every suite once, keep the raw counters per kind in"
     echo "                 build/coverage/{unit,functional,pty,integration}, report line"
     echo "                 coverage; no threshold, fails only when a suite fails"
@@ -182,6 +184,38 @@ check_declared_tests() {
 # `git submodule` command: a missing or out-of-pin submodule is updated, and a
 # pin that is not a release tag (vX.Y.Z or vX.Y.Z.N) fails the run.
 WORKSPACE_LIBS="${WORKSPACE_LIBS:-bundled}"
+
+# The code quality check (policies/code-design-model.md, "The measures are held
+# by one static tool"): the devboard's tool, no script of our own; it reads
+# code-quality.conf and code-quality.allow.  --gate2 compares the number of
+# listed sites with the commit of the last green gate 2: MANAGE_QA2_SINCE, else
+# the one an earlier green run kept under build/.  Its scratch is under build/.
+code_quality() {  # code_quality [--full|--gate2]
+    local mark="$BUILD_DIR/code-quality-gate2.commit" since="${MANAGE_QA2_SINCE:-}" rc tmp
+    local -a args=()
+    case "${1:-}" in
+        "") [ -z "${MANAGE_CHECK_BASE:-}" ] || args=(--base "$MANAGE_CHECK_BASE") ;;
+        --full) args=(--full) ;;
+        --gate2)
+            [ -n "$since" ] || [ ! -s "$mark" ] || since=$(cat "$mark")
+            args=(--gate2 ${since:+--since "$since"}) ;;
+        *) echo "usage: ./manage.sh static [--full|--gate2]" >&2; return 2 ;;
+    esac
+    if ! command -v devboard-cli > /dev/null; then
+        echo "  [FAIL] static: devboard-cli is not installed (package devboard): the code quality check cannot run" >&2
+        return 2
+    fi
+    mkdir -p "$BUILD_DIR" || return 2
+    tmp=$(realpath "$BUILD_DIR") || return 2
+    # The marks only let failed_lines find the findings; the verdict is the tool's.
+    TMPDIR="$tmp" devboard-cli code-quality "${args[@]}" . | sed 's/^FAIL /  [FAIL] /'
+    rc=${PIPESTATUS[0]}
+    [ "$rc" -eq 0 ] || return "$rc"
+    if [ "${1:-}" = --gate2 ]; then
+        git rev-parse HEAD > "$mark" || return 2
+        echo "  [PASS] code quality: the listed sites did not grow"
+    fi
+}
 
 ensure_workspace_libs() {
     case "$WORKSPACE_LIBS" in
@@ -899,7 +933,7 @@ esac
 # overrides the log path (the tests keep theirs under build/).
 TIMING_LOG="${MANAGE_TIMING_LOG:-$BUILD_DIR/timing.log}"
 case "$1" in
-    build|debug|test|coverage|valgrind|functional|pty|integration|headers|names|declared|check|check-deep|package|install)
+    build|debug|test|coverage|valgrind|functional|pty|integration|headers|names|declared|static|check|check-deep|package|install)
         if [ -z "${MANAGE_TIMED:-}" ]; then
             timed_start=$(date +%s)
             timed_rc=0
@@ -1261,13 +1295,16 @@ case "$1" in
         fi
         check_declared_tests "${2:-tests/CMakeLists.txt}" "${3:-$BUILD_DIR/tests}"
         ;;
+    static)
+        code_quality "${@:2}"
+        ;;
     check)
         # QA 1 (policies/testing-model.md): no valgrind, sanitizer or coverage.
         if non_code_only; then
             echo "no code changed: suites skipped: test functional pty integration"
             run_gates check headers names declared || exit 1
         else
-            run_gates check headers names declared test functional pty integration || exit 1
+            run_gates check headers names declared static test functional pty integration || exit 1
         fi
         ;;
     check-deep)
@@ -1275,11 +1312,13 @@ case "$1" in
         # build/result/ (sanitize writes none of its own: its logs are in build/sanitize/).
         result_begin check-deep
         deep_n=0
-        for gate in valgrind sanitize coverage; do
+        for gate in valgrind sanitize coverage code-quality; do
             deep_n=$((deep_n + 1))
-            echo "step $deep_n/3: $(step_name "$gate")"
+            echo "step $deep_n/4: $(step_name "$gate")"
             echo "=== check-deep: $gate ==="
-            run_suite "$gate" . env MANAGE_TIMED= "$0" "$gate" || deep_rc=1
+            deep_cmd=("$gate")
+            [ "$gate" != code-quality ] || deep_cmd=(static --gate2)
+            run_suite "$gate" . env MANAGE_TIMED= "$0" "${deep_cmd[@]}" || deep_rc=1
         done
         [ "${deep_rc:-0}" -eq 0 ] || { echo "check-deep FAILED" >&2; exit 1; }
         echo "check-deep passed"

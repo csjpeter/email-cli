@@ -5,6 +5,7 @@
 #ifndef FS_UTIL_H
 #define FS_UTIL_H
 
+#include <stdio.h>
 #include <sys/types.h>
 
 /**
@@ -33,5 +34,29 @@ int fs_ensure_permissions(const char *path, mode_t mode);
  * @return String (must NOT be freed), or NULL.
  */
 const char *fs_get_home_dir(void);
+
+/**
+ * @brief Ends the writing of a file: flushes and closes @p *fp (EMAIL-343).
+ *
+ * A write that failed earlier (a full disk, an I/O error) shows only here:
+ * the error flag of the stream, the flush of the buffered data or the close.
+ * @p *fp is set to NULL in every case, so a RAII_FILE variable may be passed.
+ *
+ * @param fp The written stream; NULL or a pointer to NULL gives -1 (EBADF).
+ * @return 0 when everything written is with the system, -1 with errno set
+ *         (EIO when the stream had an error flag and no errno of its own).
+ */
+int fs_close_written(FILE **fp);
+
+/**
+ * @brief Ends the writing of @p tmp and puts it in the place of @p path
+ *        (EMAIL-343): fs_close_written(), then rename().
+ *
+ * The old @p path stays untouched unless the whole new content is written:
+ * on any failure @p tmp is removed and @p path keeps what it had.
+ *
+ * @return 0, or -1 with errno set (the failure of the close or the rename).
+ */
+int fs_commit(FILE **fp, const char *tmp, const char *path);
 
 #endif /* FS_UTIL_H */

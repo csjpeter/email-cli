@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 
 #define CONFIG_APP_DIR "email-cli"
 
@@ -786,6 +787,20 @@ static void cfg_error(const char *what, const char *path) {
     snprintf(g_cfg_error, sizeof(g_cfg_error), "%.60s %.1000s: %.100s", what, path, strerror(errno));
 }
 
+/* Writes @p cfg as the whole new content of @p path, mode 0600 from the
+ * start; the old file stays until the new one is written whole (EMAIL-343).
+ * @return 0, or -1 with errno set. */
+static int config_write_file(const char *path, const Config *cfg) {
+    char tmp[1200];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    FILE *fp = fdopen(fd, "w");
+    if (!fp) { int err = errno; close(fd); unlink(tmp); errno = err; return -1; }
+    write_config_to_fp(fp, cfg);
+    return fs_commit(&fp, tmp, path);
+}
+
 int config_save_account(const Config *cfg) {
     g_cfg_error[0] = '\0';
     if (!cfg || !cfg->user || !cfg->user[0]) return -1;
@@ -806,12 +821,11 @@ int config_save_account(const Config *cfg) {
     char path[1088];
     snprintf(path, sizeof(path), "%s/config.ini", account_dir);
 
-    {
-        RAII_FILE FILE *fp = fopen(path, "w");
-        if (!fp) { cfg_error("cannot write", path); config_free(before); return -1; }
-        write_config_to_fp(fp, cfg);
+    if (config_write_file(path, cfg) != 0) {
+        cfg_error("cannot write", path);
+        config_free(before);
+        return -1;
     }
-    fs_ensure_permissions(path, 0600);
 
     record_account_diff(before, cfg);
     config_free(before);
@@ -882,12 +896,10 @@ AccountEntry *config_list_accounts(int *count_out) {
         int needs_resave = 0;
         Config *cfg = load_config_from_path(path, &needs_resave);
         if (!cfg) continue;
-        if (needs_resave) {
-            RAII_FILE FILE *wfp = fopen(path, "w");
-            if (wfp) {
-                write_config_to_fp(wfp, cfg);
-                fs_ensure_permissions(path, 0600);
-            }
+        if (needs_resave && config_write_file(path, cfg) != 0) {
+            /* the old form still loads: the account works, the rewrite waits */
+            cfg_error("cannot rewrite", path);
+            logger_error("config: %s", g_cfg_error);
         }
 
         if (count >= cap) {

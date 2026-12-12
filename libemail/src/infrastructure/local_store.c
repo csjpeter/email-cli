@@ -9,6 +9,7 @@
 #include "platform/path.h"
 #include "raii.h"
 #include "logger.h"
+#include "local_store_io.h"
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -19,30 +20,35 @@
 #include <unistd.h>
 #include <time.h>
 
-/* ── Account base path (set by local_store_init) ─────────────────────── */
-
-static char g_account_base[8192];
-static char g_account_name[520];
 static char g_last_error[1200];
 
 const char *local_store_last_error(void) { return g_last_error; }
 
-static void set_last_error(const char *what, const char *path, int err) {
+void store_set_error(const char *what, const char *path, int err) {
     snprintf(g_last_error, sizeof(g_last_error), "%.60s %.1000s: %.100s",
              what, path ? path : "?", strerror(err));
 }
 
+void store_set_text(const char *text) {
+    snprintf(g_last_error, sizeof(g_last_error), "%s", text);
+}
+
+/* ── Account base path (set by local_store_init) ─────────────────────── */
+
+static char g_account_base[8192];
+static char g_account_name[520];
+/** The account directory of the store; "" before local_store_init(). */
+const char *local_store_base(void) { return g_account_base; }
+
 int local_store_init(const char *host_url, const char *username) {
     const char *data_base = platform_data_dir();
-    g_last_error[0] = '\0';
+    store_set_text("");
     if (!data_base) {
-        snprintf(g_last_error, sizeof(g_last_error),
-                 "cannot find the data directory (neither XDG_DATA_HOME nor HOME is set)");
+        store_set_text("cannot find the data directory (neither XDG_DATA_HOME nor HOME is set)");
         return -1;
     }
     if (!host_url && (!username || !username[0])) {
-        snprintf(g_last_error, sizeof(g_last_error),
-                 "the account has neither a host nor a user name");
+        store_set_text("the account has neither a host nor a user name");
         return -1;
     }
 
@@ -72,7 +78,7 @@ int local_store_init(const char *host_url, const char *username) {
     /* Ensure the account base directory exists so callers can write files
      * (e.g. pending_fetch.tsv) before any message has been downloaded. */
     if (fs_mkdir_p(g_account_base, 0700) != 0) {
-        set_last_error("cannot create directory", g_account_base, errno);
+        store_set_error("cannot create directory", g_account_base, errno);
         return -1;
     }
     return 0;
@@ -108,13 +114,11 @@ static char *load_file(const char *path) {
 }
 
 static int write_file(const char *path, const char *content, size_t len) {
-    RAII_FILE FILE *fp = fopen(path, "w");
-    if (!fp) { set_last_error("cannot write", path, errno); return -1; }
-    if (fwrite(content, 1, len, fp) != len) {
-        set_last_error("short write to", path, errno ? errno : EIO);
-        return -1;
-    }
-    return 0;
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
+    if (!fp) return -1;
+    (void)fwrite(content, 1, len, fp);   /* a short write sets the error flag: the commit fails */
+    return store_replace_commit(&fp, tmp, path);
 }
 
 /** @brief Ensures the parent directory of a bucketed path exists. */
@@ -124,7 +128,7 @@ static int ensure_bucket_dir(const char *area, const char *folder, const char *u
                  g_account_base, area, folder, digit1(uid), digit2(uid)) == -1)
         return -1;
     if (fs_mkdir_p(dir, 0700) != 0) {
-        set_last_error("cannot create directory", dir, errno);
+        store_set_error("cannot create directory", dir, errno);
         return -1;
     }
     return 0;
@@ -156,16 +160,12 @@ int local_msg_save(const char *folder, const char *uid, const char *content, siz
     if (!g_account_base[0]) return -1;
     if (ensure_bucket_dir("store", folder, uid) != 0) {
         logger_error("Failed to create store bucket for %s/%s: %s",
-                   folder, uid, g_last_error);
+                   folder, uid, local_store_last_error());
         return -1;
     }
     RAII_STRING char *path = msg_path(folder, uid);
     if (!path) return -1;
-    if (write_file(path, content, len) != 0) {
-        logger_error("Failed to write store file: %s", g_last_error);
-        return -1;
-    }
-    return 0;
+    return write_file(path, content, len);   /* a failure is reported by write_file() */
 }
 
 char *local_msg_load(const char *folder, const char *uid) {
@@ -196,7 +196,7 @@ int local_hdr_save(const char *folder, const char *uid, const char *content, siz
     if (!g_account_base[0]) return -1;
     if (ensure_bucket_dir("headers", folder, uid) != 0) {
         logger_error("Failed to create header bucket for %s/%s: %s",
-                   folder, uid, g_last_error);
+                   folder, uid, local_store_last_error());
         return -1;
     }
     RAII_STRING char *path = hdr_path(folder, uid);
@@ -483,10 +483,10 @@ static int index_append(const char *dir_path, const char *file_name,
 
     if (index_has_ref(path, ref)) return 0; /* already indexed */
 
-    RAII_FILE FILE *fp = fopen(path, "a");
+    RAII_FILE FILE *fp = store_append_open(path);
     if (!fp) return -1;
     fprintf(fp, "%s\n", ref);
-    return 0;
+    return store_write_end(&fp, path);
 }
 
 /** @brief Removes a reference from an index file. */
@@ -633,7 +633,8 @@ int ui_pref_set_int(const char *key, int value) {
 
     char *existing = load_file(path);
 
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) { free(existing); return -1; }
 
     size_t klen = strlen(key);
@@ -649,7 +650,7 @@ int ui_pref_set_int(const char *key, int value) {
         free(existing);
     }
     fprintf(fp, "%s=%d\n", key, value);
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 char *ui_pref_get_str(const char *key) {
@@ -682,7 +683,8 @@ int ui_pref_set_str(const char *key, const char *value) {
 
     char *existing = load_file(path);
 
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) { free(existing); return -1; }
 
     size_t klen = strlen(key);
@@ -698,7 +700,7 @@ int ui_pref_set_str(const char *key, const char *value) {
         free(existing);
     }
     fprintf(fp, "%s=%s\n", key, value);
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 /* ── Folder manifest ─────────────────────────────────────────────────── */
@@ -819,7 +821,8 @@ int manifest_save(const char *folder, const Manifest *m) {
         *last_slash = saved;
     }
 
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);   /* never half a manifest (EMAIL-343) */
     if (!fp) return -1;
 
     for (int i = 0; i < m->count; i++) {
@@ -829,7 +832,7 @@ int manifest_save(const char *folder, const Manifest *m) {
         RAII_STRING char *d = sanitise(e->date);
         fprintf(fp, "%s\t%s\t%s\t%s\t%d\n", e->uid, f ? f : "", s ? s : "", d ? d : "", e->flags);
     }
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 void manifest_free(Manifest *m) {
@@ -917,12 +920,13 @@ int local_folder_list_save(const char **folders, int count, char sep) {
     if (!g_account_base[0]) return -1;
     RAII_STRING char *path = NULL;
     if (asprintf(&path, "%s/folders.cache", g_account_base) == -1) return -1;
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) return -1;
     fprintf(fp, "sep=%c\n", sep);
     for (int i = 0; i < count; i++)
         fprintf(fp, "%s\n", folders[i] ? folders[i] : "");
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 char **local_folder_list_load(int *count_out, char *sep_out) {
@@ -1290,192 +1294,6 @@ void local_search_free(SearchResult *results, int count)
     free(results);
 }
 
-/* ── Pending flag changes ─────────────────────────────────────────────── */
-
-static char *pending_flag_path(const char *folder) {
-    if (!g_account_base[0]) return NULL;
-    char *path = NULL;
-    if (asprintf(&path, "%s/pending_flags/%s.tsv", g_account_base, folder) == -1)
-        return NULL;
-    return path;
-}
-
-int local_pending_flag_add(const char *folder, const char *uid,
-                            const char *flag_name, int add) {
-    RAII_STRING char *path = pending_flag_path(folder);
-    if (!path) return -1;
-
-    /* Ensure parent directory exists (folder path may have slashes) */
-    char *dir_end = strrchr(path, '/');
-    if (dir_end) {
-        char saved = *dir_end;
-        *dir_end = '\0';
-        fs_mkdir_p(path, 0700);
-        *dir_end = saved;
-    }
-
-    RAII_FILE FILE *fp = fopen(path, "a");
-    if (!fp) return -1;
-    fprintf(fp, "%s\t%s\t%d\n", uid, flag_name, add);
-    return 0;
-}
-
-PendingFlag *local_pending_flag_load(const char *folder, int *count_out) {
-    *count_out = 0;
-    RAII_STRING char *path = pending_flag_path(folder);
-    if (!path) return NULL;
-
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return NULL;
-
-    int cap = 16, count = 0;
-    PendingFlag *arr = malloc((size_t)cap * sizeof(PendingFlag));
-    if (!arr) return NULL;
-
-    char line[256];
-    while (fgets(line, sizeof(line), fp)) {
-        int add_val;
-        char uid_str[17], flag[64];
-        if (sscanf(line, "%16[^\t]\t%63[^\t]\t%d", uid_str, flag, &add_val) != 3)
-            continue;
-        if (count == cap) {
-            cap *= 2;
-            PendingFlag *tmp = realloc(arr, (size_t)cap * sizeof(PendingFlag));
-            if (!tmp) break;
-            arr = tmp;
-        }
-        snprintf(arr[count].uid, sizeof(arr[count].uid), "%s", uid_str);
-        arr[count].add = add_val;
-        strncpy(arr[count].flag_name, flag, sizeof(arr[count].flag_name) - 1);
-        arr[count].flag_name[sizeof(arr[count].flag_name) - 1] = '\0';
-        count++;
-    }
-    *count_out = count;
-    return arr;
-}
-
-void local_pending_flag_clear(const char *folder) {
-    RAII_STRING char *path = pending_flag_path(folder);
-    if (path) remove(path);
-}
-
-/* ── Pending Gmail label changes ──────────────────────────────────────── */
-
-static char *pending_label_path(void) {
-    if (!g_account_base[0]) return NULL;
-    char *path = NULL;
-    if (asprintf(&path, "%s/pending_labels.tsv", g_account_base) == -1)
-        return NULL;
-    return path;
-}
-
-int local_pending_label_add(const char *uid, const char *label, int add) {
-    if (!uid || !label || !label[0] || strpbrk(label, "\t\n")) return -1;
-    RAII_STRING char *path = pending_label_path();
-    if (!path) return -1;
-    fs_mkdir_p(g_account_base, 0700);
-    RAII_FILE FILE *fp = fopen(path, "a");
-    if (!fp) return -1;
-    fprintf(fp, "%s\t%s\t%d\n", uid, label, add ? 1 : 0);
-    return 0;
-}
-
-PendingLabel *local_pending_label_load(int *count_out) {
-    *count_out = 0;
-    RAII_STRING char *path = pending_label_path();
-    if (!path) return NULL;
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return NULL;
-
-    int cap = 16, count = 0;
-    PendingLabel *arr = malloc((size_t)cap * sizeof(PendingLabel));
-    if (!arr) return NULL;
-
-    char line[512];
-    while (fgets(line, sizeof(line), fp)) {
-        int add_val;
-        char uid_str[17], label[256];
-        if (sscanf(line, "%16[^\t]\t%255[^\t]\t%d", uid_str, label, &add_val) != 3)
-            continue;
-        if (count == cap) {
-            cap *= 2;
-            PendingLabel *tmp = realloc(arr, (size_t)cap * sizeof(PendingLabel));
-            if (!tmp) break;
-            arr = tmp;
-        }
-        snprintf(arr[count].uid, sizeof(arr[count].uid), "%s", uid_str);
-        snprintf(arr[count].label, sizeof(arr[count].label), "%s", label);
-        arr[count].add = add_val;
-        count++;
-    }
-    *count_out = count;
-    return arr;
-}
-
-void local_pending_label_clear(void) {
-    RAII_STRING char *path = pending_label_path();
-    if (path) remove(path);
-}
-
-/* ── Pending folder moves ─────────────────────────────────────────────── */
-
-static char *pending_move_path(const char *folder) {
-    if (!g_account_base[0]) return NULL;
-    char *path = NULL;
-    if (asprintf(&path, "%s/pending_moves/%s.tsv", g_account_base, folder) == -1)
-        return NULL;
-    return path;
-}
-
-int local_pending_move_add(const char *folder, const char *uid,
-                            const char *target_folder) {
-    RAII_STRING char *path = pending_move_path(folder);
-    if (!path) return -1;
-    char *dir_end = strrchr(path, '/');
-    if (dir_end) {
-        char saved = *dir_end; *dir_end = '\0';
-        fs_mkdir_p(path, 0700);
-        *dir_end = saved;
-    }
-    RAII_FILE FILE *fp = fopen(path, "a");
-    if (!fp) return -1;
-    fprintf(fp, "%s\t%s\n", uid, target_folder);
-    return 0;
-}
-
-PendingMove *local_pending_move_load(const char *folder, int *count_out) {
-    *count_out = 0;
-    RAII_STRING char *path = pending_move_path(folder);
-    if (!path) return NULL;
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return NULL;
-    int cap = 16, count = 0;
-    PendingMove *arr = malloc((size_t)cap * sizeof(PendingMove));
-    if (!arr) return NULL;
-    char line[512];
-    while (fgets(line, sizeof(line), fp)) {
-        char uid_str[17], tgt[256];
-        if (sscanf(line, "%16[^\t]\t%255[^\n]", uid_str, tgt) != 2)
-            continue;
-        if (count == cap) {
-            cap *= 2;
-            PendingMove *tmp = realloc(arr, (size_t)cap * sizeof(PendingMove));
-            if (!tmp) break;
-            arr = tmp;
-        }
-        snprintf(arr[count].uid, sizeof(arr[count].uid), "%s", uid_str);
-        snprintf(arr[count].target_folder, sizeof(arr[count].target_folder), "%s", tgt);
-        count++;
-    }
-    *count_out = count;
-    return arr;
-}
-
-void local_pending_move_clear(const char *folder) {
-    RAII_STRING char *path = pending_move_path(folder);
-    if (path) remove(path);
-}
-
 /* ── Gmail label index files (.idx) ──────────────────────────────────── */
 
 #define IDX_RECORD_SIZE 17  /* 16 char UID + '\n' */
@@ -1599,7 +1417,8 @@ int label_idx_write(const char *label, const char (*uids)[17], int count) {
     RAII_STRING char *path = label_idx_path(label);
     if (!path) return -1;
 
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) return -1;
 
     /* Write fixed-width records: exactly 16 NUL-padded bytes + '\n' = 17 bytes.
@@ -1612,10 +1431,10 @@ int label_idx_write(const char *label, const char (*uids)[17], int count) {
         memset(padded, 0, 16);
         memcpy(padded, uids[i], uid_len);
         padded[16] = '\n';
-        if (fwrite(padded, 1, 17, fp) != 17) return -1;
+        if (fwrite(padded, 1, 17, fp) != 17) break;   /* the commit reports it */
     }
 
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 int label_idx_ensure(const char *label) {
@@ -1623,8 +1442,8 @@ int label_idx_ensure(const char *label) {
     if (ensure_label_dir(label) != 0) return -1;
     RAII_STRING char *path = label_idx_path(label);
     if (!path) return -1;
-    RAII_FILE FILE *fp = fopen(path, "a");     /* creates, never truncates */
-    return fp ? 0 : -1;
+    RAII_FILE FILE *fp = store_append_open(path);     /* creates, never truncates */
+    return fp ? store_write_end(&fp, path) : -1;
 }
 
 char *local_hdr_get_labels(const char *folder, const char *uid) {
@@ -1773,10 +1592,11 @@ int local_trash_labels_save(const char *uid, const char *labels) {
 
     RAII_STRING char *path = trash_labels_path(uid);
     if (!path) return -1;
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) return -1;
     fprintf(fp, "%s\n", labels);
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 char *local_trash_labels_load(const char *uid) {
@@ -1800,11 +1620,12 @@ int local_gmail_label_names_save(char **ids, char **names, int count) {
     if (fs_mkdir_p(g_account_base, 0700) != 0) return -1;
     RAII_STRING char *path = NULL;
     if (asprintf(&path, "%s/gmail_label_names", g_account_base) == -1) return -1;
-    RAII_FILE FILE *fp = fopen(path, "w");
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
     if (!fp) return -1;
     for (int i = 0; i < count; i++)
         fprintf(fp, "%s\t%s\n", ids[i], names[i]);
-    return 0;
+    return store_replace_commit(&fp, tmp, path);
 }
 
 char *local_gmail_label_name_lookup(const char *id) {
@@ -2080,6 +1901,16 @@ static void contact_add_cb(const char *addr, const char *name, void *ud) {
     cb->count++;
 }
 
+/* Writes the contact list; a failure is reported by the helpers. */
+static int contacts_write(const char *path, const ContactEntry *arr, int count) {
+    RAII_STRING char *tmp = NULL;
+    RAII_FILE FILE *f = store_replace_open(path, &tmp);
+    if (!f) return -1;
+    for (int i = 0; i < count; i++)
+        fprintf(f, "%s\t%s\t%d\n", arr[i].addr, arr[i].name, arr[i].freq);
+    return store_replace_commit(&f, tmp, path);
+}
+
 void local_contacts_rebuild(void) {
     const char *data_base = platform_data_dir();
     if (!data_base || !g_account_name[0]) return;
@@ -2143,12 +1974,7 @@ void local_contacts_rebuild(void) {
     char path[8192];
     snprintf(path, sizeof(path), "%s/email-cli/accounts/%s/contacts.tsv",
              data_base, g_account_name);
-    FILE *f = fopen(path, "w");
-    if (f) {
-        for (int i = 0; i < cb.count; i++)
-            fprintf(f, "%s\t%s\t%d\n", arr[i].addr, arr[i].name, arr[i].freq);
-        fclose(f);
-    }
+    contacts_write(path, arr, cb.count);
     /* Infrastructure must not print to the user's screen — the TUI calls this
      * while a full-screen dialog is on display.  Callers that want a message
      * (e.g. email-sync --rebuild-contacts) print their own. */
@@ -2202,214 +2028,8 @@ void local_contacts_update(const char *from_hdr,
     qsort(arr, (size_t)cb.count, sizeof(ContactEntry), contact_cmp_freq);
 
     /* Write back */
-    f = fopen(path, "w");
-    if (f) {
-        for (int i = 0; i < cb.count; i++)
-            fprintf(f, "%s\t%s\t%d\n", arr[i].addr, arr[i].name, arr[i].freq);
-        fclose(f);
-    }
+    contacts_write(path, arr, cb.count);
     free(arr);
-}
-
-/* ── Pending APPEND queue ────────────────────────────────────────────── */
-
-static char *pending_append_path(void) {
-    if (!g_account_base[0]) return NULL;
-    char *path = NULL;
-    if (asprintf(&path, "%s/pending_appends.tsv", g_account_base) == -1)
-        return NULL;
-    return path;
-}
-
-int local_pending_append_add(const char *folder, const char *uid) {
-    RAII_STRING char *path = pending_append_path();
-    if (!path) return -1;
-    RAII_FILE FILE *fp = fopen(path, "a");
-    if (!fp) return -1;
-    fprintf(fp, "%s\t%s\n", folder, uid);
-    return 0;
-}
-
-PendingAppend *local_pending_append_load(int *count_out) {
-    *count_out = 0;
-    RAII_STRING char *path = pending_append_path();
-    if (!path) return NULL;
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return NULL;
-
-    int cap = 8, count = 0;
-    PendingAppend *arr = malloc((size_t)cap * sizeof(PendingAppend));
-    if (!arr) return NULL;
-
-    char line[512];
-    while (fgets(line, sizeof(line), fp)) {
-        char *tab = strchr(line, '\t');
-        if (!tab) continue;
-        *tab = '\0';
-        char *nl = strchr(tab + 1, '\n'); if (nl) *nl = '\0';
-        if (count == cap) {
-            cap *= 2;
-            PendingAppend *tmp = realloc(arr, (size_t)cap * sizeof(PendingAppend));
-            if (!tmp) break;
-            arr = tmp;
-        }
-        strncpy(arr[count].folder, line,    sizeof(arr[count].folder) - 1);
-        arr[count].folder[sizeof(arr[count].folder) - 1] = '\0';
-        strncpy(arr[count].uid,    tab + 1, sizeof(arr[count].uid) - 1);
-        arr[count].uid[sizeof(arr[count].uid) - 1] = '\0';
-        count++;
-    }
-    *count_out = count;
-    return arr;
-}
-
-void local_pending_append_remove(const char *folder, const char *uid) {
-    RAII_STRING char *path = pending_append_path();
-    if (!path) return;
-
-    /* Copy every line except the matching one to a sibling temp file, then
-     * rename it over the original.  Streaming keeps the queue length
-     * unbounded and the rename makes the update atomic — an earlier version
-     * buffered the whole file in a 2 MB stack array and silently dropped
-     * everything past 4096 entries. */
-    RAII_FILE FILE *rfp = fopen(path, "r");
-    if (!rfp) return;
-
-    RAII_STRING char *tmp_path = NULL;
-    if (asprintf(&tmp_path, "%s.tmp", path) == -1) return;
-
-    RAII_FILE FILE *wfp = fopen(tmp_path, "w");
-    if (!wfp) return;
-
-    char line[512];
-    while (fgets(line, sizeof(line), rfp)) {
-        char tmp[512];
-        snprintf(tmp, sizeof(tmp), "%s", line);
-        char *tab = strchr(tmp, '\t');
-        if (tab) {
-            *tab = '\0';
-            char *nl = strchr(tab + 1, '\n');
-            if (nl) *nl = '\0';
-            if (strcmp(tmp, folder) == 0 && strcmp(tab + 1, uid) == 0)
-                continue;   /* this is the entry being removed */
-        }
-        fputs(line, wfp);
-    }
-
-    /* Close both handles before renaming: the write must be flushed before
-     * the rename. */
-    fclose(wfp); wfp = NULL;
-    fclose(rfp); rfp = NULL;
-
-    if (rename(tmp_path, path) != 0)
-        remove(tmp_path);
-}
-
-/* ── Pending Gmail fetch queue ───────────────────────────────────────── */
-
-static char *pending_fetch_path(void) {
-    if (!g_account_base[0]) return NULL;
-    char *path = NULL;
-    if (asprintf(&path, "%s/pending_fetch.tsv", g_account_base) == -1)
-        return NULL;
-    return path;
-}
-
-int local_pending_fetch_add(const char *uid) {
-    RAII_STRING char *path = pending_fetch_path();
-    if (!path || !uid) return -1;
-    RAII_FILE FILE *fp = fopen(path, "a");
-    if (!fp) return -1;
-    fprintf(fp, "%s\n", uid);
-    return 0;
-}
-
-char (*local_pending_fetch_load(int *count_out))[17] {
-    *count_out = 0;
-    RAII_STRING char *path = pending_fetch_path();
-    if (!path) return NULL;
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return NULL;
-
-    int cap = 64, count = 0;
-    char (*arr)[17] = malloc((size_t)cap * sizeof(char[17]));
-    if (!arr) return NULL;
-
-    char line[32];
-    while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n'); if (nl) *nl = '\0';
-        char *cr = strchr(line, '\r'); if (cr) *cr = '\0';
-        if (line[0] == '\0') continue;
-        if (count == cap) {
-            cap *= 2;
-            char (*tmp)[17] = realloc(arr, (size_t)cap * sizeof(char[17]));
-            if (!tmp) break;
-            arr = tmp;
-        }
-        memcpy(arr[count], line, 16);
-        arr[count][16] = '\0';
-        count++;
-    }
-    *count_out = count;
-    return arr;
-}
-
-void local_pending_fetch_remove(const char *uid) {
-    RAII_STRING char *path = pending_fetch_path();
-    if (!path || !uid) return;
-
-    FILE *rfp = fopen(path, "r");
-    if (!rfp) return;
-
-    /* Read all lines, skip the matching UID */
-    int cap = 64, count = 0;
-    char (*lines)[32] = malloc((size_t)cap * sizeof(char[32]));
-    if (!lines) { fclose(rfp); return; }
-
-    char line[32];
-    while (fgets(line, sizeof(line), rfp)) {
-        char tmp[32];
-        strncpy(tmp, line, 31); tmp[31] = '\0';
-        char *nl = strchr(tmp, '\n'); if (nl) *nl = '\0';
-        char *cr = strchr(tmp, '\r'); if (cr) *cr = '\0';
-        if (strcmp(tmp, uid) == 0) continue;
-        if (count == cap) {
-            cap *= 2;
-            char (*newlines)[32] = realloc(lines, (size_t)cap * sizeof(char[32]));
-            if (!newlines) break;
-            lines = newlines;
-        }
-        memcpy(lines[count++], line, 31);
-        lines[count - 1][31] = '\0';
-    }
-    fclose(rfp);
-
-    FILE *wfp = fopen(path, "w");
-    if (wfp) {
-        for (int i = 0; i < count; i++)
-            fputs(lines[i], wfp);
-        fclose(wfp);
-    }
-    free(lines);
-}
-
-int local_pending_fetch_count(void) {
-    RAII_STRING char *path = pending_fetch_path();
-    if (!path) return 0;
-    RAII_FILE FILE *fp = fopen(path, "r");
-    if (!fp) return 0;
-    int count = 0;
-    char line[32];
-    while (fgets(line, sizeof(line), fp)) {
-        if (line[0] != '\n' && line[0] != '\r' && line[0] != '\0')
-            count++;
-    }
-    return count;
-}
-
-void local_pending_fetch_clear(void) {
-    RAII_STRING char *path = pending_fetch_path();
-    if (path) remove(path);
 }
 
 /* ── Local outgoing message save ─────────────────────────────────────── */

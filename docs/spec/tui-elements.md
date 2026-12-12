@@ -78,6 +78,13 @@ row above it any more.
   a search miss in the reader, a prompt (`Delete account NAME? (y/N)`, the
   bulk menu and its confirmations) and a flash notice replace the hints on
   the same row until the next key; then the hints are back.
+- **A change the server refuses** (a star, a read or done mark, a junk mark,
+  a label; EMAIL-343) is never shown as done: the message is
+  `Server refused the star of message UID: <the server's words>; it stays
+  queued for the next sync`, and the same text is an error of the Log view
+  (`L`).  The change stays queued, so the next sync sends it again.  A
+  background push (Gmail) that is refused records its notice and queues the
+  change as label changes for the sync.
 - The compose dialog and its attachment prompt, the body editor, the review
   and the rules editor draw the same status line on the last row (EMAIL-111):
   hints with priorities that drop out on a narrow terminal, a message in their

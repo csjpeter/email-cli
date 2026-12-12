@@ -48,7 +48,8 @@ int sync_lock_take(void) {
     if (!lock_path(dir, sizeof(dir), NULL) || !lock_path(path, sizeof(path), "sync.pid"))
         return 0;
     RAII_FILE FILE *f = fs_mkdir_p(dir, 0700) == 0 ? fopen(path, "w") : NULL;
-    if (!f || fprintf(f, "%d\n", (int)platform_getpid()) < 0)
+    if (f) fprintf(f, "%d\n", (int)platform_getpid());
+    if (!f || fs_close_written(&f) != 0)   /* errno of the open or of the write */
         fprintf(stderr, "Warning: cannot write the sync lock %s: %s\n", path, strerror(errno));
     return 0;
 }

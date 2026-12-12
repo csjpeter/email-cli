@@ -7,6 +7,10 @@
 #include "cron_table.h"
 #include "platform/clock.h"
 #include "platform/process.h"
+#include "test_scratch.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -95,7 +99,7 @@ static void test_port_run(void) {
     ASSERT(port->spawn_work(port_noop, NULL) == 0, "run: a background process first");
 
     char *sh[] = { "sh", "-c", "echo out; echo why >&2; exit 3", NULL };
-    ASSERT(port->run(sh, NULL, &r) == 0 && r.status == 3, "run: the exit status");
+    ASSERT(port->run(sh, NULL, NULL, &r) == 0 && r.status == 3, "run: the exit status");
     ASSERT(strcmp(r.out, "out\n") == 0 && strcmp(r.err, "why\n") == 0, "run: both outputs");
     platform_run_result_free(&r);
 
@@ -105,19 +109,74 @@ static void test_port_run(void) {
     memset(big, 'x', n);
     big[n] = '\0';
     char *cat[] = { "cat", NULL };
-    ASSERT(port->run(cat, big, &r) == 0 && r.status == 0 && strlen(r.out) == n,
+    ASSERT(port->run(cat, big, NULL, &r) == 0 && r.status == 0 && strlen(r.out) == n,
            "run: a long input comes back whole");
     platform_run_result_free(&r);
 
     char *deaf[] = { "sh", "-c", "exit 5", NULL };
-    ASSERT(port->run(deaf, big, &r) == 0 && r.status == 5,
+    ASSERT(port->run(deaf, big, NULL, &r) == 0 && r.status == 5,
            "run: a program that reads nothing gives its status");
     platform_run_result_free(&r);
     free(big);
 
     char *none[] = { "no-such-program-340", NULL };
-    ASSERT(port->run(none, NULL, &r) == 0 && r.status == 127
+    ASSERT(port->run(none, NULL, NULL, &r) == 0 && r.status == 127
            && strstr(r.err, "no-such-program-340"), "run: a missing program is named");
+    platform_run_result_free(&r);
+}
+
+void test_local_queue(void);
+void test_server_push(void);
+
+/* run() with @p limits, its stderr kept in @p said (EMAIL-343). */
+static int run_said(char *const argv[], const PlatformRunLimits *limits,
+                    PlatformRunResult *r, char *said, size_t size) {
+    const char *path = TP("run-limit-stderr");
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    dup2(fd, STDERR_FILENO);
+    close(fd);
+    int rc = platform_process_port()->run(argv, NULL, limits, r);
+    int failure = errno;
+    fflush(stderr);
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+    said[0] = '\0';
+    FILE *f = fopen(path, "r");
+    if (f) { size_t n = fread(said, 1, size - 1, f); said[n] = '\0'; fclose(f); }
+    errno = failure;
+    return rc;
+}
+
+/* The limits of run(): silence, the ceiling and a finished program. */
+static void test_port_run_limits(void) {
+    PlatformRunResult r;
+    char said[1024];
+
+    char *hang[] = { "sleep", "30", NULL };
+    const PlatformRunLimits idle = { 1000, 20000, 500 };
+    errno = 0;
+    ASSERT(run_said(hang, &idle, &r, said, sizeof(said)) == -1 && errno == ETIMEDOUT,
+           "run: a silent program is killed after its idle limit, with ETIMEDOUT");
+    ASSERT(strstr(said, "sleep killed") && strstr(said, "silent") && strstr(said, "1000 ms"),
+           "run: the kill names the program and the idle limit on stderr");
+
+    char *chatty[] = { "sh", "-c", "while :; do echo x; sleep 0.2; done", NULL };
+    const PlatformRunLimits ceiling = { 1000, 1500, 500 };
+    errno = 0;
+    ASSERT(run_said(chatty, &ceiling, &r, said, sizeof(said)) == -1 && errno == ETIMEDOUT,
+           "run: a program that prints for ever is killed at its ceiling");
+    ASSERT(strstr(said, "sh killed") && strstr(said, "ran past") && strstr(said, "1500 ms"),
+           "run: the kill names the program and the ceiling on stderr");
+
+    char *daemon[] = { "sh", "-c", "sleep 3 & echo started", NULL };
+    const PlatformRunLimits grace = { 20000, 20000, 300 };
+    ASSERT(run_said(daemon, &grace, &r, said, sizeof(said)) == 0 && r.status == 0
+           && strcmp(r.out, "started\n") == 0,
+           "run: a program that exited is not waited for past its grace");
+    ASSERT(strstr(said, "sh exited") && strstr(said, "not waited for"),
+           "run: one line on stderr says what was not waited for");
     platform_run_result_free(&r);
 }
 
@@ -126,4 +185,8 @@ void test_sync_ports(void) {
     RUN_TEST(test_cron_texts);
     RUN_TEST(test_clock_source);
     RUN_TEST(test_port_run);
+    RUN_TEST(test_port_run_limits);
+    /* the queues and pushes of the sync (EMAIL-343) */
+    test_local_queue();
+    test_server_push();
 }

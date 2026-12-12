@@ -36,11 +36,15 @@ add_library(libemail STATIC
     src/infrastructure/gmail_login.c
     src/infrastructure/setup_wizard.c
     src/infrastructure/local_store.c
+    src/infrastructure/local_store_io.c
+    src/infrastructure/local_queue.c
     src/infrastructure/when_expr.c
     src/infrastructure/mail_rules.c
     src/infrastructure/op_history.c
     src/domain/email_service.c
     src/domain/sync_lock.c
+    src/domain/sync_flags.c
+    src/domain/server_push.c
     src/domain/cron_table.c
     src/domain/history_service.c
     src/domain/history_view.c

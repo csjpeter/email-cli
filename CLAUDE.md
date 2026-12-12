@@ -72,8 +72,8 @@ The project follows a strict layered CLEAN architecture with zero circular depen
 ```
 Application    →  src/main.c, main_ro.c, main_sync.c, main_tui.c, main_import_rules.c
 Domain         →  libemail/src/domain/{email_service,history_service,history_view,
-                                        sync_lock,cron_table}.c
-Infrastructure →  libemail/src/infrastructure/{config_store,local_store,setup_wizard,
+                                        sync_lock,cron_table,sync_flags,server_push}.c
+Infrastructure →  libemail/src/infrastructure/{config_store,local_store,local_store_io,local_queue,setup_wizard,
                                                   mail_rules,when_expr,op_history}.c + mail_account.h
 Core           →  libemail/src/core/{logger,fs_util,config,mime_util,html_parser,html_render,
                                      imap_util,input_line,path_complete}.c + raii.h
@@ -191,6 +191,8 @@ authoritative.
 Outside `platform/posix` the time is read only through `platform/clock.h`; the
 mail service starts processes only
 through the port of `platform/process.h` (EMAIL-340); a test gives fakes.
+Its `run()` waits by silence: an idle limit (ten minutes), a ceiling (an
+hour) and a grace after the program exited, `PlatformRunLimits` (EMAIL-343).
 
 **The target platform is Linux (Debian).** A release for, or support of, macOS,
 iOS, Android or Windows is not a goal and nothing in this project may claim it

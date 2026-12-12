@@ -8,6 +8,8 @@
 #include "history_service.h"
 #include "history_view.h"
 #include "sync_lock.h"
+#include "sync_flags.h"
+#include "server_push.h"
 #include "cron_table.h"
 #include "notice_log.h"
 #include "input_line.h"
@@ -20,6 +22,7 @@
 #include <tuikit/dialog.h>
 #include "mail_account.h"
 #include "local_store.h"
+#include "fs_util.h"
 #include "mail_rules.h"
 #include "mime_util.h"
 #include "html_render.h"
@@ -967,12 +970,14 @@ static int gmail_unqueue_label(const char *uid, const char *label, int add) {
     int n = 0, found = 0;
     PendingLabel *q = local_pending_label_load(&n);
     if (!q || n == 0) { free(q); return 0; }
-    local_pending_label_clear();
+    int keep = 0;
     for (int i = 0; i < n; i++) {
         if (!found && strcmp(q[i].uid, uid) == 0 && q[i].add == add &&
             strcmp(q[i].label, label) == 0) { found = 1; continue; }
-        local_pending_label_add(q[i].uid, q[i].label, q[i].add);
+        q[keep++] = q[i];
     }
+    /* a queue that cannot be written stays whole: the change is not taken back */
+    if (found && local_pending_label_save(q, keep) != 0) found = 0;
     free(q);
     return found;
 }
@@ -1406,7 +1411,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 const char *lbl = folder;
                 label_idx_remove(lbl, uid);
                 local_hdr_update_labels("", uid, NULL, 0, &lbl, 1);
-                if (mc) emc_modify_label(mc, uid, lbl, 0);
+                gmail_label_push(mc, uid, lbl, 0);   /* a refusal is queued (EMAIL-343) */
                 history_note_label(cfg, uid, lbl, 0);
                 snprintf(info_msg, sizeof(info_msg), "Label removed: %s", lbl);
                 /* Reload show_labels to reflect the change */
@@ -1484,8 +1489,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                                 rm[rm_n++] = tok;
                                 if (strcmp(tok, "IMPORTANT") != 0 &&
                                     strncmp(tok, "CATEGORY_", 9) != 0) {
-                                    if (mc) emc_modify_label(mc, uid, tok, 0);
-                                    else local_pending_label_add(uid, tok, 0);
+                                    gmail_label_push(mc, uid, tok, 0);
                                 }
                             }
                             tok = sep ? sep + 1 : NULL;
@@ -1499,8 +1503,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 int new_flags = reader_flags & ~MSG_FLAG_UNSEEN;
                 local_hdr_update_flags("", uid, new_flags);
                 reader_flags = new_flags;
-                if (mc) emc_set_flag(mc, uid, "\\Seen", 1);
-                else local_pending_label_add(uid, "UNREAD", 0);
+                gmail_label_push(mc, uid, "UNREAD", 0);
                 label_idx_add("_nolabel", uid);
                 history_note_gmail_archive(cfg, uid, hist_removed, hist_unread);
                 free(show_labels);
@@ -1534,7 +1537,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
-                    emc_set_flag(mc, uid, "\\Flagged", add_flag);
+                    snprintf(push_err, sizeof(push_err), "%.255s", server_flag_push(mc, "\\Flagged",
+                             add_flag, &(ServerChange){ "the star", uid, 1, "" }));
                 }
                 history_note_flag(cfg, folder, uid, MSG_FLAG_FLAGGED,
                                   currently != 0, add_flag);
@@ -1564,7 +1568,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
-                    emc_set_flag(mc, uid, "\\Seen", add_flag);
+                    snprintf(push_err, sizeof(push_err), "%.255s", server_flag_push(mc, "\\Seen",
+                             add_flag, &(ServerChange){ "the read mark", uid, 1, "" }));
                 }
                 history_note_flag(cfg, folder, uid, MSG_FLAG_UNSEEN,
                                   currently != 0, !add_flag);
@@ -1579,11 +1584,13 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 reader_flags ^= MSG_FLAG_DONE;
                 /* .hdr flags field is not used for IMAP; skip local_hdr_update_flags */
                 local_pending_flag_add(folder, uid, "$Done", add_flag);
-                if (mc) emc_set_flag(mc, uid, "$Done", add_flag);
+                const char *done_err = mc ? server_flag_push(mc, "$Done", add_flag,
+                    &(ServerChange){ "the done mark", uid, 1, "" }) : "";
                 history_note_flag(cfg, folder, uid, MSG_FLAG_DONE,
                                   currently != 0, add_flag);
                 snprintf(info_msg, sizeof(info_msg),
                          currently ? "Marked not done" : "Marked done");
+                if (done_err[0]) snprintf(info_msg, sizeof(info_msg), "%s", done_err);
                 break;
             } else if (act == EA_JUNK) {
                 int want = !(reader_flags & MSG_FLAG_JUNK);
@@ -1591,10 +1598,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 char push_err[256] = "";
                 if (is_gmail)
                     junk_push_background(cfg, uid, want, push_err, sizeof(push_err));
-                else if (mc) {
-                    if (want) emc_mark_junk(mc, uid);
-                    else      emc_mark_notjunk(mc, uid);
-                }
+                else if (mc) snprintf(push_err, sizeof(push_err), "%.255s", server_junk_push(mc,
+                         folder, want, &(ServerChange){ "the junk mark", uid, 1, "" }));
                 history_note_junk(cfg, uid, want != 0);
                 snprintf(info_msg, sizeof(info_msg),
                          want ? "Marked as junk" : "Marked as not-junk");
@@ -1876,19 +1881,23 @@ typedef struct {
     int           on;
 } PushRequest;
 
+/* A refused change is noted (the notice log) and, for Gmail, queued as label
+ * changes for the sync, which retries it (EMAIL-343). */
 static void push_work(void *arg) {
     const PushRequest *q = arg;
     emc_client *mc = make_mail(q->cfg);
-    if (!mc) return;
-    if (q->flag_name) emc_set_flag(mc, q->uid, q->flag_name, q->on);
-    else if (q->on)   emc_mark_junk(mc, q->uid);
-    else              emc_mark_notjunk(mc, q->uid);
-    emc_close(mc);
+    emc_status st = EMC_ERR_CONNECT;
+    if (mc && q->flag_name) st = emc_set_flag(mc, q->uid, q->flag_name, q->on);
+    else if (mc)            st = q->on ? emc_mark_junk(mc, q->uid) : emc_mark_notjunk(mc, q->uid);
+    ServerChange c = { q->flag_name ? q->flag_name : "the junk mark", q->uid, 1, "" };
+    if (server_change_done(st, mc, &c) != 0 && q->cfg->gmail_mode)
+        (void)gmail_queue_change(q->uid, q->flag_name, q->on);   /* a failed queue write is reported */
+    if (mc) emc_close(mc);
 }
 
 /**
- * Pushes a single flag change to the mail server in the background.  The
- * pending queue already records the change, so a failure is retried on sync.
+ * Pushes a single flag change to the mail server in the background.  A
+ * refusal is noted and queued (push_work()), so the sync retries it.
  * @return 0, or -1 with the cause in @p err.
  */
 static int flag_push_background(const Config *cfg, const char *uid,
@@ -1901,7 +1910,7 @@ static int flag_push_background(const Config *cfg, const char *uid,
     return -1;
 }
 
-/** As flag_push_background() for the junk mark, which no queue retries. */
+/** As flag_push_background() for the junk mark. */
 static int junk_push_background(const Config *cfg, const char *uid, int mark_junk,
                                 char *err, size_t errsize) {
     PushRequest q = { cfg, uid, NULL, mark_junk };
@@ -2822,8 +2831,7 @@ static void gmail_archive_one(BulkCtx *b, int ei) {
                     rm[rm_n++] = tok;
                     if (strcmp(tok, "IMPORTANT") != 0 &&
                         strncmp(tok, "CATEGORY_", 9) != 0) {
-                        if (b->mc) emc_modify_label(b->mc, uid, tok, 0);
-                        else local_pending_label_add(uid, tok, 0);
+                        gmail_label_push(b->mc, uid, tok, 0);
                     }
                 }
                 tok = sep ? sep + 1 : NULL;
@@ -2838,8 +2846,7 @@ static void gmail_archive_one(BulkCtx *b, int ei) {
         local_hdr_update_flags("", uid, new_flags);
         b->entries[ei].flags = new_flags;
     }
-    if (b->mc) emc_set_flag(b->mc, uid, "\\Seen", 1);
-    else local_pending_label_add(uid, "UNREAD", 0);
+    gmail_label_push(b->mc, uid, "UNREAD", 0);
     label_idx_add("_nolabel", uid);
     history_note_gmail_archive(b->cfg, uid, hist_removed, hist_unread);
     if (b->pend_label) b->pend_label[ei] = 1;
@@ -2857,8 +2864,8 @@ static void gmail_restore_one(BulkCtx *b, int ei) {
         local_hdr_update_labels("", uid, &add_lbl, 1, &rm_lbl, 1);
     }
     if (b->mc) {
-        emc_modify_label(b->mc, uid, "TRASH", 0);
-        emc_modify_label(b->mc, uid, "INBOX", 1);
+        gmail_label_push(b->mc, uid, "TRASH", 0);
+        gmail_label_push(b->mc, uid, "INBOX", 1);
     } else {
         /* Offline: a trash still queued is cancelled, else queue the restore */
         if (!gmail_unqueue_label(uid, "_trash", 1))
@@ -2875,7 +2882,7 @@ static void gmail_rm_label_one(BulkCtx *b, int ei, char *fb, size_t fsz) {
     if (folder[0] == '_') return;
     const char *uid = b->entries[ei].uid;
     if (b->pend_label && b->pend_label[ei]) {
-        if (b->mc) emc_modify_label(b->mc, uid, folder, 1);
+        gmail_label_push(b->mc, uid, folder, 1);
         label_idx_add(folder, uid);
         local_hdr_update_labels("", uid, &folder, 1, NULL, 0);
         label_idx_remove("_nolabel", uid);
@@ -2884,7 +2891,7 @@ static void gmail_rm_label_one(BulkCtx *b, int ei, char *fb, size_t fsz) {
         snprintf(fb, fsz, "Undo: %s restored", folder);
         return;
     }
-    if (b->mc) emc_modify_label(b->mc, uid, folder, 0);
+    gmail_label_push(b->mc, uid, folder, 0);
     label_idx_remove(folder, uid);
     local_hdr_update_labels("", uid, NULL, 0, &folder, 1);
     history_note_label(b->cfg, uid, folder, 0);
@@ -3514,30 +3521,21 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
             return -1;
         }
 
-        char (*unseen_uids)[17] = NULL;
-        int  unseen_uid_count = 0;
-        if (emc_search(list_mc, EMC_SEARCH_UNREAD, &unseen_uids, &unseen_uid_count) != 0) {
+        /* The flags by three searches; a refused flagged or done search
+         * leaves that flag as the cache has it (EMAIL-343). */
+        SyncFlags lf = { .screen = opts->pager };
+        sync_flags_fetch(list_mc, folder, &lf);     /* a refusal is said by it */
+        if (lf.unknown & MSG_FLAG_UNSEEN) {
+            sync_flags_free(&lf);
             manifest_free(manifest);
             fprintf(stderr, "Failed to search mailbox.\n");
             return -1;
         }
 
-        char (*flagged_uids)[17] = NULL;
-        int flagged_count = 0;
-        emc_search(list_mc, EMC_SEARCH_FLAGGED, &flagged_uids, &flagged_count);
-        /* ignore errors — treat as 0 flagged */
-
-        char (*done_uids)[17] = NULL;
-        int done_count = 0;
-        emc_search(list_mc, EMC_SEARCH_DONE, &done_uids, &done_count);
-        /* ignore errors — treat as 0 done */
-
         char (*all_uids)[17] = NULL;
         int  all_count = 0;
         if (emc_search(list_mc, EMC_SEARCH_ALL, &all_uids, &all_count) != 0) {
-            free(unseen_uids);
-            free(flagged_uids);
-            free(done_uids);
+            sync_flags_free(&lf);
             manifest_free(manifest);
             fprintf(stderr, "Failed to search mailbox.\n");
             return -1;
@@ -3554,9 +3552,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
 
         if (show_count == 0) {
             manifest_free(manifest);
-            free(unseen_uids);
-            free(flagged_uids);
-            free(done_uids);
+            sync_flags_free(&lf);
             free(all_uids);
             if (!opts->pager) {
                 printf("No messages in %s.\n", folder_display);
@@ -3567,28 +3563,20 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
 
         /* Build tagged entry array */
         entries = malloc((size_t)show_count * sizeof(MsgEntry));
-        if (!entries) { free(unseen_uids); free(flagged_uids); free(done_uids); free(all_uids); manifest_free(manifest); return -1; }
+        if (!entries) { sync_flags_free(&lf); free(all_uids); manifest_free(manifest); return -1; }
 
         for (int i = 0; i < show_count; i++) {
             memcpy(entries[i].uid, all_uids[i], 17);
             entries[i].folder[0] = '\0';
-            entries[i].flags = 0;
-            for (int j = 0; j < unseen_uid_count;  j++)
-                if (strcmp(unseen_uids[j],  all_uids[i]) == 0) { entries[i].flags |= MSG_FLAG_UNSEEN;  break; }
-            for (int j = 0; j < flagged_count; j++)
-                if (strcmp(flagged_uids[j], all_uids[i]) == 0) { entries[i].flags |= MSG_FLAG_FLAGGED; break; }
-            for (int j = 0; j < done_count;    j++)
-                if (strcmp(done_uids[j],    all_uids[i]) == 0) { entries[i].flags |= MSG_FLAG_DONE;    break; }
             /* Try to get date from cached manifest (may be 0 if not yet fetched) */
             ManifestEntry *me = manifest_find(manifest, all_uids[i]);
+            entries[i].flags = sync_flags_of(&lf, all_uids[i], me ? me->flags : -1);
             entries[i].epoch = me ? parse_manifest_date(me->date) : 0;
         }
         /* Compute unseen_count for the status line */
         for (int i = 0; i < show_count; i++)
             if (entries[i].flags & MSG_FLAG_UNSEEN) unseen_count++;
-        free(unseen_uids);
-        free(flagged_uids);
-        free(done_uids);
+        sync_flags_free(&lf);
         free(all_uids);
     }
 
@@ -5373,19 +5361,14 @@ static void apply_label_change(const Config *cfg, emc_client *mc,
                 const char *trash_id = "TRASH";
                 label_idx_remove("_trash", uid);
                 local_hdr_update_labels("", uid, NULL, 0, &trash_id, 1);
-                if (mc) emc_modify_label(mc, uid, "TRASH", 0);
+                gmail_label_push(mc, uid, "TRASH", 0);
             }
         }
     } else {
         label_idx_remove(lid, uid);
         local_hdr_update_labels("", uid, NULL, 0, &lid, 1);
     }
-    if (mc) {
-        if (strcmp(lid, "STARRED") == 0)
-            emc_set_flag(mc, uid, "\\Flagged", adding);
-        else
-            emc_modify_label(mc, uid, lid, adding);
-    }
+    gmail_label_push(mc, uid, lid, adding);   /* a refusal is noted and queued */
     history_note_label(cfg, uid, lid, adding != 0);
 }
 
@@ -6976,116 +6959,32 @@ static int sync_account(const Config *cfg, int force_reconcile) {
             }
         }
 
-        /* Flush pending folder moves before reading server state */
-        {
-            int mcount = 0;
-            PendingMove *moves = local_pending_move_load(folder, &mcount);
-            if (moves && mcount > 0) {
-                /* A failed move stays queued and is reported (EMAIL-318). */
-                int *failed = calloc((size_t)mcount, sizeof(int));
-                int nfail = 0;
-                for (int mi = 0; failed && mi < mcount; mi++) {
-                    if (emc_move_to_folder(sync_mc, moves[mi].uid,
-                                           moves[mi].target_folder) != 0) {
-                        const char *why = emc_last_error(sync_mc);
-                        fprintf(stderr,
-                                "  WARN: move of message %s from %s to '%s' failed%s%s; "
-                                "it stays queued for the next sync\n",
-                                moves[mi].uid, folder, moves[mi].target_folder,
-                                why && why[0] ? ": " : "", why && why[0] ? why : "");
-                        failed[mi] = 1;
-                        nfail++;
-                    }
-                }
-                if (failed) {
-                    local_pending_move_clear(folder);
-                    for (int mi = 0; mi < mcount; mi++)
-                        if (failed[mi])
-                            local_pending_move_add(folder, moves[mi].uid,
-                                                   moves[mi].target_folder);
-                    if (nfail) errors++;
-                }
-                free(failed);
-            }
-            free(moves);
-        }
-
-        /* Flush pending local flag changes before reading server state */
-        {
-            int pcount = 0;
-            PendingFlag *pending = local_pending_flag_load(folder, &pcount);
-            if (pending && pcount > 0) {
-                for (int pi = 0; pi < pcount; pi++)
-                    emc_set_flag(sync_mc, pending[pi].uid,
-                                        pending[pi].flag_name, pending[pi].add);
-                local_pending_flag_clear(folder);
-            }
-            free(pending);
-        }
+        /* Flush the queued moves and flag changes before reading server
+         * state; what the server refuses stays queued (EMAIL-318, EMAIL-343). */
+        if (sync_flush_moves(sync_mc, folder) != 0) errors++;
+        if (sync_flush_flags(sync_mc, folder) != 0) errors++;
 
         /* Evict deleted messages from manifest */
         manifest_retain(manifest, (const char (*)[17])uids, uid_count);
 
-        /* ── Flag acquisition ─────────────────────────────────────────── */
-        emc_flag_update *change_updates = NULL;
-        int             change_count   = 0;
-
-        char (*unseen_uids)[17]  = NULL; int unseen_count  = 0;
-        char (*flagged_uids)[17] = NULL; int flagged_count = 0;
-        char (*done_uids)[17]    = NULL; int done_count    = 0;
-
-        if (incremental) {
-            /* CONDSTORE path: CHANGEDSINCE replaces three SEARCH commands */
-            emc_fetch_flags_changedsince(sync_mc,
-                                                 saved_state.highestmodseq,
-                                                 &change_updates, &change_count);
-            /* Apply flag updates to existing manifest entries now */
-            for (int ui = 0; ui < change_count; ui++) {
-                ManifestEntry *me = manifest_find(manifest, change_updates[ui].uid);
-                if (me) me->flags = change_updates[ui].flags;
-            }
-        } else {
-            /* Full path: three SEARCH commands */
-            if (emc_search(sync_mc, EMC_SEARCH_UNREAD,
-                                   &unseen_uids, &unseen_count) != 0)
-                unseen_count = 0;
-            emc_search(sync_mc, EMC_SEARCH_FLAGGED,
-                               &flagged_uids, &flagged_count);
-            emc_search(sync_mc, EMC_SEARCH_DONE,
-                               &done_uids, &done_count);
-        }
+        /* ── Flag acquisition: a refused query leaves the flags unknown, the
+         *    stored ones stay and the saved state is kept (EMAIL-343) ── */
+        SyncFlags sf = { .incremental = incremental, .since = saved_state.highestmodseq };
+        if (sync_flags_fetch(sync_mc, folder, &sf) != 0) errors++;
+        sync_flags_apply(&sf, manifest);
 
         int fetched = 0, skipped = 0;
         for (int i = 0; i < uid_count; i++) {
             const char *uid = uids[i];
-            int uid_flags = 0;
-
-            if (incremental) {
-                ManifestEntry *me = manifest_find(manifest, uid);
-                if (me) {
-                    /* Existing entry: flags already updated from CHANGEDSINCE above */
-                    skipped++;
-                    printf("  [%d/%d] UID %s\r", i + 1, uid_count, uid);
-                    fflush(stdout);
-                    continue;
-                }
-                /* New message: look up flags in change_updates */
-                for (int ui = 0; ui < change_count; ui++) {
-                    if (strcmp(change_updates[ui].uid, uid) == 0) {
-                        uid_flags = change_updates[ui].flags;
-                        break;
-                    }
-                }
-                /* Default: new message is unseen */
-                if (uid_flags == 0) uid_flags = MSG_FLAG_UNSEEN;
-            } else {
-                for (int j = 0; j < unseen_count;  j++)
-                    if (strcmp(unseen_uids[j],  uid) == 0) { uid_flags |= MSG_FLAG_UNSEEN;  break; }
-                for (int j = 0; j < flagged_count; j++)
-                    if (strcmp(flagged_uids[j], uid) == 0) { uid_flags |= MSG_FLAG_FLAGGED; break; }
-                for (int j = 0; j < done_count;    j++)
-                    if (strcmp(done_uids[j],    uid) == 0) { uid_flags |= MSG_FLAG_DONE;    break; }
+            const ManifestEntry *stored = manifest_find(manifest, uid);
+            if (incremental && stored) {
+                /* Existing entry: flags already updated from CHANGEDSINCE above */
+                skipped++;
+                printf("  [%d/%d] UID %s\r", i + 1, uid_count, uid);
+                fflush(stdout);
+                continue;
             }
+            int uid_flags = sync_flags_of(&sf, uid, stored ? stored->flags : -1);
 
             /* Show progress BEFORE the potentially slow network fetch */
             printf("  [%d/%d] UID %s...\r", i + 1, uid_count, uid);
@@ -7106,7 +7005,8 @@ static int sync_account(const Config *cfg, int force_reconcile) {
                         size_t hlen = sep4 ? (size_t)(sep4 - raw + 4) : strlen(raw);
                         local_hdr_save(folder, uid, raw, hlen);
                     }
-                    local_msg_save(folder, uid, raw, strlen(raw));
+                    if (local_msg_save(folder, uid, raw, strlen(raw)) != 0)
+                        errors++;                 /* reported by the store */
                     local_index_update(folder, uid, raw);
                     /* Update contact suggestions from newly downloaded message */
                     {
@@ -7197,17 +7097,16 @@ static int sync_account(const Config *cfg, int force_reconcile) {
             printf("  [%d/%d] UID %s   \r", i + 1, uid_count, uid);
             fflush(stdout);
         }
-        free(change_updates);
-        free(unseen_uids);
-        free(flagged_uids);
-        free(done_uids);
+        int flags_known = sf.unknown == 0;
+        sync_flags_free(&sf);
         free(sel.vanished_uids);
-        manifest_save(folder, manifest);
+        if (manifest_save(folder, manifest) != 0) errors++;   /* reported by the store */
         manifest_free(manifest);
         free(uids);
 
-        /* Persist sync state for incremental sync on next run */
-        if (sel.uidvalidity && sel.highestmodseq) {
+        /* Persist sync state for incremental sync on next run; not when the
+         * flags were not known, or the changes before it would never come */
+        if (flags_known && sel.uidvalidity && sel.highestmodseq) {
             FolderSyncState new_state = { sel.uidvalidity, sel.highestmodseq };
             local_sync_state_save(folder, &new_state);
         }
@@ -7387,12 +7286,20 @@ static UidLabel *ul_load(const char *path, int *count_out) {
     return arr;
 }
 
+/* Writes the uid-label list; a failure is said on stderr and gives -1, and
+ * then the old list stays (EMAIL-343). */
 static int ul_save(const char *path, const UidLabel *arr, int count) {
-    FILE *fp = fopen(path, "w");
-    if (!fp) return -1;
-    for (int i = 0; i < count; i++)
-        fprintf(fp, "%s\t%s\n", arr[i].uid, arr[i].labels ? arr[i].labels : "");
-    fclose(fp);
+    char tmp[8300];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *fp = fopen(tmp, "w");
+    if (fp) {
+        for (int i = 0; i < count; i++)
+            fprintf(fp, "%s\t%s\n", arr[i].uid, arr[i].labels ? arr[i].labels : "");
+    }
+    if (!fp || fs_commit(&fp, tmp, path) != 0) {
+        fprintf(stderr, "  WARN: cannot write %s: %s\n", path, strerror(errno));
+        return -1;
+    }
     return 0;
 }
 
@@ -8527,7 +8434,7 @@ static void crontab_failed(const char *what, const PlatformRunResult *r) {
 static char *crontab_load(void) {
     char *argv[] = { "crontab", "-l", NULL };
     PlatformRunResult r;
-    if (process_port()->run(argv, NULL, &r) != 0) {
+    if (process_port()->run(argv, NULL, NULL, &r) != 0) {
         fprintf(stderr, "Cannot run 'crontab -l': %s\n", strerror(errno));
         return NULL;
     }
@@ -8543,7 +8450,7 @@ static char *crontab_load(void) {
 static int crontab_store(const char *table) {
     char *argv[] = { "crontab", "-", NULL };
     PlatformRunResult r;
-    if (!table || process_port()->run(argv, table, &r) != 0) {
+    if (!table || process_port()->run(argv, table, NULL, &r) != 0) {
         fprintf(stderr, "Failed to update crontab: %s\n", strerror(errno));
         return -1;
     }

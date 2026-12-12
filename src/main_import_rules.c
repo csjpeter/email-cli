@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <locale.h>
+#include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "mail_rules.h"
@@ -595,7 +596,10 @@ static int write_rules_to_file(const MailRules *rules, const char *path) {
             fprintf(fp, "then-forward-to   = %s\n", r->then_forward_to);
         fprintf(fp, "\n");
     }
-    fclose(fp);
+    if (fs_close_written(&fp) != 0) {
+        fprintf(stderr, "Error: Cannot write to %s: %s\n", path, strerror(errno));
+        return -1;
+    }
     return 0;
 }
 

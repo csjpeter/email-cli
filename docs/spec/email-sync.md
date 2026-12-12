@@ -29,6 +29,21 @@ Downloads all messages in every IMAP folder to the local store.
       via `BODY.PEEK[]`, save to store, update from/date indexes.
 4. Print progress per folder to stdout.
 
+### What the server refuses (EMAIL-318, EMAIL-343)
+
+- **A queued move or flag change the server refuses stays queued** for the
+  next sync; the others leave the queue.  Each refusal is one line on stderr
+  with the server's words, e.g.
+  `WARN: setting \Flagged on message 0000000000000002 in INBOX failed: NO [CANNOT] ...; it stays queued for the next sync`.
+- **A refused flag query leaves the flags unknown, not cleared.**  When the
+  `CHANGEDSINCE` fetch or one of the `UNSEEN`, `FLAGGED`, `$Done` searches is
+  refused, the stored flags stay, a new message counts as unread, and the
+  saved `HIGHESTMODSEQ` is not moved on, so the next sync asks for the same
+  changes again.  The refusal is said on stderr with the server's words.
+- A failed write of the local store (a full disk) is said on stderr by the
+  store and counted.
+- Each of these makes the run end with exit code 1 ("some errors").
+
 ### Output
 
 ```
@@ -46,7 +61,7 @@ Sync complete: 52 fetched, 18 already stored
 | Code | Condition |
 |------|-----------|
 | 0 | All folders synced without errors |
-| 1 | Folder list fetch failed or at least one UID fetch failed |
+| 1 | Folder list fetch failed, at least one UID fetch failed, the server refused a queued change or a flag query, or a store write failed |
 
 ---
 

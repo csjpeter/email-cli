@@ -67,6 +67,8 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_output.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_table.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sync_ports.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_local_queue.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_server_push.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tuikit_link.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_cli.c
     ${CMAKE_SOURCE_DIR}/src/main.c
@@ -104,10 +106,14 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/gmail_login.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/setup_wizard.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_io.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_queue.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/mail_rules.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/op_history.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/history_service.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/sync_lock.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/sync_flags.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/server_push.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/cron_table.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/history_view.c
     ${CMAKE_SOURCE_DIR}/tests/unit/html_medium_stub.c

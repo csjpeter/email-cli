@@ -329,8 +329,11 @@ int local_pending_append_add(const char *folder, const char *uid);
  *  Returns heap-allocated array (caller must free), or NULL if none. */
 PendingAppend *local_pending_append_load(int *count_out);
 
-/** @brief Removes a single entry from the pending-APPEND queue. */
-void local_pending_append_remove(const char *folder, const char *uid);
+/** @brief Removes a single entry from the pending-APPEND queue.
+ *  @return 0 (also when there is no queue), -1 when the shorter queue could
+ *          not be written: the old queue stays whole and the failure is
+ *          reported (local_store_last_error()). */
+int local_pending_append_remove(const char *folder, const char *uid);
 
 /* ── Pending flag changes (server sync queue) ────────────────────────── */
 
@@ -353,6 +356,12 @@ PendingFlag *local_pending_flag_load(const char *folder, int *count_out);
 
 /** @brief Removes the pending flag queue file for a folder. */
 void local_pending_flag_clear(const char *folder);
+
+/** @brief Replaces the pending flag queue of @p folder with @p count entries
+ *         (none: the queue is removed), in one step (EMAIL-343).
+ *  @return 0, or -1 with the failure reported (local_store_last_error());
+ *          then the old queue stays whole. */
+int local_pending_flag_save(const char *folder, const PendingFlag *entries, int count);
 
 /* ── Pending Gmail label changes (server sync queue) ─────────────────── */
 
@@ -378,6 +387,11 @@ PendingLabel *local_pending_label_load(int *count_out);
 /** @brief Removes the pending-label queue file. */
 void local_pending_label_clear(void);
 
+/** @brief Replaces the pending-label queue with @p count entries (none: the
+ *         queue is removed), in one step (EMAIL-343).
+ *  @return 0, or -1 with the failure reported; then the old queue stays. */
+int local_pending_label_save(const PendingLabel *entries, int count);
+
 /* ── Pending folder moves (server sync queue) ────────────────────────── */
 
 typedef struct {
@@ -395,6 +409,11 @@ PendingMove *local_pending_move_load(const char *folder, int *count_out);
 
 /** @brief Removes the pending move queue file for a source folder. */
 void local_pending_move_clear(const char *folder);
+
+/** @brief Replaces the pending move queue of @p folder with @p count entries
+ *         (none: the queue is removed), in one step (EMAIL-343).
+ *  @return 0, or -1 with the failure reported; then the old queue stays. */
+int local_pending_move_save(const char *folder, const PendingMove *entries, int count);
 
 /* ── Pending Gmail fetch queue (missing .eml/.hdr to download) ───────── */
 

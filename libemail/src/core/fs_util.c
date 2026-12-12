@@ -72,3 +72,29 @@ int fs_ensure_permissions(const char *path, mode_t mode) {
 const char* fs_get_home_dir(void) {
     return platform_home_dir();
 }
+
+int fs_close_written(FILE **fp) {
+    if (!fp || !*fp) { errno = EBADF; return -1; }
+    FILE *f = *fp;
+    *fp = NULL;
+    errno = 0;
+    int failed = ferror(f) != 0;
+    int err = errno;
+    if (fflush(f) != 0 && !failed) { failed = 1; err = errno; }
+    if (fclose(f) != 0 && !failed) { failed = 1; err = errno; }
+    if (!failed) return 0;
+    errno = err ? err : EIO;
+    return -1;
+}
+
+int fs_commit(FILE **fp, const char *tmp, const char *path) {
+    int rc = fs_close_written(fp);
+    if (rc == 0 && rename(tmp, path) == 0) return 0;
+    int err = errno;
+    if (unlink(tmp) != 0 && errno != ENOENT) {
+        /* the leftover is named; the failure that counts is the first one */
+        fprintf(stderr, "email-cli: cannot remove %s: %s\n", tmp, strerror(errno));
+    }
+    errno = err;
+    return -1;
+}

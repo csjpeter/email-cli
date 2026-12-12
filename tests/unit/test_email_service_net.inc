@@ -33,7 +33,9 @@
 enum {
     NM_REFUSE_WRITE = 1,   /**< STORE, COPY, MOVE, EXPUNGE, APPEND, CREATE and DELETE answer NO */
     NM_EMPTY        = 2,   /**< every folder is empty */
-    NM_NO_FOLDERS   = 4    /**< LIST answers nothing */
+    NM_NO_FOLDERS   = 4,   /**< LIST answers nothing */
+    NM_REFUSE_UID2  = 8,   /**< STORE on UID 2 answers NO, the others are taken */
+    NM_REFUSE_FLAGQ = 16   /**< the flag queries (CHANGEDSINCE, SEARCH FLAGGED) answer NO */
 };
 
 /** The header of message @p uid of the mock: UID n has the subject "Mock subject n". */
@@ -124,6 +126,11 @@ static void net_serve(SSL *ssl, int mode) {
                      "* %d EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 7] ok\r\n"
                      "* OK [HIGHESTMODSEQ 10] ok\r\n%s OK [READ-WRITE] SELECT completed\r\n",
                      nmsg, tag);
+            net_write(ssl, resp);
+        } else if (((mode & NM_REFUSE_FLAGQ) && (strstr(cmd, "CHANGEDSINCE") ||
+                    (strncmp(cmd, "UID SEARCH", 10) == 0 && strstr(cmd, "FLAGGED")))) ||
+                   ((mode & NM_REFUSE_UID2) && strncmp(cmd, "UID STORE ", 10) == 0 && atoi(cmd + 10) == 2)) {
+            snprintf(resp, sizeof(resp), "%s NO [CANNOT] mock refuses\r\n", tag);
             net_write(ssl, resp);
         } else if (strncmp(cmd, "UID SEARCH", 10) == 0) {
             const char *list = "";
@@ -1195,6 +1202,101 @@ static void test_es_net_sync(void) {
     loud();
 }
 
+/* One sync of the account "refusals@example.org" against a mock in @p mode. */
+static int net_sync_in(int mode, const char *home, int fresh) {
+    if (fresh) test_set_home(TP(home));
+    int port = 0;
+    pid_t pid = net_start(mode, &port);
+    if (pid <= 0) return -1000;
+    Config cfg;
+    net_cfg(&cfg, port, "refusals@example.org");
+    quiet();
+    int rc = email_service_sync(&cfg, 0);
+    loud();
+    net_stop(pid);
+    return rc;
+}
+
+/* What the server refuses in a sync stays queued or unknown (EMAIL-343). */
+static void test_es_net_sync_refusals(void) {
+    /* a refused STORE: only that change stays queued */
+    test_set_home(TP("net-sync-r1"));
+    local_store_init("imaps://127.0.0.1:1", "refusals@example.org");
+    local_pending_flag_add("INBOX", UID1, "\\Seen", 1);
+    local_pending_flag_add("INBOX", UID2, "\\Flagged", 1);
+    ASSERT(net_sync_in(NM_REFUSE_UID2, "net-sync-r1", 0) == -1, "refused STORE: the sync fails");
+    int n = 0;
+    PendingFlag *q = local_pending_flag_load("INBOX", &n);
+    ASSERT(q && n == 1 && strcmp(q[0].uid, UID2) == 0 && strcmp(q[0].flag_name, "\\Flagged") == 0,
+           "refused STORE: the refused change stays queued, the other is gone");
+    free(q);
+    ASSERT(strstr(g_out, "\\Flagged on message " UID2) && strstr(g_out, "mock refuses")
+           && strstr(g_out, "stays queued"), "refused STORE: said with the server's words");
+
+    /* a refused CHANGEDSINCE: the saved mod-sequence is not moved on */
+    FolderSyncState st = { 7, 5 };
+    local_sync_state_save("INBOX", &st);
+    ASSERT(net_sync_in(NM_REFUSE_FLAGQ, "net-sync-r1", 0) == -1, "refused CHANGEDSINCE: the sync fails");
+    FolderSyncState got = { 0, 0 };
+    ASSERT(local_sync_state_load("INBOX", &got) == 0 && got.uidvalidity == 7 && got.highestmodseq == 5,
+           "refused CHANGEDSINCE: the saved state stays, so the next sync asks again");
+    ASSERT(strstr(g_out, "could not be fetched") && strstr(g_out, "mock refuses"),
+           "refused CHANGEDSINCE: said with the server's words");
+    ASSERT(net_sync_in(0, "net-sync-r1", 0) == 0 && local_sync_state_load("INBOX", &got) == 0
+           && got.highestmodseq == 10, "answered CHANGEDSINCE: the state moves on");
+
+    /* a refused SEARCH FLAGGED: the stored star stays */
+    Manifest *m = manifest_load("INBOX");
+    ManifestEntry *e3 = m ? manifest_find(m, "0000000000000003") : NULL;
+    ASSERT(e3 && (e3->flags & MSG_FLAG_FLAGGED), "refused SEARCH: message 3 is starred first");
+    manifest_free(m);
+    char state[PATH_MAX];
+    snprintf(state, sizeof(state), "%s/email-cli/accounts/refusals@example.org/sync_state/INBOX.tsv",
+             getenv("XDG_DATA_HOME"));
+    ASSERT(unlink(state) == 0, "refused SEARCH: no saved state, the full path");
+    ASSERT(net_sync_in(NM_REFUSE_FLAGQ, "net-sync-r1", 0) == -1, "refused SEARCH: the sync fails");
+    m = manifest_load("INBOX");
+    e3 = m ? manifest_find(m, "0000000000000003") : NULL;
+    ASSERT(e3 && (e3->flags & MSG_FLAG_FLAGGED), "refused SEARCH: the stored star stays");
+    manifest_free(m);
+    ASSERT(local_sync_state_load("INBOX", &got) == -1, "refused SEARCH: no state is saved");
+    ASSERT(strstr(g_out, "search of the flagged messages of INBOX failed") && strstr(g_out, "mock refuses"),
+           "refused SEARCH: said with the server's words");
+}
+
+/* A background push the Gmail server refuses is noted and queued (EMAIL-343). */
+static void test_es_net_push_refused(void) {
+    test_set_home(TP("net-push-r"));
+    int port = 0;
+    pid_t pid = net_gmail_start(NM_REFUSE_WRITE, &port);
+    ASSERT(pid > 0, "push: the Gmail mock starts");
+    Config cfg;
+    gm_cfg(&cfg);
+    fk_begin();
+    fk.run_work = 1;
+    notice_log_reset();
+    char err[256] = "";
+    quiet();
+    int rc = junk_push_background(&cfg, g_gids[0], 1, err, sizeof(err));
+    loud();
+    fk_end();
+    net_stop(pid);
+    const NoticeEntry *e = notice_log_entry(0);
+    if (!(e && strstr(e->text, "Mock refuses")))   /* the observed value, for the failure */
+        printf("  push: %d errors, first notice: %s\n", notice_log_errors(), e ? e->text : "(none)");
+    ASSERT(rc == 0 && fk.works == 1, "push: one background request, run at once");
+    ASSERT(notice_log_errors() == 1 && e && strstr(e->text, "Server refused the junk mark of message")
+           && strstr(e->text, g_gids[0]) && strstr(e->text, "Mock refuses"),
+           "push: the refusal is in the notice log with the server's words");
+    int n = 0;
+    PendingLabel *q = local_pending_label_load(&n);
+    ASSERT(q && n == 2 && strcmp(q[0].label, "SPAM") == 0 && q[0].add == 1
+           && strcmp(q[1].label, "INBOX") == 0 && q[1].add == 0,
+           "push: the refused junk mark is queued for the sync");
+    free(q);
+    notice_log_reset();
+}
+
 void test_email_service_net(void) {
     const char *home = getenv("HOME");
     char saved[PATH_MAX];
@@ -1211,5 +1313,7 @@ void test_email_service_net(void) {
     test_es_net_small();
     test_es_net_rules();
     test_es_net_folders_keys();
+    test_es_net_sync_refusals();
+    test_es_net_push_refused();
     test_set_home(saved);
 }

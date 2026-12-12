@@ -3,6 +3,7 @@
 /* Created: 2026-03-26 */
 /* RFC 2822 header extraction and MIME body parsing. */
 #include "mime_util.h"
+#include "fs_util.h"
 #include "html_render.h"
 #include "raii.h"
 #include <stdio.h>
@@ -846,8 +847,8 @@ int mime_save_attachment(const MimeAttachment *att, const char *dest_path) {
     /* Write the full decoded buffer; for base64 the NUL terminator is not
      * part of the content — use att->size if accurate, else strlen fallback. */
     size_t n = att->size > 0 ? att->size : strlen((char *)att->data);
-    size_t written = fwrite(att->data, 1, n, f);
-    return (written != n) ? -1 : 0;
+    (void)fwrite(att->data, 1, n, f);   /* a short write sets the error flag */
+    return fs_close_written(&f);       /* -1 with errno: a full disk shows here (EMAIL-343) */
 }
 
 char *mime_extract_imap_literal(const char *response) {

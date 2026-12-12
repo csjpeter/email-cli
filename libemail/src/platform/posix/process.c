@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
+#include <time.h>
 
 pid_t platform_getpid(void) {
     return getpid();
@@ -154,49 +155,130 @@ static void close_pipe(int p[2]) {
         if (p[i] >= 0) { close(p[i]); p[i] = -1; }
 }
 
-/* Feeds @p input and collects both outputs without either side blocking. */
-static int exchange(int in_fd, int out_fd, int err_fd, const char *input,
-                    PlatformRunResult *r) {
-    size_t left = input ? strlen(input) : 0, out_len = 0, err_len = 0;
-    struct pollfd fds[3] = {
-        { .fd = in_fd,  .events = POLLOUT },
-        { .fd = out_fd, .events = POLLIN },
-        { .fd = err_fd, .events = POLLIN },
-    };
-    fcntl(in_fd, F_SETFL, O_NONBLOCK);
-    if (!left) { close(in_fd); fds[0].fd = -1; }
+/* One run of a program: its pipes, its input, its limits and what it did. */
+typedef struct {
+    struct pollfd            fds[3];     /* its input, output and error output */
+    const char              *input;
+    size_t                   left, out_len, err_len;
+    pid_t                    pid;
+    const char              *name;
+    const PlatformRunLimits *limits;
+    long long                start, last; /* ms: the start, the last byte (or the exit) */
+    int                      exited, status;
+} RunState;
+
+static long long mono_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* How long poll() may wait now: until the next limit, and at most 200 ms
+ * while the program runs, so that its exit is seen with the pipes still open. */
+static int run_wait_ms(const RunState *st, long long now) {
+    long long idle = st->exited ? st->limits->grace_ms : st->limits->idle_ms;
+    long long until = st->last + idle;
+    long long ceiling = st->start + st->limits->ceiling_ms;
+    if (ceiling < until) until = ceiling;
+    long long wait = until - now;
+    if (!st->exited && wait > 200) wait = 200;
+    return wait < 0 ? 0 : (int)wait;
+}
+
+/* Moves the input and the outputs on what poll() found; -1 on a read error. */
+static int run_transfer(RunState *st, PlatformRunResult *r) {
     int rc = 0;
-    while (fds[1].fd >= 0 || fds[2].fd >= 0) {
-        if (poll(fds, 3, -1) < 0) {
-            if (errno == EINTR) continue;
-            rc = -1;
-            break;
-        }
-        if (fds[0].fd >= 0 && fds[0].revents) {
-            ssize_t n = write(in_fd, input, left);
-            if (n > 0) { input += n; left -= (size_t)n; }
-            /* a program that stopped reading says why with its status */
-            if (!left || (n < 0 && errno != EAGAIN && errno != EINTR)) {
-                close(in_fd);
-                fds[0].fd = -1;
-            }
-        }
-        if (fds[1].fd >= 0 && fds[1].revents) {
-            int more = drain(out_fd, &r->out, &out_len);
-            if (more < 0) rc = -1;
-            if (more <= 0) fds[1].fd = -1;
-        }
-        if (fds[2].fd >= 0 && fds[2].revents) {
-            int more = drain(err_fd, &r->err, &err_len);
-            if (more < 0) rc = -1;
-            if (more <= 0) fds[2].fd = -1;
+    struct pollfd *f = st->fds;
+    if (f[0].fd >= 0 && f[0].revents) {
+        ssize_t n = write(f[0].fd, st->input, st->left);
+        if (n > 0) { st->input += n; st->left -= (size_t)n; }
+        /* a program that stopped reading says why with its status */
+        if (!st->left || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+            close(f[0].fd);
+            f[0].fd = -1;
         }
     }
-    if (fds[0].fd >= 0) close(in_fd);
+    char **text[3] = { NULL, &r->out, &r->err };
+    size_t *len[3] = { NULL, &st->out_len, &st->err_len };
+    for (int i = 1; i < 3; i++) {
+        if (f[i].fd < 0 || !f[i].revents) continue;
+        int more = drain(f[i].fd, text[i], len[i]);
+        if (more < 0) rc = -1;
+        if (more > 0) st->last = mono_ms();
+        else f[i].fd = -1;
+    }
     return rc;
 }
 
-static int run_program(char *const argv[], const char *input, PlatformRunResult *r) {
+/* Notes the exit of the program while its pipes are open. */
+static void run_check_exit(RunState *st) {
+    int status;
+    if (st->exited || waitpid(st->pid, &status, WNOHANG) != st->pid) return;
+    st->exited = 1;
+    st->status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    st->last = mono_ms();        /* the grace counts from the exit */
+}
+
+/* A limit was reached: the grace ends the run, an idle limit or the ceiling
+ * kills the program.  Both are said on stderr.  @return 0 or -1 (ETIMEDOUT). */
+static int run_limit_reached(RunState *st, long long now) {
+    if (st->exited) {
+        fprintf(stderr, "%s exited; a process it started keeps its output open "
+                "and is not waited for\n", st->name);
+        return 0;
+    }
+    int ceiling = now >= st->start + st->limits->ceiling_ms;
+    kill(st->pid, SIGKILL);
+    int status;
+    while (waitpid(st->pid, &status, 0) < 0 && errno == EINTR) {}
+    st->exited = 1;
+    st->status = 128 + SIGKILL;
+    fprintf(stderr, "%s killed: %s %d ms (it wrote %zu bytes of output and %zu of "
+            "error output)\n", st->name, ceiling ? "it ran past its limit of" :
+            "it was silent for its limit of", ceiling ? st->limits->ceiling_ms :
+            st->limits->idle_ms, st->out_len, st->err_len);
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+/* Feeds the input and collects both outputs without either side blocking,
+ * within the limits.  @return 0, or -1 with errno. */
+static int exchange(RunState *st, PlatformRunResult *r) {
+    fcntl(st->fds[0].fd, F_SETFL, O_NONBLOCK);
+    if (!st->left) { close(st->fds[0].fd); st->fds[0].fd = -1; }
+    int rc = 0;
+    while (rc == 0 && (st->fds[1].fd >= 0 || st->fds[2].fd >= 0)) {
+        long long now = mono_ms();
+        int wait = run_wait_ms(st, now);
+        if (wait == 0) {
+            rc = run_limit_reached(st, now);
+            break;
+        }
+        int n = poll(st->fds, 3, wait);
+        if (n < 0 && errno != EINTR) rc = -1;
+        if (n > 0) rc = run_transfer(st, r);
+        run_check_exit(st);
+    }
+    if (st->fds[0].fd >= 0) close(st->fds[0].fd);
+    return rc;
+}
+
+/* Waits for the program, unless the exchange saw it end; its status. */
+static int run_reap(RunState *st, PlatformRunResult *r) {
+    if (!st->exited) {
+        int status = 0;
+        pid_t w;
+        while ((w = waitpid(st->pid, &status, 0)) < 0 && errno == EINTR) {}
+        if (w < 0) return -1;
+        st->status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    }
+    r->status = st->status;
+    return 0;
+}
+
+static int run_program(char *const argv[], const char *input, const PlatformRunLimits *limits,
+                       PlatformRunResult *r) {
+    static const PlatformRunLimits defaults = PLATFORM_RUN_LIMITS_DEFAULT;
     int in[2] = { -1, -1 }, out[2] = { -1, -1 }, err[2] = { -1, -1 };
     memset(r, 0, sizeof(*r));
     r->out = strdup("");
@@ -235,14 +317,17 @@ static int run_program(char *const argv[], const char *input, PlatformRunResult 
         close(in[0]);  in[0] = -1;
         close(out[1]); out[1] = -1;
         close(err[1]); err[1] = -1;
-        rc = exchange(in[1], out[0], err[0], input, r);
+        RunState st = {
+            .fds = { { .fd = in[1], .events = POLLOUT }, { .fd = out[0], .events = POLLIN },
+                     { .fd = err[0], .events = POLLIN } },
+            .input = input, .left = input ? strlen(input) : 0, .pid = pid, .name = argv[0],
+            .limits = limits ? limits : &defaults,
+        };
+        st.start = st.last = mono_ms();
+        rc = exchange(&st, r);
         failure = errno;
+        if (run_reap(&st, r) != 0 && rc == 0) { rc = -1; failure = errno; }
         in[1] = -1;             /* closed by exchange() */
-        int status = 0;
-        pid_t w;
-        while ((w = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
-        if (w < 0) { rc = -1; failure = errno; }
-        else r->status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     }
     close_pipe(in); close_pipe(out); close_pipe(err);
     sigaction(SIGPIPE, &old_pipe, NULL);

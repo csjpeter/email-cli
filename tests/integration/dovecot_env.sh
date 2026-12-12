@@ -201,8 +201,9 @@ dovecot_env_stop() {
     if sudo test -f "$pid_file"; then
         pid="$(sudo cat "$pid_file")"
         sudo kill "$pid"
-        while sudo kill -0 "$pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
-        if sudo kill -0 "$pid" 2>/dev/null; then sudo kill -9 "$pid"; fi
+        # alive while /proc has it: a test that prints no expected "No such process" (EMAIL-343)
+        while [ -d "/proc/$pid" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+        if [ -d "/proc/$pid" ]; then sudo kill -9 "$pid"; fi
     fi
 }
 

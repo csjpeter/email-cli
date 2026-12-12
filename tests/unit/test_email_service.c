@@ -36,63 +36,7 @@ static int bg_sync_ended(void *arg) {
     return bg_sync_done != 0;
 }
 
-/* ── the fake processes (EMAIL-340) ──────────────────────────────────── */
-
-static struct {
-    int         fail;             /* every spawn fails with EAGAIN */
-    int         works, programs;  /* background requests seen */
-    char        program[1024];
-    void      (*done)(void);
-    int         read_status;      /* what "crontab -l" answers */
-    const char *read_out, *read_err;
-    int         writes;
-    char       *written;          /* the last table handed to "crontab -" */
-} fk;
-
-static int fk_run(char *const argv[], const char *input, PlatformRunResult *r) {
-    memset(r, 0, sizeof(*r));
-    int writing = strcmp(argv[1], "-") == 0;
-    if (writing) {
-        fk.writes++;
-        free(fk.written);
-        fk.written = strdup(input);
-    }
-    r->status = writing ? 0 : fk.read_status;
-    r->out = strdup(writing || !fk.read_out ? "" : fk.read_out);
-    r->err = strdup(writing || !fk.read_err ? "" : fk.read_err);
-    return 0;
-}
-
-static int fk_spawn_work(void (*work)(void *), void *arg) {
-    (void)work; (void)arg;
-    if (fk.fail) { errno = EAGAIN; return -1; }
-    fk.works++;
-    return 0;
-}
-
-static int fk_spawn_program(char *const argv[], void (*done)(void)) {
-    if (fk.fail) { errno = EAGAIN; return -1; }
-    fk.programs++;
-    snprintf(fk.program, sizeof(fk.program), "%s", argv[0]);
-    fk.done = done;
-    return 0;
-}
-
-static const PlatformProcessPort fk_port = { fk_run, fk_spawn_work, fk_spawn_program };
-
-static void fk_begin(void) {
-    free(fk.written);
-    memset(&fk, 0, sizeof(fk));
-    fk.read_status = 1;
-    fk.read_err = "no crontab for tester\n";
-    email_service_set_process_port(&fk_port);
-}
-
-static void fk_end(void) {
-    free(fk.written);
-    fk.written = NULL;
-    email_service_set_process_port(NULL);
-}
+#include "fake_process_port.inc"
 
 /* The list of @p cfg drawn once and left with Esc; its screen output. */
 static char *fk_draw_list(const Config *cfg, const EmailListOpts *opts) {

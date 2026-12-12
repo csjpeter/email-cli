@@ -1094,10 +1094,12 @@ int gmail_sync_flush_pending_labels(GmailClient *gc) {
         free(add_ids); free(rm_ids); free(members);
     }
 
-    /* Rewrite the queue with what did not get through */
-    local_pending_label_clear();
+    /* Rewrite the queue with what did not get through, in one step: a queue
+     * that cannot be written keeps its old content and is reported (EMAIL-343) */
+    int keep = 0;
     for (int i = 0; i < count; i++)
-        if (!done[i]) local_pending_label_add(pend[i].uid, pend[i].label, pend[i].add);
+        if (!done[i]) pend[keep++] = pend[i];
+    failed += local_pending_label_save(pend, keep) != 0;
 
     label_table_free(&table);
     free(done);

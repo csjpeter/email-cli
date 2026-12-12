@@ -106,17 +106,34 @@ printf "Sent\t%s\n" "$TEST_UID" > "$ACCT_DIR/pending_appends.tsv"
 
 echo ""
 echo "--- Running email-sync ---"
-SYNC_OUT=$(HOME="$EMAIL_HOME" "$BIN_DIR/email-sync" --debug 2>&1 || true)
+# the status is kept and asserted below (EMAIL-343): a failed sync is a failure
+SYNC_RC=0
+SYNC_OUT=$(HOME="$EMAIL_HOME" "$BIN_DIR/email-sync" --debug 2>&1) || SYNC_RC=$?
 echo "$SYNC_OUT"
+echo "email-sync exit status: $SYNC_RC"
 echo ""
 echo "--- Sync log (APPEND-related) ---"
-grep -E "APPEND|TRYCREATE|CREATE|failed|ERROR|WARN|IN\].*BAD|IN\].*NO|IN\].*OK A0" \
-    "$EMAIL_HOME/.cache/email-cli/logs/sync-session.log" 2>/dev/null | head -30 || true
+SYNC_LOG="$EMAIL_HOME/.cache/email-cli/logs/sync-session.log"
+if [ -f "$SYNC_LOG" ]; then
+    # grep finds nothing (1) in a clean log: that is no error; 2 is one
+    grep -E "APPEND|TRYCREATE|CREATE|failed|ERROR|WARN|IN\].*BAD|IN\].*NO|IN\].*OK A0" \
+        "$SYNC_LOG" > "$WORK_DIR/sync-log-lines.txt" || [ $? -eq 1 ]
+    head -30 "$WORK_DIR/sync-log-lines.txt"
+else
+    echo "(no sync session log at $SYNC_LOG)"
+fi
 echo ""
 
 # ── Assertions ────────────────────────────────────────────────────────────────
 
 echo "--- Assertions ---"
+
+# 0. The sync ends well
+if [ "$SYNC_RC" -eq 0 ]; then
+    ok "email-sync exits 0"
+else
+    fail "email-sync exits $SYNC_RC"
+fi
 
 # 1. Sync output says "Uploading"
 check_contains "Sync reports pending message" "Uploading 1 pending" "$SYNC_OUT"
@@ -129,7 +146,11 @@ else
 fi
 
 # 3. pending_appends.tsv should be empty or removed after success
-REMAINING=$(cat "$ACCT_DIR/pending_appends.tsv" 2>/dev/null | grep -c "$TEST_UID" || true)
+REMAINING=0
+if [ -f "$ACCT_DIR/pending_appends.tsv" ]; then
+    REMAINING=$(awk -v uid="$TEST_UID" 'index($0, uid) { n++ } END { print n + 0 }' \
+                    "$ACCT_DIR/pending_appends.tsv")
+fi
 if [ "$REMAINING" -eq 0 ]; then
     ok "pending_appends.tsv entry removed after upload"
 else
@@ -148,11 +169,11 @@ if [ -d "$SENT_DIR/new" ] || [ -d "$SENT_DIR/cur" ]; then
 else
     fail "Sent folder not created on server (expected $SENT_DIR)"
     echo "       Mail home contents:"
-    find "$MAIL_HOME" -type d | head -20 || true
+    find "$MAIL_HOME" -type d | head -20
 fi
 
 # 5. The appended message contains the expected subject
-if find "$MAIL_HOME" -type f | xargs grep -l "Integration test email" 2>/dev/null | grep -q .; then
+if grep -rlq "Integration test email" "$MAIL_HOME"; then
     ok "Appended message contains expected subject"
 else
     fail "Expected subject not found in server-side message"
@@ -167,7 +188,7 @@ echo "Passed: $PASSED / $((PASSED + FAILED))"
 if [ "$FAILED" -gt 0 ]; then
     echo ""
     echo "Dovecot log:"
-    sudo tail -50 "$WORK_DIR/dovecot.log" 2>/dev/null || true
+    sudo tail -50 "$WORK_DIR/dovecot.log" || echo "(the Dovecot log could not be read: exit $?)"
     echo ""
     echo "LOCAL DOVECOT INTEGRATION TEST FAILED"
     exit 1

@@ -66,7 +66,7 @@ branches	libemail/src/domain/email_service.c	email_service_account_interactive	7
 branches	libemail/src/domain/email_service.c	email_service_apply_rules_to	95	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_archive	33	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_forward_compose	18	past the check when the list was made
-branches	libemail/src/domain/email_service.c	email_service_list	496	past the check when the list was made
+branches	libemail/src/domain/email_service.c	email_service_list	491	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_list_accounts	23	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_list_attachments	16	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_list_folders	35	past the check when the list was made
@@ -84,8 +84,8 @@ branches	libemail/src/domain/email_service.c	email_service_rules_table	29	past t
 branches	libemail/src/domain/email_service.c	email_service_rules_test	21	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_set_flag	30	past the check when the list was made
 branches	libemail/src/domain/email_service.c	email_service_trash	23	past the check when the list was made
-branches	libemail/src/domain/email_service.c	gmail_archive_one	18	past the check when the list was made
-branches	libemail/src/domain/email_service.c	gmail_rm_label_one	18	past the check when the list was made
+branches	libemail/src/domain/email_service.c	gmail_archive_one	16	past the check when the list was made
+branches	libemail/src/domain/email_service.c	gmail_rm_label_one	16	past the check when the list was made
 branches	libemail/src/domain/email_service.c	list_act	51	past the check when the list was made
 branches	libemail/src/domain/email_service.c	list_empty_screen	28	past the check when the list was made
 branches	libemail/src/domain/email_service.c	list_filter_rebuild	25	past the check when the list was made
@@ -99,8 +99,8 @@ branches	libemail/src/domain/email_service.c	rule_cell	18	past the check when th
 branches	libemail/src/domain/email_service.c	rules_print_history	21	past the check when the list was made
 branches	libemail/src/domain/email_service.c	show_attachment_picker	23	past the check when the list was made
 branches	libemail/src/domain/email_service.c	show_label_picker	40	past the check when the list was made
-branches	libemail/src/domain/email_service.c	show_uid_interactive	245	past the check when the list was made
-branches	libemail/src/domain/email_service.c	sync_account	100	past the check when the list was made
+branches	libemail/src/domain/email_service.c	show_uid_interactive	242	past the check when the list was made
+branches	libemail/src/domain/email_service.c	sync_account	78	past the check when the list was made
 branches	libemail/src/domain/email_service.c	tree_cmp	17	past the check when the list was made
 branches	libemail/src/domain/email_service.c	visible_line_cols	25	past the check when the list was made
 branches	libemail/src/domain/email_service.c	word_wrap	26	past the check when the list was made
@@ -110,7 +110,7 @@ branches	libemail/src/infrastructure/config_store.c	config_list_accounts	23	past
 branches	libemail/src/infrastructure/config_store.c	load_config_from_path	64	past the check when the list was made
 branches	libemail/src/infrastructure/config_store.c	settings_effective	16	past the check when the list was made
 branches	libemail/src/infrastructure/config_store.c	write_config_to_fp	27	past the check when the list was made
-branches	libemail/src/infrastructure/local_store.c	local_contacts_rebuild	18	past the check when the list was made
+branches	libemail/src/infrastructure/local_store.c	local_contacts_rebuild	16	past the check when the list was made
 branches	libemail/src/infrastructure/local_store.c	local_flag_search	23	past the check when the list was made
 branches	libemail/src/infrastructure/local_store.c	local_folder_list_load	18	past the check when the list was made
 branches	libemail/src/infrastructure/local_store.c	local_hdr_update_labels	36	past the check when the list was made
@@ -138,7 +138,6 @@ branches	libemail/src/infrastructure/when_expr.c	parse_primary	17	past the check
 branches	libemail/src/infrastructure/when_expr.c	when_addr_glob	19	past the check when the list was made
 branches	libemail/src/infrastructure/when_expr.c	when_check	17	past the check when the list was made
 branches	libemail/src/infrastructure/when_expr.c	when_eval	17	past the check when the list was made
-branches	libemail/src/platform/posix/process.c	exchange	22	past the check when the list was made
 branches	libemail/src/platform/posix/terminal.c	terminal_read_key	47	past the check when the list was made
 branches	libemail/src/platform/posix/terminal.c	terminal_read_line	37	past the check when the list was made
 branches	src/main.c	main	776	past the check when the list was made
@@ -271,16 +270,16 @@ depth	tests/unit/test_imap_client.c	run_mock_server	4	past the check when the li
 depth	tests/unit/test_imap_client.c	run_mock_server_full	4	past the check when the list was made
 depth	tests/unit/test_main_tui.c	plain	5	past the check when the list was made
 depth	tests/unit/test_tls_revocation.c	tls_server_start	4	past the check when the list was made
-file-lines	libemail/src/domain/email_service.c	-	9908	past the check when the list was made
-file-lines	libemail/src/infrastructure/local_store.c	-	2504	past the check when the list was made
+file-lines	libemail/src/domain/email_service.c	-	9815	past the check when the list was made
+file-lines	libemail/src/infrastructure/local_store.c	-	2124	past the check when the list was made
 file-lines	src/main.c	-	3248	past the check when the list was made
 file-lines	src/main_tui.c	-	2572	past the check when the list was made
 file-lines	tests/functional/run_functional.sh	-	8193	past the check when the list was made
 file-lines	tests/pty/screens_expected.h	-	7910	past the check when the list was made
 file-lines	tests/pty/test_pty_compose_dialog.c	-	2602	past the check when the list was made
 file-lines	tests/pty/test_pty_gmail_tui.c	-	4445	past the check when the list was made
-file-lines	tests/pty/test_pty_views.c	-	8339	past the check when the list was made
-file-lines	tests/unit/test_email_service.c	-	4565	past the check when the list was made
+file-lines	tests/pty/test_pty_views.c	-	8338	past the check when the list was made
+file-lines	tests/unit/test_email_service.c	-	4509	past the check when the list was made
 file-lines	tests/unit/test_gmail_client.c	-	1522	past the check when the list was made
 file-lines	tests/unit/test_gmail_sync.c	-	1704	past the check when the list was made
 global	libemail-client/src/compose_service.c	boundary_seq	1	past the check when the list was made
@@ -399,7 +398,7 @@ lines	libemail/src/core/mime_util.c	collect_parts	84	past the check when the lis
 lines	libemail/src/domain/email_service.c	email_service_account_interactive	234	past the check when the list was made
 lines	libemail/src/domain/email_service.c	email_service_apply_rules_to	307	past the check when the list was made
 lines	libemail/src/domain/email_service.c	email_service_archive	82	past the check when the list was made
-lines	libemail/src/domain/email_service.c	email_service_list	1328	past the check when the list was made
+lines	libemail/src/domain/email_service.c	email_service_list	1309	past the check when the list was made
 lines	libemail/src/domain/email_service.c	email_service_list_folders	104	past the check when the list was made
 lines	libemail/src/domain/email_service.c	email_service_list_folders_interactive	521	past the check when the list was made
 lines	libemail/src/domain/email_service.c	email_service_list_labels	82	past the check when the list was made
@@ -410,7 +409,7 @@ lines	libemail/src/domain/email_service.c	email_service_set_flag	118	past the ch
 lines	libemail/src/domain/email_service.c	list_act	106	past the check when the list was made
 lines	libemail/src/domain/email_service.c	show_label_picker	138	past the check when the list was made
 lines	libemail/src/domain/email_service.c	show_uid_interactive	729	past the check when the list was made
-lines	libemail/src/domain/email_service.c	sync_account	423	past the check when the list was made
+lines	libemail/src/domain/email_service.c	sync_account	339	past the check when the list was made
 lines	libemail/src/domain/email_service.c	word_wrap	86	past the check when the list was made
 lines	libemail/src/domain/history_service.c	revert_gmail	93	past the check when the list was made
 lines	libemail/src/infrastructure/config_store.c	load_config_from_path	130	past the check when the list was made
@@ -573,7 +572,6 @@ params	libemail/src/infrastructure/mail_rules.c	mail_rules_apply_ex	7	past the c
 params	libemail/src/infrastructure/mail_rules.c	mail_rules_apply_trace	9	past the check when the list was made
 params	libemail/src/infrastructure/when_expr.c	buf_append_atom	5	past the check when the list was made
 params	libemail/src/infrastructure/when_expr.c	when_from_flat	10	past the check when the list was made
-params	libemail/src/platform/posix/process.c	exchange	5	past the check when the list was made
 params	src/main_import_rules.c	find_tb_dir_for_account	5	past the check when the list was made
 params	src/main_import_rules.c	process_account	5	past the check when the list was made
 params	src/main_tui.c	cd_contacts_match	5	past the check when the list was made

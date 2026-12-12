@@ -181,6 +181,42 @@ UTF-8 plain text with Unix line endings.
 - On load a row whose UID is not a plain token (letters, digits, `-`, `_`; so never `1:*` or text with spaces) is dropped.
 - The IMAP layer (`imap_uid_*`) refuses a UID that is not a decimal number, so a set such as `1:*` is never sent in `UID STORE/COPY/FETCH`.
 
+## Writes are checked to their end (EMAIL-343)
+
+A write of the store fails loudly instead of reporting success before the
+data is on disk:
+
+- **Every written file is closed by `fs_close_written()`** (`core/fs_util.c`):
+  the error flag of the stream, the flush and the close are checked, so a
+  full disk (`ENOSPC`) or an I/O error shows as -1 with `errno`.
+- **A file rewritten whole goes through a temporary file** (`<path>.tmp`,
+  then `fs_commit()`: close checked, then `rename()`): the manifest, the
+  label indexes, the sync state, the message and header files, the folder
+  list, the contacts, the UI preferences and every queue rewrite
+  (`local_pending_{flag,move,label}_save()`, `local_pending_append_remove()`).
+  On a failure the old file keeps its content and the temporary file is
+  removed: a short queue never replaces a good one.
+- **An append to a queue** (`local_pending_*_add()`) returns -1 when its line
+  did not reach the file.
+- **Each failure is reported where it happens**: recorded as
+  `local_store_last_error()` ("cannot write PATH: No space left on device")
+  and said at once on the error line of the programs (`logger_error()`).  So
+  a caller that goes on after a failed write of the cache (an index, a
+  manifest, a downloaded message: the next sync rewrites them) does not hide
+  it; the sync counts such a failure in its "errors" and ends with -1.
+- The helpers live in `infrastructure/local_store_io.c` (`local_store_io.h`,
+  for the store only); the queues in `infrastructure/local_queue.c`.
+
+### The sync queues
+
+`pending_flags/<folder>.tsv`, `pending_moves/<folder>.tsv`,
+`pending_labels.tsv`, `pending_appends.tsv` and `pending_fetch.tsv` hold the
+changes waiting for the server.  A flush (`domain/server_push.c`) sends each
+entry and **rewrites the queue with the entries the server refused**
+(`pending_after_push()`, a pure function of the entries and the results), in
+one step: a refused change stays queued and is said with the server's own
+words; it is never dropped after a network error.
+
 ## Thread safety
 
 The local store is not thread-safe.  `email-cli` is single-threaded.

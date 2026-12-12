@@ -53,17 +53,38 @@ typedef struct {
 void platform_run_result_free(PlatformRunResult *result);
 
 /**
+ * @brief The limits of PlatformProcessPort.run (EMAIL-343,
+ *        policies/testing-model.md: a child process is waited for by silence).
+ */
+typedef struct {
+    int idle_ms;     /**< the longest silence on its output; then it is killed */
+    int ceiling_ms;  /**< the longest run in all, output or not; then it is killed */
+    int grace_ms;    /**< how long its output is read after it exited (a process it
+                          started may keep the pipes open); then the run ends */
+} PlatformRunLimits;
+
+/** @brief The limits of a program run by the product: silent ten minutes,
+ *         an hour in all, 1.5 s after it exited. */
+#define PLATFORM_RUN_LIMITS_DEFAULT { 10 * 60 * 1000, 60 * 60 * 1000, 1500 }
+
+/**
  * @brief The calls that start processes (policies/code-design-model.md: the
  *        logic gets the port; a test gives a fake).
  */
 typedef struct {
     /**
-     * Runs argv[0] (found on PATH) and waits for it.  @p input (may be NULL)
-     * is its standard input.
+     * Runs argv[0] (found on PATH) and waits for it, within @p limits (NULL:
+     * PLATFORM_RUN_LIMITS_DEFAULT).  @p input (may be NULL) is its standard
+     * input.  A program past its idle limit or its ceiling is killed: the
+     * program, the limit and the bytes it wrote so far are said on stderr,
+     * and the call fails with ETIMEDOUT.  A program that exited while a
+     * process it started keeps the pipes open is not waited for past the
+     * grace: one line on stderr says so, and the call succeeds.
      * @return 0 with @p result filled in (whatever the exit status), -1 with
-     *         errno when no process could be made.
+     *         errno when no process could be made or a limit killed it.
      */
-    int (*run)(char *const argv[], const char *input, PlatformRunResult *result);
+    int (*run)(char *const argv[], const char *input, const PlatformRunLimits *limits,
+               PlatformRunResult *result);
     /**
      * Runs work(arg) in a background process with its stdio on /dev/null.
      * @return 0, or -1 with errno when no process could be made.

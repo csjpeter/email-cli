@@ -2091,17 +2091,16 @@ static void test_ro_no_config(void) {
 
 static void test_nonttty_shows_help(void) {
     /* Run email-cli with stdout piped (non-TTY) — must print help and exit 0. */
-    char cmd[768];
-    snprintf(cmd, sizeof(cmd), "%s 2>/dev/null", g_cli_bin);
-    FILE *fp = popen(cmd, "r");
+    /* its stderr stays on the test's own (EMAIL-343): nothing is hidden */
+    FILE *fp = popen(g_cli_bin, "r");
     ASSERT(fp != NULL, "non-tty: popen");
     char out[4096] = {0};
-    if (fp) {
-        size_t n = fread(out, 1, sizeof(out) - 1, fp);
-        (void)n;
-        pclose(fp);
-    }
+    size_t n = fread(out, 1, sizeof(out) - 1, fp);
+    out[n] = '\0';
+    int status = pclose(fp);
     ASSERT(strstr(out, "Reading:") != NULL, "non-tty: shows general help (Reading:)");
+    ASSERT(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+           "non-tty: exits 0");
 }
 
 /* ══════════════════════════════════════════════════════════════════════

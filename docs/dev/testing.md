@@ -248,6 +248,15 @@ A test that waits for a network peer must also assert *how long* the answer
 took when the point of the branch is that it answers without waiting.  A
 correct value that arrives after a five-minute timeout is not the same answer.
 
+## Security regression tests (`tests/security/`)
+
+The proof of concept of a security finding becomes a test there
+(`policies/security-testing-model.md`) that fails before the fix and passes
+after.  The unit runner (ASan in `./manage.sh test`) compiles them as suites:
+`tests/security/test_gmail_request_bounds.c` (EMAIL-346: long and quoted label
+ids in the Gmail modify and create bodies, the bounded error text) runs as
+`./manage.sh test test_security_gmail_request_bounds`.
+
 ## `email_service.c` against in-process mocks (EMAIL-335)
 
 `tests/unit/test_email_service_net.inc` drives the mail service the way a user does,

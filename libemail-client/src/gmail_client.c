@@ -36,6 +36,33 @@ struct GmailClient {
     char    err[512];        /* what Google said to the last failed call */
 };
 
+/* ── Bounded text building (EMAIL-346) ────────────────────────────── */
+
+/** Append @p s at @p off of @p buf (@p cap bytes) and return the new
+ *  offset.  A text that does not fit is cut, and the offset stays at the
+ *  terminating NUL (at most @p cap - 1), so a later append never gets a size
+ *  that wraps past the buffer. */
+static size_t buf_append(char *buf, size_t cap, size_t off, const char *s) {
+    if (!buf || cap == 0) return 0;
+    if (off >= cap) return cap - 1;
+    while (s && *s && off + 1 < cap) buf[off++] = *s++;
+    buf[off] = '\0';
+    return off;
+}
+
+/** Write @p s to @p f as a JSON string literal, quotes included: '"', '\\'
+ *  and the control characters are escaped, so a label id cannot change the
+ *  shape of a request body. */
+static void json_put_string(FILE *f, const char *s) {
+    fputc('"', f);
+    for (const unsigned char *p = (const unsigned char *)s; p && *p; p++) {
+        if (*p == '"' || *p == '\\') { fputc('\\', f); fputc(*p, f); }
+        else if (*p < 0x20)         fprintf(f, "\\u%04x", *p);
+        else                        fputc(*p, f);
+    }
+    fputc('"', f);
+}
+
 /* ── Error text (EMAIL-236) ───────────────────────────────────────── */
 
 /** Copy the string value that follows the first `"key"` in @p json into
@@ -84,6 +111,33 @@ static const char *status_hint(long code) {
     return "";
 }
 
+/** Append what the server said in @p resp to the error text @p err at
+ *  @p n: the Google error fields, or a bounded start of the body. */
+static size_t append_refusal(char *err, size_t cap, size_t n, const char *resp) {
+    char status[64] = "", msg[200] = "", reason[64] = "";
+    json_find_text(resp, "status", status, sizeof(status));
+    json_find_text(resp, "message", msg, sizeof(msg));
+    json_find_text(resp, "reason", reason, sizeof(reason));
+    if (status[0]) { n = buf_append(err, cap, n, " "); n = buf_append(err, cap, n, status); }
+    if (msg[0])    { n = buf_append(err, cap, n, ": "); n = buf_append(err, cap, n, msg); }
+    if (reason[0]) {
+        n = buf_append(err, cap, n, " (reason: ");
+        n = buf_append(err, cap, n, reason);
+        n = buf_append(err, cap, n, ")");
+    }
+    if (!status[0] && !msg[0] && !reason[0]) {
+        /* not the Google error shape: show a bounded start of what came */
+        char raw[121];
+        size_t k = 0;
+        for (const char *p = resp; *p && k < sizeof(raw) - 1; p++)
+            raw[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
+        raw[k] = '\0';
+        n = buf_append(err, cap, n, k ? ": body: " : ": empty body");
+        n = buf_append(err, cap, n, raw);
+    }
+    return n;
+}
+
 /** Record the refusal of one call.  @p resp may be NULL; @p transport is the
  *  reason when no response was read. */
 static void note_failure(GmailClient *c, const char *method, const char *url,
@@ -95,26 +149,12 @@ static void note_failure(GmailClient *c, const char *method, const char *url,
                  method, ep, transport && transport[0] ? transport : "connection failed");
         return;
     }
-    char status[64] = "", msg[200] = "", reason[64] = "";
-    json_find_text(resp, "status", status, sizeof(status));
-    json_find_text(resp, "message", msg, sizeof(msg));
-    json_find_text(resp, "reason", reason, sizeof(reason));
-    int n = snprintf(c->err, sizeof(c->err), "Gmail %s %s: HTTP %ld", method, ep, code);
-    if (status[0]) n += snprintf(c->err + n, sizeof(c->err) - (size_t)n, " %s", status);
-    if (msg[0])    n += snprintf(c->err + n, sizeof(c->err) - (size_t)n, ": %s", msg);
-    if (reason[0]) n += snprintf(c->err + n, sizeof(c->err) - (size_t)n, " (reason: %s)", reason);
-    if (!status[0] && !msg[0] && !reason[0]) {
-        /* not the Google error shape: show a bounded start of what came */
-        char raw[121];
-        size_t k = 0;
-        for (const char *p = resp; *p && k < sizeof(raw) - 1; p++)
-            raw[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
-        raw[k] = '\0';
-        if (k) n += snprintf(c->err + n, sizeof(c->err) - (size_t)n, ": body: %s", raw);
-        else   n += snprintf(c->err + n, sizeof(c->err) - (size_t)n, ": empty body");
-    }
+    const size_t cap = sizeof(c->err);
+    int head = snprintf(c->err, cap, "Gmail %s %s: HTTP %ld", method, ep, code);
+    size_t n = head < 0 ? 0 : ((size_t)head < cap ? (size_t)head : cap - 1);
+    n = append_refusal(c->err, cap, n, resp);
     const char *hint = status_hint(code);
-    if (hint[0]) snprintf(c->err + n, sizeof(c->err) - (size_t)n, "; %s", hint);
+    if (hint[0]) { n = buf_append(c->err, cap, n, "; "); (void)buf_append(c->err, cap, n, hint); }
 }
 
 const char *gmail_last_error(const GmailClient *c) {
@@ -349,8 +389,14 @@ int gmail_create_label(GmailClient *c, const char *name, char **id_out) {
     RAII_STRING char *url = NULL;
     if (asprintf(&url, "%s/labels", gmail_api_base()) == -1) return -1;
 
-    char body[1024];
-    snprintf(body, sizeof(body), "{\"name\":\"%s\"}", name);
+    RAII_STRING char *body = NULL;
+    size_t body_len = 0;
+    FILE *bf = open_memstream(&body, &body_len);
+    if (!bf) return -1;
+    fputs("{\"name\":", bf);
+    json_put_string(bf, name);
+    fputc('}', bf);
+    if (fclose(bf) != 0) return -1;
 
     long code = 0;
     RAII_STRING char *resp = api_post_retry(c, url, body, &code);
@@ -478,13 +524,15 @@ int gmail_list_messages(GmailClient *c, const char *label_id,
     for (;;) {
         /* Build URL with optional query parameters */
         char url_buf[2048];
-        int n = snprintf(url_buf, sizeof(url_buf), "%s/messages?maxResults=500", gmail_api_base());
-        if (label_id)
-            n += snprintf(url_buf + n, sizeof(url_buf) - (size_t)n, "&labelIds=%s", label_id);
-        if (query)
-            n += snprintf(url_buf + n, sizeof(url_buf) - (size_t)n, "&q=%s", query);
-        if (page_token)
-            n += snprintf(url_buf + n, sizeof(url_buf) - (size_t)n, "&pageToken=%s", page_token);
+        const size_t ucap = sizeof(url_buf);
+        size_t n = buf_append(url_buf, ucap, 0, gmail_api_base());
+        n = buf_append(url_buf, ucap, n, "/messages?maxResults=500");
+        if (label_id) { n = buf_append(url_buf, ucap, n, "&labelIds="); n = buf_append(url_buf, ucap, n, label_id); }
+        if (query) { n = buf_append(url_buf, ucap, n, "&q="); n = buf_append(url_buf, ucap, n, query); }
+        if (page_token) {
+            n = buf_append(url_buf, ucap, n, "&pageToken=");
+            n = buf_append(url_buf, ucap, n, page_token);
+        }
         free(page_token);
         page_token = NULL;
         (void)n;
@@ -570,6 +618,34 @@ char *gmail_fetch_message(GmailClient *c, const char *uid,
 
 /* ── Modify labels ────────────────────────────────────────────────── */
 
+/** One "key":[ids] member of a modify body. */
+static void put_id_array(FILE *f, const char *key, const char **ids, int count) {
+    fprintf(f, "\"%s\":[", key);
+    for (int i = 0; i < count; i++) {
+        if (i > 0) fputc(',', f);
+        json_put_string(f, ids[i]);
+    }
+    fputc(']', f);
+}
+
+char *gmail_modify_body(const char **add_labels, int add_count,
+                        const char **remove_labels, int remove_count) {
+    char *body = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&body, &len);  /* grows with the real lengths */
+    if (!f) return NULL;
+    fputc('{', f);
+    if (add_count > 0) put_id_array(f, "addLabelIds", add_labels, add_count);
+    if (remove_count > 0) {
+        if (add_count > 0) fputc(',', f);
+        put_id_array(f, "removeLabelIds", remove_labels, remove_count);
+    }
+    fputc('}', f);
+    int bad = ferror(f);
+    if (fclose(f) != 0 || bad) { free(body); return NULL; }
+    return body;
+}
+
 int gmail_modify_labels(GmailClient *c, const char *uid,
                         const char **add_labels, int add_count,
                         const char **remove_labels, int remove_count) {
@@ -577,35 +653,8 @@ int gmail_modify_labels(GmailClient *c, const char *uid,
     if (asprintf(&url, "%s/messages/%s/modify", gmail_api_base(), uid) == -1)
         return -1;
 
-    /* Build JSON body */
-    /* Worst case: each label ~64 chars + quotes + commas + structure */
-    size_t body_cap = 256 + (size_t)(add_count + remove_count) * 80;
-    char *body = malloc(body_cap);
+    char *body = gmail_modify_body(add_labels, add_count, remove_labels, remove_count);
     if (!body) return -1;
-
-    size_t off = 0;
-    off += (size_t)snprintf(body + off, body_cap - off, "{");
-
-    if (add_count > 0) {
-        off += (size_t)snprintf(body + off, body_cap - off, "\"addLabelIds\":[");
-        for (int i = 0; i < add_count; i++) {
-            if (i > 0) off += (size_t)snprintf(body + off, body_cap - off, ",");
-            off += (size_t)snprintf(body + off, body_cap - off, "\"%s\"", add_labels[i]);
-        }
-        off += (size_t)snprintf(body + off, body_cap - off, "]");
-    }
-
-    if (remove_count > 0) {
-        if (add_count > 0) off += (size_t)snprintf(body + off, body_cap - off, ",");
-        off += (size_t)snprintf(body + off, body_cap - off, "\"removeLabelIds\":[");
-        for (int i = 0; i < remove_count; i++) {
-            if (i > 0) off += (size_t)snprintf(body + off, body_cap - off, ",");
-            off += (size_t)snprintf(body + off, body_cap - off, "\"%s\"", remove_labels[i]);
-        }
-        off += (size_t)snprintf(body + off, body_cap - off, "]");
-    }
-
-    snprintf(body + off, body_cap - off, "}");
 
     long code = 0;
     char *resp = api_post_retry(c, url, body, &code);

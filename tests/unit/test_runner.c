@@ -73,6 +73,7 @@ void test_gmail_auth(void);
 void test_fault_injection(void);
 void test_store_state(void);
 void test_gmail_client(void);
+void test_security_gmail_request_bounds(void);
 void test_label_idx(void);
 void test_mail_client(void);
 void test_gmail_sync(void);
@@ -112,7 +113,9 @@ static void usage(const char *argv0) {
            "The names: ./manage.sh test --list\n", argv0);
 }
 
-int main(int argc, char **argv) {
+/* The options and the NAME of the command line; returns -1 to go on, or the
+ * exit status. */
+static int parse_args(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
@@ -130,6 +133,12 @@ int main(int argc, char **argv) {
             setenv("TEST_FILTER", argv[i], 1);
         }
     }
+    return -1;
+}
+
+int main(int argc, char **argv) {
+    int rc = parse_args(argc, argv);
+    if (rc >= 0) return rc;
 
     /* The suites must never read the developer's real configuration: HOME is
      * a fixture and the XDG_* variables, which override it, are unset (a
@@ -208,6 +217,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_fault_injection);
     RUN_TEST(test_store_state);
     RUN_TEST(test_gmail_client);
+    RUN_TEST(test_security_gmail_request_bounds);
     RUN_TEST(test_label_idx);
     RUN_TEST(test_mail_client);
     RUN_TEST(test_gmail_sync);

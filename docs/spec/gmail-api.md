@@ -448,6 +448,12 @@ any labels by checking if the UID exists in any `.idx` file (excluding
 | Toggle UNREAD    | `POST messages/{id}/modify`  | `{addLabelIds: ["UNREAD"]}` or `{removeLabelIds: ["UNREAD"]}` |
 | Batch modify     | `POST messages/batchModify`  | `{ids: [...], addLabelIds: [...], removeLabelIds: [...]}` (max 1000) |
 
+The request bodies are sized from the real lengths of the label ids, and every
+id (and the name of `POST labels`) is written as a JSON string with `"`, `\`
+and the control characters escaped (EMAIL-346): a label of any length or
+content cannot overflow the body or change its shape.  The error text of a
+refused call is cut inside its buffer.
+
 ### Read Operations
 
 | Operation        | Endpoint                                  | Notes |

@@ -1,5 +1,5 @@
 # CHECK	FILE	NAME	VALUE	REASON (code-quality; a line goes when its site is repaired; no line is ever added)
-# checks: lines params depth branches file-lines symbol arrow header unused global analyzer flawfinder
+# checks: lines params depth branches file-lines symbol arrow header unused global analyzer flawfinder joined
 analyzer	libemail-client/src/compose_service.c	strip_controls:out-of-bounds	5	past the check when the list was made
 analyzer	libemail-client/src/compose_service.c	trim_ws:out-of-bounds	6	past the check when the list was made
 analyzer	libemail-client/src/http_client.c	buf_add:null-argument	1	past the check when the list was made
@@ -316,7 +316,7 @@ flawfinder	libemail-client/src/gmail_auth.c	read	1	past the check when the list 
 flawfinder	libemail-client/src/gmail_auth.c	strlen	7	past the check when the list was made
 flawfinder	libemail-client/src/gmail_auth.c	vsnprintf	1	past the check when the list was made
 flawfinder	libemail-client/src/gmail_auth.h	char	1	past the check when the list was made
-flawfinder	libemail-client/src/gmail_client.c	char	16	past the check when the list was made
+flawfinder	libemail-client/src/gmail_client.c	char	15	past the check when the list was made
 flawfinder	libemail-client/src/gmail_client.c	getenv	1	past the check when the list was made
 flawfinder	libemail-client/src/gmail_client.c	memcpy	1	past the check when the list was made
 flawfinder	libemail-client/src/gmail_client.c	strlen	6	past the check when the list was made
@@ -734,7 +734,7 @@ lines	tests/unit/test_notice_log.c	test_notice_header_grid	95	past the check whe
 lines	tests/unit/test_notice_log.c	test_notice_log	87	past the check when the list was made
 lines	tests/unit/test_platform.c	test_platform	374	past the check when the list was made
 lines	tests/unit/test_platform_identity.c	test_credential_key_sources	103	past the check when the list was made
-lines	tests/unit/test_runner.c	main	135	past the check when the list was made
+lines	tests/unit/test_runner.c	main	121	past the check when the list was made
 lines	tests/unit/test_wizard.c	test_wizard	565	past the check when the list was made
 params	libemail-client/src/email_client.c	emc_list_messages	5	past the check when the list was made
 params	libemail-client/src/email_client.c	emc_select_ext	5	past the check when the list was made

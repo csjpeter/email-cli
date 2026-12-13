@@ -880,7 +880,7 @@ list_names() {  # list_names VERB
                  /^}/ { f = "" }
                  f in suite && /^ *RUN_TEST\([A-Za-z0-9_]+\);/ { n = $0
                      sub(/^ *RUN_TEST\(/, "", n); sub(/\).*/, "", n); print f ":" n }' \
-                tests/unit/test_runner.c <(find tests/unit -name 'test_*.c' ! -name test_runner.c -exec cat {} +) ;;
+                tests/unit/test_runner.c <(find tests/unit tests/security -name 'test_*.c' ! -name test_runner.c -exec cat {} +) ;;
         functional)
             sed -n 's/^project_test(functional \([A-Za-z0-9_]*\) .*/\1/p' tests/CMakeLists.txt
             # run_functional:N, its phases.

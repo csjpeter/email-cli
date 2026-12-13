@@ -108,6 +108,17 @@ char *gmail_fetch_message(GmailClient *c, const char *uid,
                           char ***labels_out, int *label_count_out);
 
 /**
+ * @brief The JSON body of POST messages/{id}/modify.
+ *
+ * Sized from the real lengths of the ids (EMAIL-346); every id is written as
+ * a JSON string with '"', '\\' and the control characters escaped.
+ *
+ * @return Heap-allocated body (caller frees), or NULL when out of memory.
+ */
+char *gmail_modify_body(const char **add_labels, int add_count,
+                        const char **remove_labels, int remove_count);
+
+/**
  * @brief Modify labels on a message.
  *
  * @param c              Connected client handle.

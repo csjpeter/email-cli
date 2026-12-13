@@ -8,7 +8,6 @@
 #include "logger.h"
 #include "raii.h"
 #include "http_client.h"
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,22 +38,16 @@ struct GmailClient {
 
 /* ── Bounded text building (EMAIL-346) ────────────────────────────── */
 
-/** Append a formatted text at @p off of @p buf (@p cap bytes) and return the
- *  new offset.  A text that does not fit is cut, and the offset stays at the
+/** Append @p s at @p off of @p buf (@p cap bytes) and return the new
+ *  offset.  A text that does not fit is cut, and the offset stays at the
  *  terminating NUL (at most @p cap - 1), so a later append never gets a size
  *  that wraps past the buffer. */
-static size_t buf_appendf(char *buf, size_t cap, size_t off, const char *fmt, ...)
-    __attribute__((format(printf, 4, 5)));
-static size_t buf_appendf(char *buf, size_t cap, size_t off, const char *fmt, ...) {
+static size_t buf_append(char *buf, size_t cap, size_t off, const char *s) {
     if (!buf || cap == 0) return 0;
     if (off >= cap) return cap - 1;
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(buf + off, cap - off, fmt, ap);
-    va_end(ap);
-    if (n < 0) { buf[off] = '\0'; return off; }
-    size_t end = off + (size_t)n;
-    return end < cap ? end : cap - 1;
+    while (s && *s && off + 1 < cap) buf[off++] = *s++;
+    buf[off] = '\0';
+    return off;
 }
 
 /** Write @p s to @p f as a JSON string literal, quotes included: '"', '\\'
@@ -134,10 +127,15 @@ static void note_failure(GmailClient *c, const char *method, const char *url,
     json_find_text(resp, "message", msg, sizeof(msg));
     json_find_text(resp, "reason", reason, sizeof(reason));
     const size_t cap = sizeof(c->err);
-    size_t n = buf_appendf(c->err, cap, 0, "Gmail %s %s: HTTP %ld", method, ep, code);
-    if (status[0]) n = buf_appendf(c->err, cap, n, " %s", status);
-    if (msg[0])    n = buf_appendf(c->err, cap, n, ": %s", msg);
-    if (reason[0]) n = buf_appendf(c->err, cap, n, " (reason: %s)", reason);
+    int head = snprintf(c->err, cap, "Gmail %s %s: HTTP %ld", method, ep, code);
+    size_t n = head < 0 ? 0 : ((size_t)head < cap ? (size_t)head : cap - 1);
+    if (status[0]) { n = buf_append(c->err, cap, n, " "); n = buf_append(c->err, cap, n, status); }
+    if (msg[0])    { n = buf_append(c->err, cap, n, ": "); n = buf_append(c->err, cap, n, msg); }
+    if (reason[0]) {
+        n = buf_append(c->err, cap, n, " (reason: ");
+        n = buf_append(c->err, cap, n, reason);
+        n = buf_append(c->err, cap, n, ")");
+    }
     if (!status[0] && !msg[0] && !reason[0]) {
         /* not the Google error shape: show a bounded start of what came */
         char raw[121];
@@ -145,11 +143,11 @@ static void note_failure(GmailClient *c, const char *method, const char *url,
         for (const char *p = resp; *p && k < sizeof(raw) - 1; p++)
             raw[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
         raw[k] = '\0';
-        if (k) n = buf_appendf(c->err, cap, n, ": body: %s", raw);
-        else   n = buf_appendf(c->err, cap, n, ": empty body");
+        n = buf_append(c->err, cap, n, k ? ": body: " : ": empty body");
+        n = buf_append(c->err, cap, n, raw);
     }
     const char *hint = status_hint(code);
-    if (hint[0]) (void)buf_appendf(c->err, cap, n, "; %s", hint);
+    if (hint[0]) { n = buf_append(c->err, cap, n, "; "); (void)buf_append(c->err, cap, n, hint); }
 }
 
 const char *gmail_last_error(const GmailClient *c) {
@@ -520,13 +518,14 @@ int gmail_list_messages(GmailClient *c, const char *label_id,
         /* Build URL with optional query parameters */
         char url_buf[2048];
         const size_t ucap = sizeof(url_buf);
-        size_t n = buf_appendf(url_buf, ucap, 0, "%s/messages?maxResults=500", gmail_api_base());
-        if (label_id)
-            n = buf_appendf(url_buf, ucap, n, "&labelIds=%s", label_id);
-        if (query)
-            n = buf_appendf(url_buf, ucap, n, "&q=%s", query);
-        if (page_token)
-            n = buf_appendf(url_buf, ucap, n, "&pageToken=%s", page_token);
+        size_t n = buf_append(url_buf, ucap, 0, gmail_api_base());
+        n = buf_append(url_buf, ucap, n, "/messages?maxResults=500");
+        if (label_id) { n = buf_append(url_buf, ucap, n, "&labelIds="); n = buf_append(url_buf, ucap, n, label_id); }
+        if (query) { n = buf_append(url_buf, ucap, n, "&q="); n = buf_append(url_buf, ucap, n, query); }
+        if (page_token) {
+            n = buf_append(url_buf, ucap, n, "&pageToken=");
+            n = buf_append(url_buf, ucap, n, page_token);
+        }
         free(page_token);
         page_token = NULL;
         (void)n;

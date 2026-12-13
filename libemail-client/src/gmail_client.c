@@ -111,6 +111,33 @@ static const char *status_hint(long code) {
     return "";
 }
 
+/** Append what the server said in @p resp to the error text @p err at
+ *  @p n: the Google error fields, or a bounded start of the body. */
+static size_t append_refusal(char *err, size_t cap, size_t n, const char *resp) {
+    char status[64] = "", msg[200] = "", reason[64] = "";
+    json_find_text(resp, "status", status, sizeof(status));
+    json_find_text(resp, "message", msg, sizeof(msg));
+    json_find_text(resp, "reason", reason, sizeof(reason));
+    if (status[0]) { n = buf_append(err, cap, n, " "); n = buf_append(err, cap, n, status); }
+    if (msg[0])    { n = buf_append(err, cap, n, ": "); n = buf_append(err, cap, n, msg); }
+    if (reason[0]) {
+        n = buf_append(err, cap, n, " (reason: ");
+        n = buf_append(err, cap, n, reason);
+        n = buf_append(err, cap, n, ")");
+    }
+    if (!status[0] && !msg[0] && !reason[0]) {
+        /* not the Google error shape: show a bounded start of what came */
+        char raw[121];
+        size_t k = 0;
+        for (const char *p = resp; *p && k < sizeof(raw) - 1; p++)
+            raw[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
+        raw[k] = '\0';
+        n = buf_append(err, cap, n, k ? ": body: " : ": empty body");
+        n = buf_append(err, cap, n, raw);
+    }
+    return n;
+}
+
 /** Record the refusal of one call.  @p resp may be NULL; @p transport is the
  *  reason when no response was read. */
 static void note_failure(GmailClient *c, const char *method, const char *url,
@@ -122,30 +149,10 @@ static void note_failure(GmailClient *c, const char *method, const char *url,
                  method, ep, transport && transport[0] ? transport : "connection failed");
         return;
     }
-    char status[64] = "", msg[200] = "", reason[64] = "";
-    json_find_text(resp, "status", status, sizeof(status));
-    json_find_text(resp, "message", msg, sizeof(msg));
-    json_find_text(resp, "reason", reason, sizeof(reason));
     const size_t cap = sizeof(c->err);
     int head = snprintf(c->err, cap, "Gmail %s %s: HTTP %ld", method, ep, code);
     size_t n = head < 0 ? 0 : ((size_t)head < cap ? (size_t)head : cap - 1);
-    if (status[0]) { n = buf_append(c->err, cap, n, " "); n = buf_append(c->err, cap, n, status); }
-    if (msg[0])    { n = buf_append(c->err, cap, n, ": "); n = buf_append(c->err, cap, n, msg); }
-    if (reason[0]) {
-        n = buf_append(c->err, cap, n, " (reason: ");
-        n = buf_append(c->err, cap, n, reason);
-        n = buf_append(c->err, cap, n, ")");
-    }
-    if (!status[0] && !msg[0] && !reason[0]) {
-        /* not the Google error shape: show a bounded start of what came */
-        char raw[121];
-        size_t k = 0;
-        for (const char *p = resp; *p && k < sizeof(raw) - 1; p++)
-            raw[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
-        raw[k] = '\0';
-        n = buf_append(c->err, cap, n, k ? ": body: " : ": empty body");
-        n = buf_append(c->err, cap, n, raw);
-    }
+    n = append_refusal(c->err, cap, n, resp);
     const char *hint = status_hint(code);
     if (hint[0]) { n = buf_append(c->err, cap, n, "; "); (void)buf_append(c->err, cap, n, hint); }
 }

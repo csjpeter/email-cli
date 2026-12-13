@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-13 */
+/* Regression test of the security finding EMAIL-346: bounds of the Gmail requests. */
 /*
- * Regression test of the security finding EMAIL-346 (CWE-787,
- * policies/security-testing-model.md, "The proof of concept becomes a test").
+ * CWE-787; policies/security-testing-model.md, "The proof of concept becomes a test".
  *
  * The proof: gmail_modify_labels() built its body in a heap buffer of
  * 256 + 80 per label and added up the snprintf results, so a label of 340

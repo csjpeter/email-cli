@@ -4,7 +4,7 @@
 # Top-level CMake build: options, shared flags and the sub-projects of email-cli.
 
 cmake_minimum_required(VERSION 3.20)
-project(email-cli VERSION 0.8.6 LANGUAGES C)
+project(email-cli VERSION 0.8.7 LANGUAGES C)
 
 # Version: project() version plus the total commit count (EMAIL-229).  Tags take
 # no part in it; manage.sh package tags the built commit with this version.
@@ -280,11 +280,13 @@ outcome and the message id to the caller.
 
 This package contains the shared library.")
 # The -dev package: from the same repository as the runtime package, so the
-# exact dependency is the one the policy allows.
+# exact dependency is the one the policy allows.  Its pkg-config file names
+# openssl in Requires.private and its CMake file calls find_dependency(OpenSSL),
+# so it needs OpenSSL's own development files (EMAIL-345).
 set(CPACK_DEBIAN_DEV_PACKAGE_NAME    "${EMAIL_CLIENT_PKG_DEV}")
 set(CPACK_DEBIAN_DEV_PACKAGE_SECTION "libdevel")
 set(CPACK_DEBIAN_DEV_PACKAGE_DEPENDS
-    "${EMAIL_CLIENT_PKG_RUNTIME} (= ${EMAIL_CLI_PACKAGE_VERSION})")
+    "${EMAIL_CLIENT_PKG_RUNTIME} (= ${EMAIL_CLI_PACKAGE_VERSION}), libssl-dev")
 set(CPACK_DEBIAN_DEV_FILE_NAME       "DEB-DEFAULT")
 set(CPACK_COMPONENT_DEV_DESCRIPTION
 "Mail client library of email-cli - development files
@@ -299,7 +301,7 @@ set(CPACK_RPM_PACKAGE_LICENSE          "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_GROUP            "Applications/Internet")
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "")
 set(CPACK_RPM_RUNTIME_PACKAGE_REQUIRES "openssl-libs >= 3.0.0")
-set(CPACK_RPM_DEV_PACKAGE_REQUIRES "${EMAIL_CLIENT_PKG_RUNTIME} = ${EMAIL_CLI_PACKAGE_VERSION}")
+set(CPACK_RPM_DEV_PACKAGE_REQUIRES "${EMAIL_CLIENT_PKG_RUNTIME} = ${EMAIL_CLI_PACKAGE_VERSION}, openssl-devel")
 set(CPACK_RPM_CLI_PACKAGE_SUMMARY "Terminal-based email client suite (IMAP + Gmail REST API)")
 set(CPACK_RPM_RUNTIME_PACKAGE_SUMMARY "Mail client library of email-cli")
 set(CPACK_RPM_DEV_PACKAGE_SUMMARY "Mail client library of email-cli - development files")

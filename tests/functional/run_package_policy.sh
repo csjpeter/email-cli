@@ -84,8 +84,8 @@ old=$(find "$PKG" -maxdepth 1 \( -name 'libemail-client0_*' -o -name 'libemail-c
 [ -f "$rt" ] && ok "1.17 libemail-client$series is built" || bad "1.17 no runtime package: $rt"
 [ -f "$dev" ] && ok "1.18 libemail-client$series-dev is built" || bad "1.18 no dev package: $dev"
 if [ -f "$rt" ] && [ -f "$dev" ]; then
-    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client$series (= $(dpkg-deb -f "$rt" Version))" ] \
-        && ok "1.19 -dev depends exactly on the runtime package of the same build" \
+    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client$series (= $(dpkg-deb -f "$rt" Version)), libssl-dev" ] \
+        && ok "1.19 -dev depends exactly on the runtime package of the same build, and on libssl-dev" \
         || bad "1.19 -dev Depends: $(dpkg-deb -f "$dev" Depends)"
     rtdeps=$(dpkg-deb -f "$rt" Depends)
     case "$rtdeps" in *"(="*|*"(<<"*|*"(<="*) bad "1.20 runtime exact or upper-bound: $rtdeps" ;; *) ok "1.20 runtime dependencies only look upward" ;; esac
@@ -123,6 +123,19 @@ if [ -f "$rt" ] && [ -f "$dev" ]; then
     [ -f "$pc" ] && grep -q "^includedir=\${prefix}/include/email-client$series\$" "$pc" \
         && grep -q "^libdir=.*/email-client$series\$" "$pc" \
         && ok "1.26 pkg-config email-client-$series names the series paths" || bad "1.26 pc: $(cat "$pc")"
+    # Every module the .pc requires has its -dev package in Depends, so that
+    # pkg-config resolves on a host with only -dev installed (EMAIL-345).
+    devdeps=$(dpkg-deb -f "$dev" Depends)
+    missing=""
+    for mod in $(sed -n 's/^Requires\(\.private\)\{0,1\}:[[:space:]]*//p' "$pc" | tr ',' ' '); do
+        case "$mod" in
+            openssl) want=libssl-dev ;;
+            *) want="(no package known for pkg-config module $mod)" ;;
+        esac
+        case ", $devdeps," in *", $want,"*|*", $want ("*) ;; *) missing="$missing $mod->$want" ;; esac
+    done
+    [ -z "$missing" ] && ok "1.35 every pkg-config module the .pc requires is a dependency of -dev" \
+        || bad "1.35 -dev lacks the packages of:$missing (Depends: $devdeps)"
     mkdir -p "$lib/consumer"
     cp "$lib/use.c" "$lib/consumer/use.c"
     printf 'cmake_minimum_required(VERSION 3.20)\nproject(c C)\nfind_package(email-client %s REQUIRED)\nadd_executable(use use.c)\ntarget_link_libraries(use PRIVATE email-client::email-client)\nadd_executable(use_static use.c)\ntarget_link_libraries(use_static PRIVATE email-client::email-client_static)\n' "$series" > "$lib/consumer/CMakeLists.txt"

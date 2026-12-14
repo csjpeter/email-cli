@@ -13,7 +13,7 @@ One build produces three packages:
 |---|---|
 | `email-cli` | the five programs, fully static (EMAIL-103): no dependency |
 | `libemail-client0.8` | `libemail-client.so.0.8` (real file `.so.0.8.X.Y`, the package version); `shlibs` asks for `>=` the version; needs libc and OpenSSL only |
-| `libemail-client0.8-dev` | `/usr/include/email-client0.8/email-client.h`; `libemail-client.so` and `.a` in `/usr/lib/<arch>/email-client0.8/`; pkg-config `email-client-0.8`; CMake `find_package(email-client 0.8)`; `libemail-client(3emailclient08)`; depends exactly on the runtime package of the same build |
+| `libemail-client0.8-dev` | `/usr/include/email-client0.8/email-client.h`; `libemail-client.so` and `.a` in `/usr/lib/<arch>/email-client0.8/`; pkg-config `email-client-0.8`; CMake `find_package(email-client 0.8)`; `libemail-client(3emailclient08)`; depends exactly on the runtime package of the same build, and on `libssl-dev` (the pkg-config file requires `openssl`, the CMake file finds OpenSSL) |
 
 **The series rule** (EMAIL-328, `policies/packaging-and-release-model.md`):
 the SONAME and both package names carry the series of `project()` (`0.8`),

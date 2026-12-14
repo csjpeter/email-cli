@@ -102,15 +102,18 @@ over before they began, ran out or saw no output are named.
 
 With `$EMAIL_TUI_KEY_LOG` naming a file, every input loop of the programs
 appends `idle SEQ NS` each time it is about to wait for input with none waiting
-(`terminal_idle_mark()`, `libemail/src/platform/terminal.h`; `NS` is
-`CLOCK_MONOTONIC` taken before the check).  It is a hook of the shipped binaries
-for tests and scripts, like `$EMAIL_TUI_NOTICE_LOG`; without the variable it does
-nothing.  A record later than the moment a key was written means the key is
-handled and drawn, so no test needs a settle time:
+and no resize pending (`terminal_idle_mark()`, `libemail/src/platform/terminal.h`;
+`NS` is `CLOCK_MONOTONIC` taken before the check).  It is a hook of the shipped
+binaries for tests and scripts, like `$EMAIL_TUI_NOTICE_LOG`; without the variable
+it does nothing.  A record later than the moment the write of a key **ended**
+means the key is handled and drawn, so no test needs a settle time.  The end, not
+the start (EMAIL-344): a check made just before the bytes were in writes a record
+with a time inside the write, and a test that counted from the start compared a
+screen with one of three typed letters:
 
 - PTY suites include `tests/common/pty_keys.h`, which gives every session its
-  own log, wraps `pty_run`, `pty_send*`, `pty_resize` and `pty_signal` to note
-  the time, and offers `pty_keys_done(s)`.  A wait that runs out prints
+  own log, wraps `pty_run` (the time before the start), `pty_send*`, `pty_resize`
+  and `pty_signal` (the time after the action) and offers `pty_keys_done(s)`.  A wait that runs out prints
   `[KEYS] file:line`.  The masked password prompt reads inside the library and
   writes no record: wait for what it draws.
 - Unit tests that type through `tests/unit/pty_stdio.h` mark a step boundary

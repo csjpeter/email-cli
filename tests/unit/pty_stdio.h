@@ -116,8 +116,11 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
                     continue;
                 }
                 size_t len = strcspn(s, "|");
-                sent = test_now_ns();     /* before: the unit may be quicker than we */
                 if (write(p->master, s, len) != (ssize_t)len) break;
+                /* After the write (EMAIL-344): a record of a check made
+                 * before the keys were in may carry a later time than the
+                 * start of the write. */
+                sent = test_now_ns();
                 s += len;
             }
             /* A unit still waiting for a key after this is stuck: Ctrl-C frees it,

@@ -166,6 +166,8 @@ static void test_term_resize_returns_ignored(void) {
     ASSERT(k == TERM_KEY_IGNORE, "a resize wakes the wait and asks the caller to redraw");
 }
 
+static void idle_mark_winch(int sig) { (void)sig; }
+
 /* EMAIL-338: the key log says the program waits for input, and only then. */
 static void test_term_idle_mark(void) {
     const char *log = TP("idle-mark.log");
@@ -188,6 +190,25 @@ static void test_term_idle_mark(void) {
     terminal_idle_mark(fd[0]);
     ASSERT(test_key_log_last(log) > first, "idle mark: a later record once it is read");
     ASSERT(test_log_count(log, "idle ") == 2, "idle mark: two records in all");
+    /* EMAIL-344: a resize held back by the mask is waiting as well. */
+    sigset_t winch, orig;
+    sigemptyset(&winch);
+    sigaddset(&winch, SIGWINCH);
+    struct sigaction catch_sa, old_sa;
+    memset(&catch_sa, 0, sizeof catch_sa);
+    catch_sa.sa_handler = idle_mark_winch;      /* caught: it stays pending while held */
+    sigemptyset(&catch_sa.sa_mask);
+    sigaction(SIGWINCH, &catch_sa, &old_sa);
+    sigprocmask(SIG_BLOCK, &winch, &orig);
+    raise(SIGWINCH);
+    long long held = test_key_log_last(log);
+    terminal_idle_mark(fd[0]);
+    ASSERT(test_key_log_last(log) == held, "idle mark: no record while a resize is pending");
+    ASSERT(test_log_count(log, "idle ") == 2, "idle mark: still two records with a resize pending");
+    sigprocmask(SIG_SETMASK, &orig, NULL);      /* delivered here, to the empty handler */
+    sigaction(SIGWINCH, &old_sa, NULL);
+    terminal_idle_mark(fd[0]);
+    ASSERT(test_log_count(log, "idle ") == 3, "idle mark: a record again once the resize is taken");
     unsetenv("EMAIL_TUI_KEY_LOG");
     close(fd[0]);
     close(fd[1]);

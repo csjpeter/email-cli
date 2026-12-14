@@ -30,7 +30,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* ── Globals ─────────────────────────────────────────────────────────── */
@@ -639,6 +641,65 @@ static void test_no_match_leaves_buf_unchanged(void)
 
 /* ── Entry point ─────────────────────────────────────────────────────── */
 
+/* EMAIL-344: the key log record of a check made while the keys were still
+ * being written is no proof that they were handled.  The program takes the
+ * time of a record before it looks for input; when that look comes before the
+ * bytes are in, the record carries a time after the start of the write, and
+ * pty_keys_done() took it for the end of the work: a screen with one of three
+ * typed letters was compared.  Here the reader takes nothing until a record is
+ * written in the middle of a write that waits for room (one MiB is more than
+ * the terminal holds). */
+static void test_keys_record_during_write_is_no_proof(void)
+{
+    char fifo[400], script[600];
+    snprintf(fifo, sizeof(fifo), "%s/keys.fifo", g_root);
+    ASSERT(mkfifo(fifo, 0600) == 0, "keys: the release fifo is made");
+    snprintf(script, sizeof(script),
+             "stty raw -echo && echo ready && read go < '%s' && exec cat > /dev/null", fifo);
+    PtySession *s = pty_open(COLS, ROWS);
+    ASSERT(s != NULL, "keys: a session");
+    const char *argv[] = { "/bin/sh", "-c", script, NULL };
+    ASSERT(pty_run(s, argv) == 0, "keys: the reader starts");
+    ASSERT_WAIT_FOR(s, "ready", WAIT_MS);
+    PtyKeysSlot *k = pty_keys_slot(s);
+    ASSERT(k != NULL, "keys: the session has a key log");
+    static char burst[1 << 20];
+    memset(burst, 'k', sizeof(burst));
+    pid_t me = getpid();
+    pid_t kid = fork();
+    ASSERT(kid >= 0, "keys: fork");
+    if (kid == 0) {
+        /* The test sleeps only in the write that waits for room. */
+        if (test_wait_sleeping(me, WAIT_MS) != 0) _exit(2);
+        FILE *f = fopen(k->log, "a");
+        if (!f) _exit(3);
+        fprintf(f, "idle 1 %lld\n", test_now_ns());
+        if (fclose(f) != 0) _exit(4);
+        int w = open(fifo, O_WRONLY);
+        if (w < 0 || write(w, "\n", 1) != 1) _exit(5);
+        close(w);
+        _exit(0);
+    }
+    long long start = test_now_ns();
+    int rc = pty_send(s, burst, sizeof(burst));
+    long long end = test_now_ns();
+    int st = 0;
+    ASSERT(waitpid(kid, &st, 0) == kid, "keys: the helper ends");
+    int handled = pty_keys_handled(s);
+    long long rec = test_key_log_last(k->log);
+    pty_close(s);                               /* the reader ends on every path */
+    ASSERT(unlink(fifo) == 0, "keys: the fifo is removed");
+    ASSERT(rc == 0, "keys: the whole burst is written");
+    char why[160];
+    snprintf(why, sizeof(why), "keys: the helper wrote the record during the write (status %d)",
+             WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    ASSERT(WIFEXITED(st) && WEXITSTATUS(st) == 0, why);
+    snprintf(why, sizeof(why), "keys: the record (%lld) lies inside the write (%lld..%lld)",
+             rec, start, end);
+    ASSERT(rec > start && rec < end, why);
+    ASSERT(!handled, "keys: a record made during the write does not count as handled");
+}
+
 int main(int argc, char *argv[])
 {
     if (argc < 2) {
@@ -677,6 +738,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_utf8_accented_input);
     RUN_TEST(test_utf8_backspace_deletes_code_point);
     RUN_TEST(test_utf8_insert_in_middle);
+
+    printf("\n[Key log]\n");
+    RUN_TEST(test_keys_record_during_write_is_no_proof);
 
     fs_teardown();
 

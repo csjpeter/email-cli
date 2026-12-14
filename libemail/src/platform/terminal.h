@@ -99,11 +99,14 @@ TermKey terminal_read_key(void);
  * @brief Observable progress of the input loops (EMAIL-338).
  *
  * Every place that is about to wait for input from @p fd calls this.  With
- * $EMAIL_TUI_KEY_LOG naming a file, and no input waiting on @p fd, standard
- * output is flushed and one line "idle SEQ NS" is appended: SEQ counts the
- * records of this process, NS is CLOCK_MONOTONIC in nanoseconds taken before
- * the input was checked.  A record whose NS is later than the moment a key was
- * written therefore says that the key has been handled and its drawing written.
+ * $EMAIL_TUI_KEY_LOG naming a file, no input waiting on @p fd and no SIGWINCH
+ * pending (held back by the signal mask), standard output is flushed and one
+ * line "idle SEQ NS" is appended: SEQ counts the records of this process, NS
+ * is CLOCK_MONOTONIC in nanoseconds taken before the input was checked.  A
+ * record whose NS is later than the moment the write of a key ended therefore
+ * says that the key has been handled and its drawing written (a record with a
+ * time inside the write may come from a check made before the key was in,
+ * EMAIL-344).
  * Does nothing without the variable.  For the tests and for scripts that drive
  * the programs through a terminal.
  */

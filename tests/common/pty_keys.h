@@ -22,10 +22,15 @@
  * calls that give the program something to do (pty_run, pty_send*,
  * pty_resize, pty_signal) are wrapped here and remember when they were made;
  * pty_keys_done() reads the program's output until a record later than that
- * appears, or the program ends.  The time is noted before the bytes are
- * written: a test that is held up after the write must not miss the record of
- * a program that was quicker.  Include it after ptytest.h and before any
- * other helper that sends keys.
+ * appears, or the program ends.  The time of a key, a resize or a signal is
+ * noted after it was given (EMAIL-344): the program takes the time of a record
+ * before it looks for input, so a record of a check made before the bytes
+ * were in can carry a time after the start of the write, and was taken as
+ * the proof that the keys were handled.  A record with a time after the end
+ * of the write comes from a check that saw the bytes (or after they were
+ * read).  The start of a program is noted before it: no record can come
+ * before it.  Include it after ptytest.h and before any other helper that
+ * sends keys.
  *
  * A prompt that reads inside a library (the masked password prompt) writes no
  * record: wait for what it draws instead.
@@ -37,7 +42,7 @@
 typedef struct {
     PtySession *s;
     char log[PATH_MAX];
-    long long sent;                 /**< CLOCK_MONOTONIC ns of the start of the last action */
+    long long sent;                 /**< CLOCK_MONOTONIC ns: the start of the program, the end of a later action */
 } PtyKeysSlot;
 
 static PtyKeysSlot g_pty_keys[PTY_KEYS_SESSIONS];
@@ -51,6 +56,21 @@ static inline PtyKeysSlot *pty_keys_slot(PtySession *s) {
 static inline void pty_keys_sent(PtySession *s) {
     PtyKeysSlot *k = pty_keys_slot(s);
     if (k) k->sent = test_now_ns();
+}
+
+/** @brief Notes the end of an action given to @p s; returns its result @p rc. */
+static inline int pty_keys_given(PtySession *s, int rc) {
+    pty_keys_sent(s);
+    return rc;
+}
+
+/**
+ * @brief Whether the key log of @p s has a record later than the last action:
+ *        the program has handled everything it was given.
+ */
+static inline int pty_keys_handled(PtySession *s) {
+    PtyKeysSlot *k = pty_keys_slot(s);
+    return k && test_key_log_last(k->log) > k->sent;
 }
 
 static inline PtySession *pty_keys_open(int cols, int rows) {
@@ -99,7 +119,7 @@ static inline int pty_keys_done_(PtySession *s, const char *file, int line) {
         return -1;
     }
     long long end = test_now_ns() + (long long)PTY_KEYS_MS * 1000000LL * test_wait_scale();
-    while (test_key_log_last(k->log) <= k->sent) {
+    while (!pty_keys_handled(s)) {
         if (pty_settle(s, 0) != 0) return 0;        /* the program closed the terminal */
         if (test_now_ns() >= end) {
             fprintf(stdout, "  [KEYS] %s:%d: the program did not wait for a key within %d ms "
@@ -118,10 +138,10 @@ static inline int pty_keys_done_(PtySession *s, const char *file, int line) {
 #define pty_open(cols, rows)    pty_keys_open((cols), (rows))
 #define pty_close(s)            pty_keys_close(s)
 #define pty_run(s, argv)        (pty_keys_sent(s), pty_run((s), (argv)))
-#define pty_send(s, b, n)       (pty_keys_sent(s), pty_send((s), (b), (n)))
-#define pty_send_key(s, key)    (pty_keys_sent(s), pty_send_key((s), (key)))
-#define pty_send_str(s, str)    (pty_keys_sent(s), pty_send_str((s), (str)))
-#define pty_resize(s, c, r)     (pty_keys_sent(s), pty_resize((s), (c), (r)))
-#define pty_signal(s, sig)      (pty_keys_sent(s), pty_signal((s), (sig)))
+#define pty_send(s, b, n)       pty_keys_given((s), pty_send((s), (b), (n)))
+#define pty_send_key(s, key)    pty_keys_given((s), pty_send_key((s), (key)))
+#define pty_send_str(s, str)    pty_keys_given((s), pty_send_str((s), (str)))
+#define pty_resize(s, c, r)     pty_keys_given((s), pty_resize((s), (c), (r)))
+#define pty_signal(s, sig)      pty_keys_given((s), pty_signal((s), (sig)))
 
 #endif /* TESTS_COMMON_PTY_KEYS_H */

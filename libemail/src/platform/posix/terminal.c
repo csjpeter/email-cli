@@ -128,6 +128,10 @@ void terminal_idle_mark(int fd) {
     clock_gettime(CLOCK_MONOTONIC, &t);          /* before the check, see terminal.h */
     struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
     if (poll(&pfd, 1, 0) != 0) return;           /* not idle: input is waiting */
+    /* A resize held back by the caller's signal mask is waiting too: the
+     * wait that follows wakes for it at once and redraws (EMAIL-344). */
+    sigset_t held;
+    if (sigpending(&held) == 0 && sigismember(&held, SIGWINCH) == 1) return;
     fflush(stdout);
     static unsigned long seq;
     FILE *f = fopen(path, "a");

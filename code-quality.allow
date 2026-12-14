@@ -522,7 +522,7 @@ flawfinder	src/main_tui.c	getenv	1	past the check when the list was made
 flawfinder	src/main_tui.c	memcpy	16	past the check when the list was made
 flawfinder	src/main_tui.c	read	5	past the check when the list was made
 flawfinder	src/main_tui.c	strlen	25	past the check when the list was made
-flawfinder	src/main_tui.c	strncpy	13	past the check when the list was made
+flawfinder	src/main_tui.c	strncpy	9	past the check when the list was made
 flawfinder	src/rules_tui.c	char	34	past the check when the list was made
 flawfinder	src/rules_tui.c	snprintf	1	past the check when the list was made
 flawfinder	src/rules_tui.c	strlen	2	past the check when the list was made

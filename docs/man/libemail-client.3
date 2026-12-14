@@ -10,6 +10,8 @@ libemail\-client \- send and read mail through IMAP, SMTP or the Gmail API
 .B void emc_account_free(emc_account *account);
 .br
 .B emc_status emc_open(emc_client **out, const emc_account *account);
+.B emc_status emc_open_ex(emc_client **out, const emc_account *account,
+.B                        const emc_endpoints *endpoints);
 .B emc_status emc_send(emc_client *c, const emc_message *m, emc_send_result *r);
 .B emc_status emc_list_folders(emc_client *c, char ***names, int *count);
 .B emc_status emc_list_messages(emc_client *c, const char *folder,
@@ -34,6 +36,11 @@ reads the named account of the calling user's email\-cli configuration with its 
 .B emc_open
 copies an account (IMAP/SMTP, or Gmail with an OAuth2 refresh token) and
 opens no connection; the network is used when an operation needs it.
+.B emc_open_ex
+does the same with the service endpoints of an
+.I emc_endpoints
+(the Gmail API base and token URL, for a mock server); NULL fields mean
+Google's.  The library reads no environment variable for them.
 .B emc_send
 sends a message and returns the outcome and the Message-ID in an
 .IR emc_send_result .
@@ -49,6 +56,9 @@ callback, and a reason for a failure is left in the
 field of the
 .I emc_gmail_auth
 structure.
+.B emc_gmail_authorize_ex
+is the same with an
+.IR emc_endpoints .
 .B emc_list_folders ,
 .B emc_list_messages
 and

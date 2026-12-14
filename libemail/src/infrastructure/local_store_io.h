@@ -21,6 +21,9 @@
 /** @brief The account directory of the store; "" before local_store_init(). */
 const char *local_store_base(void);
 
+/** @brief Selects the store of directory @p base, account @p name ("" none). */
+void store_select(const char *base, const char *name);
+
 /** @brief Records "@p what @p path: strerror(@p err)" as the last error. */
 void store_set_error(const char *what, const char *path, int err);
 

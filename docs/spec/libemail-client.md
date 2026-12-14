@@ -60,6 +60,7 @@ All names start with `emc_`; everything else in the object is hidden.
 | Function | Does |
 |---|---|
 | `emc_open(&c, &account)` | copies the account; no network traffic |
+| `emc_open_ex(&c, &account, &endpoints)` | the same, with the service endpoints and test switches of `emc_endpoints` (the Gmail API base, the token URL, a test token, a fixed OAuth2 state, no built-in credentials); NULL fields mean Google's. The library reads no environment variable for them (EMAIL-347) |
 | `emc_account_load(name, &account, err, len)` / `emc_account_free` | reads the named account of the calling user's email-cli configuration (`~/.config/email-cli/accounts/NAME/config.ini`), credentials decrypted as email-cli does (plaintext and `enc:` alike); prints nothing, rewrites nothing. Failures: `EMC_ERR_NO_ACCOUNT` (no such account), `EMC_ERR_CONFIG` (unreadable, incomplete, or a non-TLS server), `EMC_ERR_CREDENTIAL` (an `enc:` value cannot be decrypted), each with its own text in `err` (EMAIL-231) |
 | `emc_connect` | connects now (every other operation connects on demand) |
 | `emc_send(c, &message, &result)` | composes, sends, optionally saves a sent copy; returns the outcome and the Message-ID |
@@ -69,6 +70,7 @@ All names start with `emc_`; everything else in the object is hidden.
 | `emc_set_flag`, `emc_mark_junk`, `emc_mark_notjunk`, `emc_trash`, `emc_delete`, `emc_move_to_folder`, `emc_modify_label`, `emc_create_label`, `emc_delete_label`, `emc_create_folder`, `emc_delete_folder`, `emc_append` | changes on the server |
 | `emc_sync`, `emc_rebuild_indexes` | Gmail synchronisation into the local store |
 | `emc_gmail_authorize_with(&account, &auth, &token)` | OAuth2 authorization code with a loopback redirect (not the device flow, which excludes the Gmail scope); the URL goes to the `show_url` callback, the code comes by loopback listener or by the `read_redirect` callback (paste mode); prints nothing, starts no browser, the reason is in `auth.error`. `emc_gmail_authorize` is the old call, kept for the ABI, and only refuses |
+| `emc_gmail_authorize_ex(&account, &endpoints, &auth, &token)` | `emc_gmail_authorize_with` with the endpoints of `emc_endpoints` (the token URL, the fixed state, no built-in credentials) |
 | `emc_log_open`, `emc_log_close` | the library's own log (the programs point it at their log file) |
 | `emc_take_security_notice` | the pending "revocation could not be checked" notice, if any |
 | `emc_close`, `emc_free_list`, `emc_strerror`, `emc_last_error`, `emc_version` | housekeeping |
@@ -153,8 +155,9 @@ state is file-static, so the number of copies depends on how a program links:
 - **Dynamic users of `libemail-client.so.0.8`**: the library exports only the
   `emc_*` API (no `logger_*`, no `local_store_*`), so it keeps a private copy.
   Its log is opened with `emc_log_open` and its local store is set by each
-  `emc_*` call that needs one (`emc_sync` and the account functions call
-  `local_store_init` themselves); nothing of it depends on the host program.
+  `emc_*` call that needs one (`emc_sync` and `emc_rebuild_indexes` open the
+  account's store, select it for the call and select the caller's back,
+  EMAIL-347); nothing of it depends on the host program.
 
 Decision: the library is the owner of its own state when used as a shared
 library, and shares the program's when linked static; no cross-copy handshake

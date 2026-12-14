@@ -120,9 +120,9 @@ int main(int argc, char *argv[]) {
             return EXIT_SUCCESS;
         }
         if (strcmp(subcmd, "status") == 0)
-            return email_service_cron_status() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+            return email_service_cron_status(platform_process_port()) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
         if (strcmp(subcmd, "remove") == 0)
-            return email_service_cron_remove() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+            return email_service_cron_remove(platform_process_port()) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
         if (strcmp(subcmd, "setup") != 0) {
             fprintf(stderr, "Usage: email-sync cron <setup|remove|status>\n");
             return EXIT_FAILURE;
@@ -171,7 +171,7 @@ int main(int argc, char *argv[]) {
             if (config_save_to_store(cfg) != 0)
                 fprintf(stderr, "Warning: could not save sync_interval to config.\n");
         }
-        int rc = email_service_cron_setup(cfg);
+        int rc = email_service_cron_setup(cfg, platform_process_port());
         config_free(cfg);
         logger_close();
         return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

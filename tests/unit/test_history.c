@@ -141,7 +141,6 @@ static void setup(void) {
     }
     test_set_home(TP("history/home"));
     op_history_set_actor("alice", 0);
-    history_set_backend(&g_fake);
 
     g_imap.host = "imaps://history.example.org";
     g_imap.user = IMAP_USER;
@@ -157,7 +156,7 @@ static void setup(void) {
 /** Does, reverts, and reverts the revert; the caller checks the state. */
 static int revert_ok(unsigned long id) {
     char refusal[512];
-    int rc = history_revert(id, refusal, sizeof(refusal));
+    int rc = history_revert(&g_fake, id, refusal, sizeof(refusal));
     if (rc != 0) printf("  refused: %s\n", refusal);
     return rc;
 }
@@ -288,7 +287,7 @@ static void test_revert_flag_overtaken(void) {
     email_service_set_flag(&g_imap, "00000000000000a3", "INBOX", MSG_FLAG_UNSEEN, 1);
     int before = nsteps();
     char refusal[512];
-    ASSERT(history_revert(first, refusal, sizeof(refusal)) != 0, "an overtaken step is refused");
+    ASSERT(history_revert(&g_fake, first, refusal, sizeof(refusal)) != 0, "an overtaken step is refused");
     ASSERT(strstr(refusal, "overtaken") != NULL, "the refusal says it was overtaken");
     ASSERT(nsteps() == before, "a refused revert records nothing");
 }
@@ -298,7 +297,7 @@ static void test_revert_flag_local_store_lacks_mail(void) {
     use(&g_imap);
     history_note_flag(&g_imap, "INBOX", "00000000000000ff", MSG_FLAG_UNSEEN, 1, 0);
     char refusal[512];
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0, "refused");
+    ASSERT(history_revert(&g_fake, last_id(), refusal, sizeof(refusal)) != 0, "refused");
     ASSERT(strstr(refusal, "local store") != NULL,
            "the refusal says the local store lacks the mail");
 }
@@ -313,7 +312,7 @@ static void test_non_admin_refused(void) {
     op_history_set_actor("alice", 0);
     char refusal[512];
     int before = nsteps();
-    ASSERT(history_revert(id, refusal, sizeof(refusal)) != 0,
+    ASSERT(history_revert(&g_fake, id, refusal, sizeof(refusal)) != 0,
            "a non-administrator is refused on another's step");
     ASSERT(refusal[0] != '\0', "with a reason");
     ASSERT(!(flags_of("INBOX", "00000000000000a4") & MSG_FLAG_UNSEEN), "nothing changed");
@@ -359,7 +358,7 @@ static void test_revert_imap_move_server_words(void) {
     history_note_move(&g_imap, "move", "INBOX", "00000000000000b2", "Projects", "<m2@example.org>");
     g_srv.refuse = 1;
     char refusal[512];
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0, "refused");
+    ASSERT(history_revert(&g_fake, last_id(), refusal, sizeof(refusal)) != 0, "refused");
     ASSERT(strstr(refusal, "Mailbox is locked by the server") != NULL,
            "the refusal is in the server's words");
     g_srv.refuse = 0;
@@ -370,7 +369,7 @@ static void test_revert_imap_move_without_message_id(void) {
     use(&g_imap);
     history_note_move(&g_imap, "move", "INBOX", "00000000000000b3", "Projects", NULL);
     char refusal[512];
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0, "refused");
+    ASSERT(history_revert(&g_fake, last_id(), refusal, sizeof(refusal)) != 0, "refused");
     ASSERT(strstr(refusal, "local store") != NULL,
            "the refusal says the local store had not the mail");
 }
@@ -386,7 +385,7 @@ static void test_revert_junk_overtaken(void) {
     unsigned long first = last_id();
     history_note_junk(&g_imap, "00000000000000c1", 0);
     char refusal[512];
-    ASSERT(history_revert(first, refusal, sizeof(refusal)) != 0, "overtaken junk step refused");
+    ASSERT(history_revert(&g_fake, first, refusal, sizeof(refusal)) != 0, "overtaken junk step refused");
     ASSERT(strstr(refusal, "overtaken") != NULL, "says overtaken");
 }
 
@@ -465,7 +464,7 @@ static int run_revert(char *buf, size_t size) {
     char *mem = NULL;
     size_t len = 0;
     FILE *out = open_memstream(&mem, &len);
-    int rc = email_service_rules_revert(out, IMAP_USER);
+    int rc = email_service_rules_revert_to(out, stderr, IMAP_USER, &g_fake);
     fclose(out);
     snprintf(buf, size, "%s", mem ? mem : "");
     free(mem);
@@ -592,7 +591,7 @@ static void test_rules_apply_gmail_reverts(void) {
     ASSERT(count_op("ruleapply") == before + 1, "one step");
     ASSERT(label_idx_contains("GmNews", "0000000000000e01") > 0, "label added");
     out = open_memstream(&mem, &len);
-    ASSERT(email_service_rules_revert(out, GMAIL_USER) == 0, "reverted");
+    ASSERT(email_service_rules_revert_to(out, stderr, GMAIL_USER, &g_fake) == 0, "reverted");
     fclose(out);
     ASSERT(strstr(mem, "1 message(s) restored") != NULL, "count printed");
     free(mem);
@@ -644,7 +643,7 @@ static void test_revert_gmail_label_overtaken(void) {
     label_idx_remove("Work", "00000000000000d2");
     history_note_label(&g_gmail, "00000000000000d2", "Work", 0);
     char refusal[512];
-    ASSERT(history_revert(first, refusal, sizeof(refusal)) != 0, "refused");
+    ASSERT(history_revert(&g_fake, first, refusal, sizeof(refusal)) != 0, "refused");
     ASSERT(strstr(refusal, "overtaken") != NULL, "says overtaken");
 }
 
@@ -716,7 +715,7 @@ static void test_revert_gmail_missing_mail(void) {
     use(&g_gmail);
     history_note_label(&g_gmail, "00000000000000ee", "Work", 1);
     char refusal[512];
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0, "refused");
+    ASSERT(history_revert(&g_fake, last_id(), refusal, sizeof(refusal)) != 0, "refused");
     ASSERT(strstr(refusal, "local store") != NULL, "the refusal says the local store lacks the mail");
 }
 
@@ -819,7 +818,7 @@ static void test_revert_rule_overtaken(void) {
     mail_rules_free(r);
     char refusal[512];
     int before = nsteps();
-    ASSERT(history_revert(edit1, refusal, sizeof(refusal)) != 0, "an overtaken rule step is refused");
+    ASSERT(history_revert(&g_fake, edit1, refusal, sizeof(refusal)) != 0, "an overtaken rule step is refused");
     ASSERT(strstr(refusal, "changed after step") != NULL, "the reason is given");
     ASSERT(nsteps() == before, "nothing recorded");
 }
@@ -879,7 +878,7 @@ static void test_account_field_overtaken_and_non_admin(void) {
     config_save_account(c);
     config_free(c);
     char refusal[512];
-    ASSERT(history_revert(id, refusal, sizeof(refusal)) != 0, "overtaken account step refused");
+    ASSERT(history_revert(&g_fake, id, refusal, sizeof(refusal)) != 0, "overtaken account step refused");
     ASSERT(strstr(refusal, "step") != NULL, "reason names the step");
 
     op_history_set_actor("bob", 0);
@@ -889,10 +888,10 @@ static void test_account_field_overtaken_and_non_admin(void) {
     config_free(c);
     unsigned long bobs = last_id();
     op_history_set_actor("alice", 0);
-    ASSERT(history_revert(bobs, refusal, sizeof(refusal)) != 0,
+    ASSERT(history_revert(&g_fake, bobs, refusal, sizeof(refusal)) != 0,
            "a non-administrator is refused on another's account step");
     op_history_set_actor("root", 1);
-    ASSERT(history_revert(bobs, refusal, sizeof(refusal)) == 0, "an administrator may");
+    ASSERT(history_revert(&g_fake, bobs, refusal, sizeof(refusal)) == 0, "an administrator may");
     op_history_set_actor("alice", 0);
 }
 
@@ -929,7 +928,7 @@ static void test_secret_recorded_as_changed(void) {
     free(all);
     ASSERT(kind == OPH_IRREVERSIBLE, "a secret change cannot be reverted");
     char refusal[512];
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0, "the revert is refused");
+    ASSERT(history_revert(&g_fake, last_id(), refusal, sizeof(refusal)) != 0, "the revert is refused");
 }
 
 /* ── Irreversible operations ─────────────────────────────────────────── */
@@ -960,7 +959,7 @@ static void test_irreversible_not_revertable(void) {
         ASSERT(s->kind == OPH_IRREVERSIBLE, "irreversible");
         ASSERT(history_revertable(&h, s) == 0, "shown as not revertable");
         ASSERT(strcmp(op_history_kind_name(s->kind), "not revertable") == 0, "named so");
-        ASSERT(history_revert(ids[i], refusal, sizeof(refusal)) != 0, "a revert is refused");
+        ASSERT(history_revert(&g_fake, ids[i], refusal, sizeof(refusal)) != 0, "a revert is refused");
         ASSERT(refusal[0] != '\0', "with a reason");
     }
     op_history_free(&h);
@@ -1092,18 +1091,20 @@ static void default_backend_config(Config *c, int port) {
 
 static void test_revert_default_backend(void) {
     setup();
-    history_set_backend(NULL);                 /* the real server calls */
+    /* The real server calls: history_revert(NULL, ...), and a RevertEnv
+     * without a backend for history_move_back(). */
     Config c;
+    const RevertEnv real = { &c, NULL };
     char refusal[512];
 
     /* No server listens: the refusal says the connection failed. */
     default_backend_config(&c, test_unused_port());
     use(&c);
-    ASSERT(history_move_back(&c, "<none@example.org>", "INBOX", "Trash",
+    ASSERT(history_move_back(&real, "<none@example.org>", "INBOX", "Trash",
                              refusal, sizeof(refusal)) != 0, "no server: refused");
     ASSERT(strstr(refusal, "connect") != NULL, "no server: the refusal says it could not connect");
     history_note_folder(&c, "NoServerBox", "", 1);
-    ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0,
+    ASSERT(history_revert(NULL, last_id(), refusal, sizeof(refusal)) != 0,
            "no server: a folder revert is refused");
 
     int port = 0;
@@ -1113,27 +1114,26 @@ static void test_revert_default_backend(void) {
         default_backend_config(&c, port);
         ASSERT(config_save_account(&c) == 0, "the account points at the mock server");
         use(&c);
-        ASSERT(history_move_back(&c, "<none@example.org>", "INBOX", "Trash",
+        ASSERT(history_move_back(&real, "<none@example.org>", "INBOX", "Trash",
                                  refusal, sizeof(refusal)) != 0, "an unknown mail is refused");
         ASSERT(refusal[0] != '\0', "with a reason");
-        ASSERT(history_move_back(&c, "<none@example.org>", "NoSuchFolder", "Trash",
+        ASSERT(history_move_back(&real, "<none@example.org>", "NoSuchFolder", "Trash",
                                  refusal, sizeof(refusal)) != 0, "a missing folder is refused");
         ASSERT(email_service_create_folder(&c, "HistBox") == 0, "a folder is created on the server");
-        int rv = history_revert(last_id(), refusal, sizeof(refusal));
+        int rv = history_revert(NULL, last_id(), refusal, sizeof(refusal));
         if (rv != 0) printf("  refused: %s\n", refusal);
         ASSERT(rv == 0 || strstr(refusal, "HistBox") != NULL,
                "the creation of a folder is reverted on the server, or the refusal names the folder");
         if (rv == 0)
-            ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) == 0,
+            ASSERT(history_revert(NULL, last_id(), refusal, sizeof(refusal)) == 0,
                    "and the revert is reverted: the folder is created again");
         history_note_move(&c, "move", "INBOX", "00000000000000b9", "Trash", "<mm@example.org>");
-        ASSERT(history_revert(last_id(), refusal, sizeof(refusal)) != 0,
+        ASSERT(history_revert(NULL, last_id(), refusal, sizeof(refusal)) != 0,
                "a move of a mail the server does not hold is refused");
         kill(pid, SIGKILL);
         waitpid(pid, NULL, 0);
     }
     config_save_account(&g_imap);              /* the account as the other tests know it */
-    history_set_backend(&g_fake);
 }
 
 void test_history(void) {
@@ -1180,7 +1180,6 @@ void test_history(void) {
     RUN_TEST(test_view_help_and_navigation);
     RUN_TEST(test_view_revert_asks_then_reverts);
     RUN_TEST(test_view_refusal_shown);
-    history_set_backend(NULL);
     op_history_set_actor(NULL, 0);
     for (int i = 0; i < 4; i++) {
         if (g_old_set[i]) setenv(g_env_names[i], g_old_env[i], 1);

@@ -5,7 +5,9 @@
 #include "test_helpers.h"
 #include "email-client.h"
 #include "config_store.h"
+#include "local_store.h"
 #include "config.h"
+#include "fault_alloc.h"
 #include <sys/stat.h>
 
 #include <arpa/inet.h>
@@ -614,19 +616,16 @@ static void test_ec_gmail_send(void)
     ASSERT(pid > 0, "gmail: start server");
     char base[128];
     snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "unit_test_token", 1);
-    setenv("GMAIL_API_BASE_URL", base, 1);
+    emc_endpoints ep = { .gmail_api_base = base, .gmail_test_token = "unit_test_token" };
 
     emc_account a = {.gmail = 1, .user = "me@example.org",
                      .gmail_refresh_token = "refresh"};
     emc_client *c = NULL;
-    ASSERT(emc_open(&c, &a) == EMC_OK, "gmail: open");
+    ASSERT(emc_open_ex(&c, &a, &ep) == EMC_OK, "gmail: open");
     emc_message m = {.to = "rcpt@example.org", .subject = "Via API", .body = "b"};
     emc_send_result r;
     emc_status st = emc_send(c, &m, &r);
     emc_close(c);
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
 
     char got[16384];
     ec_gmail_done(pid);
@@ -669,11 +668,10 @@ static void test_ec_gmail_error_holds_servers_words(void)
     close(lfd);
     char base[128];
     snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "unit_test_token", 1);
-    setenv("GMAIL_API_BASE_URL", base, 1);
+    emc_endpoints ep = { .gmail_api_base = base, .gmail_test_token = "unit_test_token" };
     emc_account a = {.gmail = 1, .user = "me@example.org", .gmail_refresh_token = "refresh"};
     emc_client *c = NULL;
-    ASSERT(emc_open(&c, &a) == EMC_OK, "gmail err: open");
+    ASSERT(emc_open_ex(&c, &a, &ep) == EMC_OK, "gmail err: open");
     char **names = NULL;
     int n = 0;
     ASSERT(emc_list_folders(c, &names, &n) != EMC_OK, "gmail err: refused");
@@ -682,12 +680,71 @@ static void test_ec_gmail_error_holds_servers_words(void)
            strstr(e, "PERMISSION_DENIED") && strstr(e, "Daily Limit Exceeded") &&
            strstr(e, "dailyLimitExceeded") && !strstr(e, "unit_test_token"), e);
     emc_close(c);
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
     int st;
     waitpid(pid, &st, 0);
 }
 
+
+/* EMAIL-347: the endpoints reach the authorization.  The token exchange
+ * goes to the given token URL (a mock here, never Google), and the fixed
+ * state is the one in the authorization URL. */
+static char g_ec_auth_url[2048];
+static void ec_note_url(const char *url, int port, void *user)
+{
+    (void)port; (void)user;
+    snprintf(g_ec_auth_url, sizeof(g_ec_auth_url), "%s", url);
+}
+static char *ec_paste_code(void *user)
+{
+    (void)user;
+    return strdup("code=abc&state=fixed-state");
+}
+
+static void test_ec_gmail_authorize_ex_uses_the_endpoints(void)
+{
+    int port = 0;
+    int lfd = ec_listener(&port);
+    ASSERT(lfd >= 0, "authorize_ex: listener");
+    pid_t pid = fork();
+    if (pid == 0) {
+        alarm(60);
+        int cfd = accept(lfd, NULL, NULL);
+        if (cfd >= 0) {
+            char req[4096];
+            ssize_t r = read(cfd, req, sizeof(req)); (void)r;
+            const char *body = "{\"access_token\":\"a\",\"refresh_token\":\"ex_refresh\"}";
+            char head[200];
+            snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                     "Content-Length: %zu\r\nConnection: close\r\n\r\n", strlen(body));
+            ssize_t w = write(cfd, head, strlen(head)); (void)w;
+            w = write(cfd, body, strlen(body)); (void)w;
+            close(cfd);
+        }
+        close(lfd);
+        GCOV_FLUSH();
+        _exit(0);
+    }
+    close(lfd);
+    char url[64];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", port);
+    emc_endpoints ep = { .gmail_token_url = url, .gmail_oauth_state = "fixed-state" };
+    emc_account a = {.gmail = 1, .user = "me@example.org",
+                     .gmail_client_id = "cid", .gmail_client_secret = "cs"};
+    emc_gmail_auth au = {0};
+    au.mode = EMC_GMAIL_AUTH_PASTE;
+    au.show_url = ec_note_url;
+    au.read_redirect = ec_paste_code;
+    g_ec_auth_url[0] = '\0';
+    char *tok = NULL;
+    emc_status st = emc_gmail_authorize_ex(&a, &ep, &au, &tok);
+    int ok = st == EMC_OK && tok && strcmp(tok, "ex_refresh") == 0;
+    free(tok);
+    int wst;
+    waitpid(pid, &wst, 0);
+    ASSERT(ok, au.error[0] ? au.error : "authorize_ex: the token came from the given endpoint");
+    ASSERT(strstr(g_ec_auth_url, "state=fixed-state") != NULL,
+           "authorize_ex: the fixed state is in the authorization URL");
+}
 
 static void test_ec_new_functions_validate_arguments(void)
 {
@@ -989,18 +1046,15 @@ static void test_ec_gmail_send_wire(void)
     ASSERT(pid > 0, "gmail wire: start server");
     char base[128];
     snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "unit_test_token", 1);
-    setenv("GMAIL_API_BASE_URL", base, 1);
+    emc_endpoints ep = { .gmail_api_base = base, .gmail_test_token = "unit_test_token" };
     emc_account a = {.gmail = 1, .user = "me@example.org", .gmail_refresh_token = "refresh"};
     emc_client *c = NULL;
-    ASSERT(emc_open(&c, &a) == EMC_OK, "gmail wire: open");
+    ASSERT(emc_open_ex(&c, &a, &ep) == EMC_OK, "gmail wire: open");
     static const char wire[] = "From: me@example.org\r\nTo: r@example.org\r\n"
                                "Subject: Raw\r\nMessage-ID: <raw-g1@example.org>\r\n\r\nBody\r\n";
     emc_send_result r;
     emc_status st = emc_send_wire(c, "me@example.org", "r@example.org", wire, strlen(wire), &r);
     emc_close(c);
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
     char got[16384];
     ec_gmail_done(pid);
     ec_collect(pid, rd, got, sizeof(got));
@@ -1158,10 +1212,113 @@ static void test_ec_account_load(void)
     free(saved_home); free(saved_xdg);
 }
 
+/* EMAIL-347: a failed allocation while loading is told as one.  The reason
+ * came back through a global that an out-of-memory path left at "loaded",
+ * and emc_account_load() then said "no such account". */
+static void test_ec_account_load_out_of_memory(void)
+{
+    char *old_home = getenv("HOME");
+    char *saved_home = old_home ? strdup(old_home) : NULL;
+    setenv("HOME", TP("email-cli-test-home-load"), 1);
+    ec_write_account("oom@example.org",
+        "EMAIL_HOST=imaps://imap.example.org\nEMAIL_USER=oom@example.org\nEMAIL_PASS=p\n");
+    int fired_any = 0, wrong = 0;
+    emc_status wrong_st = EMC_OK;
+    for (long k = 1; k < 200; k++) {
+        emc_account a;
+        char err[256] = "";
+        fault_alloc_arm(k);
+        emc_status st = emc_account_load("oom@example.org", &a, err, sizeof(err));
+        int fired = fault_alloc_disarm();
+        emc_account_free(&a);
+        if (!fired) break;
+        fired_any = 1;
+        if (st != EMC_ERR_MEMORY || !strstr(err, "out of memory")) { wrong = 1; wrong_st = st; }
+    }
+    if (saved_home) setenv("HOME", saved_home, 1); else unsetenv("HOME");
+    free(saved_home);
+    ASSERT(fired_any, "oom: the load allocates");
+    ASSERT(!wrong, wrong_st == EMC_ERR_NO_ACCOUNT ? "oom: a failed allocation said 'no such account'"
+                                                  : "oom: every failed allocation gives EMC_ERR_MEMORY");
+}
+
+
+/* The pending-label queue of the store selected now: 1 when it holds exactly
+ * the one entry for @p uid. */
+static int ec_queue_is(const char *uid)
+{
+    int n = 0;
+    PendingLabel *p = local_pending_label_load(&n);
+    int ok = p && n == 1 && strcmp(p[0].uid, uid) == 0;
+    free(p);
+    return ok;
+}
+
+/* Syncs Gmail account @p user (no server: the sync fails) and says whether the
+ * store selected before is still the selected one. */
+static int ec_sync_keeps(const char *user, const char *selected)
+{
+    char base[96];
+    snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", test_unused_port());
+    emc_endpoints ep = { .gmail_api_base = base, .gmail_test_token = "unit_test_token" };
+    emc_account a = { .gmail = 1, .user = user, .gmail_refresh_token = "refresh" };
+    emc_client *c = NULL;
+    if (emc_open_ex(&c, &a, &ep) != EMC_OK) return 0;
+    (void)emc_sync(c, 0);
+    emc_close(c);
+    return strcmp(local_store_account_name(), selected) == 0;
+}
+
+/* EMAIL-347: two accounts synced in turn, each queue in its own directory.
+ * emc_sync() switched the process's store to the synced account and left it
+ * there, so the caller's next queue entry went into the other account. */
+static void test_ec_sync_two_accounts_keep_their_queues(void)
+{
+    char *old_home = getenv("HOME");
+    char *saved_home = old_home ? strdup(old_home) : NULL;
+    char *old_xdg = getenv("XDG_DATA_HOME");
+    char *saved_xdg = old_xdg ? strdup(old_xdg) : NULL;
+    setenv("HOME", TP("email-cli-test-home-two"), 1);
+    unsetenv("XDG_DATA_HOME");
+
+    char why[256] = "";
+    LocalStore *sa = local_store_open("gmail://a", "twoa@example.org", why, sizeof(why));
+    LocalStore *sb = local_store_open("gmail://b", "twob@example.org", why, sizeof(why));
+    int opened = sa && sb && strcmp(local_store_dir(sa), local_store_dir(sb)) != 0;
+    int qa = 0, qb = 0, keep_a = 0, keep_b = 0, after_a = 0, after_b = 0;
+    if (opened) {
+        local_store_use(sa);
+        local_pending_label_clear();
+        keep_a = ec_sync_keeps("twob@example.org", "twoa@example.org");
+        qa = local_pending_label_add("000000000000a001", "LblA", 1) == 0;
+        local_store_use(sb);
+        local_pending_label_clear();
+        keep_b = ec_sync_keeps("twoa@example.org", "twob@example.org");
+        qb = local_pending_label_add("000000000000b001", "LblB", 1) == 0;
+        local_store_use(sa);
+        after_a = ec_queue_is("000000000000a001");
+        local_store_use(sb);
+        after_b = ec_queue_is("000000000000b001");
+        local_store_use(NULL);
+    }
+    local_store_close(sa);
+    local_store_close(sb);
+    if (saved_home) setenv("HOME", saved_home, 1); else unsetenv("HOME");
+    if (saved_xdg) setenv("XDG_DATA_HOME", saved_xdg, 1);
+    free(saved_home); free(saved_xdg);
+    ASSERT(opened, "two accounts: each has its own store directory");
+    ASSERT(keep_a && keep_b, "two accounts: a sync leaves the caller's store selected");
+    ASSERT(qa && qb, "two accounts: an entry is queued in each");
+    ASSERT(after_a && after_b, "two accounts: each queue holds its own entry, in its own directory");
+}
+
+
 void test_email_client(void)
 {
     signal(SIGPIPE, SIG_IGN);
     RUN_TEST(test_ec_account_load);
+    RUN_TEST(test_ec_account_load_out_of_memory);
+    RUN_TEST(test_ec_sync_two_accounts_keep_their_queues);
     RUN_TEST(test_ec_version_and_strerror);
     RUN_TEST(test_ec_open_validation);
     RUN_TEST(test_ec_open_copies_account);
@@ -1175,6 +1332,7 @@ void test_email_client(void)
     RUN_TEST(test_ec_send_copy_failure_is_not_a_send_failure);
     RUN_TEST(test_ec_gmail_send);
     RUN_TEST(test_ec_gmail_error_holds_servers_words);
+    RUN_TEST(test_ec_gmail_authorize_ex_uses_the_endpoints);
     RUN_TEST(test_ec_new_functions_validate_arguments);
     RUN_TEST(test_ec_compose_and_reply_meta);
     RUN_TEST(test_ec_send_wire_smtp);

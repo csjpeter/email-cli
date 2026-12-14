@@ -89,6 +89,7 @@ void test_terminal_io(void);
 void test_wait_helpers(void);
 void test_cli_output(void);
 void test_cli_table(void);
+void test_sort_ctx(void);
 void test_when_expr(void);
 void test_tuikit_link(void);
 void test_local_search(void);
@@ -150,8 +151,7 @@ int main(int argc, char **argv) {
 
     printf("--- email-cli Unit Test Suite ---\n\n");
 
-    // Suppress mirror of ERROR logs to stderr during testing
-    logger_set_stderr(0);
+    logger_set_stderr(0);   /* no mirror of ERROR logs to stderr during testing */
 
     RUN_TEST(test_fs_util);
     RUN_TEST(test_run_test);
@@ -233,6 +233,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_wait_helpers);
     RUN_TEST(test_cli_output);
     RUN_TEST(test_cli_table);
+    RUN_TEST(test_sort_ctx);
     RUN_TEST(test_sync_ports);
     RUN_TEST(test_when_expr);
     RUN_TEST(test_tuikit_link);

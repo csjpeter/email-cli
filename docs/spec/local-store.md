@@ -140,9 +140,20 @@ No automatic eviction.  Messages persist indefinitely.
 
 ## Initialisation
 
-`local_store_init(host_url)` must be called once before any other
-`local_*` function.  It extracts the hostname and sets the account base
-path.  Called from `main.c` after configuration is loaded.
+`local_store_init(host_url, user)` selects the store of an account before
+any other `local_*` function: it extracts the account key, makes the account
+directory and returns 0, or -1 with the cause in `local_store_last_error()`.
+Every call checks the result (EMAIL-347).
+
+**The store as an object (EMAIL-347).** `LocalStore` (opaque) is the store
+of one account: `local_store_open(host, user, err, len)` makes it,
+`local_store_dir()` reads it, `local_store_close()` releases it.  The `local_*` functions still act on the store the process has
+selected; `local_store_current()` takes a copy of the selection and
+`local_store_use()` selects a store (or none).  A call that works on another
+account for a while (the account totals of the account list, a history
+revert, `emc_sync()`, `emc_rebuild_indexes()`) selects the caller's store
+back, so the switch is never hidden from the caller.  The functions move to
+a `LocalStore` argument call site by call site.
 
 ---
 

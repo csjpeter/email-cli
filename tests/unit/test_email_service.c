@@ -81,14 +81,12 @@ static void test_process_port_use(void) {
     cfg.user = "testuser";
     cfg.folder = (char *)folder;
     cfg.sync_interval = 1;
-    EmailListOpts opts = {0};
-    opts.folder = folder;
-    opts.pager = 1;
+    EmailListOpts opts = { .folder = folder, .pager = 1, .proc = &fk_port };   /* the fake, passed */
 
     /* the sync is started, runs, and is done: the list says so */
     fk_begin();
     bg_sync_done = 0;
-    ASSERT(sync_start_background(NULL, 0) == 1 && fk.programs == 1,
+    ASSERT(sync_start_background(&fk_port, NULL, 0) == 1 && fk.programs == 1,
            "background sync: one program is started");
     ASSERT(strstr(fk.program, "email-sync") != NULL, "background sync: it is email-sync");
     char *screen = fk_draw_list(&cfg, &opts);
@@ -102,18 +100,20 @@ static void test_process_port_use(void) {
     /* a process that cannot be made is reported with its cause */
     fk.fail = 1;
     char err[256] = "";
-    ASSERT(sync_start_background(err, sizeof(err)) == -1 && strstr(err, "email-sync")
+    ASSERT(sync_start_background(&fk_port, err, sizeof(err)) == -1 && strstr(err, "email-sync")
            && strstr(err, strerror(EAGAIN)), "background sync: a failed start says why");
     ASSERT(!bg_sync_running, "background sync: a failed start is not running");
-    ASSERT(flag_push_background(&cfg, "0000000000001111", "\\Seen", 1, err, sizeof(err)) == -1
+    const PushRequest seen = { &cfg, "0000000000001111", "\\Seen", 1 };
+    const PushRequest junk = { &cfg, "0000000000001111", NULL, 1 }, notjunk = { &cfg, "0000000000001111", NULL, 0 };
+    ASSERT(push_background(&fk_port, &seen, err, sizeof(err)) == -1
            && strstr(err, "\\Seen") && strstr(err, strerror(EAGAIN)),
-           "flag_push_background: a failed start says why");
-    ASSERT(junk_push_background(&cfg, "0000000000001111", 1, err, sizeof(err)) == -1
+           "push_background: a failed flag start says why");
+    ASSERT(push_background(&fk_port, &junk, err, sizeof(err)) == -1
            && strstr(err, "junk") && strstr(err, strerror(EAGAIN)),
-           "junk_push_background: a failed start says why");
+           "push_background: a failed junk start says why");
     fk.fail = 0;
-    ASSERT(flag_push_background(&cfg, "0000000000001111", "\\Seen", 1, err, sizeof(err)) == 0
-           && junk_push_background(&cfg, "0000000000001111", 0, err, sizeof(err)) == 0
+    ASSERT(push_background(&fk_port, &seen, err, sizeof(err)) == 0
+           && push_background(&fk_port, &notjunk, err, sizeof(err)) == 0
            && fk.works == 2, "flag and junk push: one background request each");
 
     /* crontab: a table that cannot be read is never written over */
@@ -128,9 +128,9 @@ static void test_process_port_use(void) {
     out = open(msg_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     dup2(out, STDERR_FILENO);
     close(out);
-    int setup = email_service_cron_setup(&cron_cfg);
-    int removed = email_service_cron_remove();
-    int status = email_service_cron_status();
+    int setup = email_service_cron_setup(&cron_cfg, &fk_port);
+    int removed = email_service_cron_remove(&fk_port);
+    int status = email_service_cron_status(&fk_port);
     fflush(stderr);
     dup2(errfd, STDERR_FILENO);
     close(errfd);
@@ -150,7 +150,7 @@ static void test_process_port_use(void) {
     table[big] = '\0';
     fk.read_status = 0;
     fk.read_out = table;
-    ASSERT(email_service_cron_setup(&cron_cfg) == 0 && fk.written
+    ASSERT(email_service_cron_setup(&cron_cfg, &fk_port) == 0 && fk.written
            && strncmp(fk.written, table, big) == 0 && strstr(fk.written + big, "email-sync"),
            "cron: a long crontab is kept whole");
     free(table);
@@ -934,7 +934,7 @@ void test_email_service(void) {
         }
 
         /* Call with new signature: explicit folder parameter */
-        int sf_ret = show_uid_interactive(&sf_cfg, NULL, "test_subfolder", "0000000000007777", 25, 0, NULL);
+        int sf_ret = show_uid_interactive(&sf_cfg, NULL, "test_subfolder", "0000000000007777", 25, &(ReaderState){ .flags = 0 });
 
         /* Restore stdin, stdout, stderr — ALWAYS, even if ASSERT would fail */
         fflush(stdout); fflush(stderr);
@@ -2218,14 +2218,14 @@ void test_email_service(void) {
         int sout, serr;
         fk_begin();
         SUPPRESS_OUT(sout, serr);
-        int cs = email_service_cron_status();
+        int cs = email_service_cron_status(&fk_port);
         RESTORE_OUT(sout, serr);
         ASSERT(cs == 0, "email_service_cron_status: returns 0");
     }
     {
         int sout, serr;
         SUPPRESS_OUT(sout, serr);
-        int cr = email_service_cron_remove();
+        int cr = email_service_cron_remove(&fk_port);
         RESTORE_OUT(sout, serr);
         ASSERT(cr == 0, "email_service_cron_remove: no entry → returns 0");
         fk_end();
@@ -2310,7 +2310,7 @@ void test_email_service(void) {
         fk_begin();
         int sout, serr;
         SUPPRESS_OUT(sout, serr);
-        int csr = email_service_cron_setup(&cscfg);
+        int csr = email_service_cron_setup(&cscfg, &fk_port);
         RESTORE_OUT(sout, serr);
         ASSERT(csr == 0 && fk.written && strncmp(fk.written, "*/30 * * * * ", 13) == 0,
                "email_service_cron_setup: returns 0 or -1");
@@ -2424,7 +2424,7 @@ void test_email_service(void) {
     {
         bg_sync_running = 0;
         bg_sync_done = 0;
-        ASSERT(sync_start_background(NULL, 0) == 1, "sync_start_background: started");
+        ASSERT(sync_start_background(NULL, NULL, 0) == 1, "sync_start_background: started");
         /* The program ends (or is not found); the port reaps it and says so. */
         ASSERT(test_wait_until(bg_sync_ended, NULL, 5000) == 0,
                "sync_start_background: the child has exited");
@@ -2432,7 +2432,7 @@ void test_email_service(void) {
         bg_sync_done = 0;
     }
 
-    /* ── flag_push_background (spawns child that fails connect) ─────── */
+    /* ── push_background (the real port: a child that fails to connect) ── */
     {
         Config fpbcfg = {0};
         fpbcfg.host   = "imaps://127.0.0.1"; /* will fail connection */
@@ -2440,11 +2440,11 @@ void test_email_service(void) {
         fpbcfg.folder = "INBOX";
         char err[256] = "";
         /* fork child that will try to connect and exit immediately */
-        ASSERT(flag_push_background(&fpbcfg, "0000000000001111", "\\Seen", 1,
-                                    err, sizeof(err)) == 0, "flag_push_background: started");
+        ASSERT(push_background(NULL, &(PushRequest){ &fpbcfg, "0000000000001111", "\\Seen", 1 },
+                               err, sizeof(err)) == 0, "push_background: started");
         /* The child fails to connect and exits; wait until it is reaped. */
         ASSERT(test_wait_until(no_child_left, NULL, 10000) == 0,
-               "flag_push_background: the child has exited");
+               "push_background: the child has exited");
     }
 
     /* ── pager_prompt: Down arrow → returns 1 ────────────────────────── */
@@ -3115,7 +3115,7 @@ void test_email_service(void) {
         int sout, serr;
         fk_begin();
         SUPPRESS_OUT(sout, serr);
-        int cst = email_service_cron_status();
+        int cst = email_service_cron_status(&fk_port);
         RESTORE_OUT(sout, serr);
         fk_end();
         ASSERT(cst == 0, "email_service_cron_status: returns 0");
@@ -4057,7 +4057,7 @@ void test_email_service(void) {
         int sout, serr;
         SUPPRESS_OUT(sout, serr);
         int srch_r = show_uid_interactive(&srch_cfg, NULL, "INBOX",
-                                          srch_uid, 25, 0, NULL);
+                                          srch_uid, 25, &(ReaderState){ .flags = 0 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
         ASSERT(srch_r == 0 || srch_r == 1,
@@ -4081,7 +4081,7 @@ void test_email_service(void) {
         int sout, serr;
         SUPPRESS_OUT(sout, serr);
         int he_r = show_uid_interactive(&he_cfg, NULL, "INBOX",
-                                         "0000000000sr0001", 25, 0, NULL);
+                                         "0000000000sr0001", 25, &(ReaderState){ .flags = 0 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
         ASSERT(he_r == 0 || he_r == 1,
@@ -4125,7 +4125,7 @@ void test_email_service(void) {
         /* 'r' = reply (EMAIL-175: no longer removes the label), returns at once */
         INJECT_STDIN("r\033x", 4, saved_stdin);
         SUPPRESS_OUT(sout, serr);
-        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, 3, NULL);
+        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, &(ReaderState){ .flags = 3 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
 
@@ -4139,7 +4139,7 @@ void test_email_service(void) {
         /* 'd' = delete: asks (No is the default), 'y' confirms; the reader returns */
         INJECT_STDIN("dy", 2, saved_stdin);
         SUPPRESS_OUT(sout, serr);
-        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, 3, NULL);
+        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, &(ReaderState){ .flags = 3 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
 
@@ -4153,7 +4153,7 @@ void test_email_service(void) {
         /* '-' menu, Archive (row 7 of the Gmail reader menu), then ESC (EMAIL-175) */
         INJECT_STDIN("-\033[B\033[B\033[B\033[B\033[B\033[B\033[B\r\033x", 25, saved_stdin);
         SUPPRESS_OUT(sout, serr);
-        int gr_r = show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, 3, NULL);
+        int gr_r = show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, &(ReaderState){ .flags = 3 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
         ASSERT(gr_r == 0 || gr_r == 1,
@@ -4169,7 +4169,7 @@ void test_email_service(void) {
         /* 't' = label-picker (1221-1225): picker opens, Ctrl-C cancels it, then 'q' quits the reader */
         INJECT_STDIN("t\003q", 3, saved_stdin);
         SUPPRESS_OUT(sout, serr);
-        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, 3, NULL);
+        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, &(ReaderState){ .flags = 3 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
         terminal_clear_quit_request();   /* the picker's ctrl-c asked to quit (EMAIL-219) */
@@ -4185,7 +4185,7 @@ void test_email_service(void) {
         /* '+' = mark read: message is UNREAD → mark as read */
         INJECT_STDIN("*+\033x", 4, saved_stdin);
         SUPPRESS_OUT(sout, serr);
-        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, 3, NULL);
+        show_uid_interactive(&gr_cfg, NULL, "INBOX", gr_uid, 25, &(ReaderState){ .flags = 3 });
         RESTORE_OUT(sout, serr);
         RESTORE_STDIN(saved_stdin);
         ASSERT(1, "show_uid_interactive Gmail 'f'+'n' toggle: no crash");

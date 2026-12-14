@@ -21,6 +21,7 @@ set(UNIT_TEST_PLATFORM_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/process.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/clock.c
     ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/credential_key.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/platform/posix/endpoints.c
 )
 
 set(UNIT_TEST_SOURCES
@@ -68,6 +69,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_run_test.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_output.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_cli_table.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_sort_ctx.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sync_ports.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_queue.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_server_push.c
@@ -104,10 +106,12 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/core/body_editor.c
     ${CMAKE_SOURCE_DIR}/libemail/src/core/path_complete.c
     ${CMAKE_SOURCE_DIR}/libemail/src/core/cli_table.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/core/sort_ctx.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/config_store.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/gmail_login.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/setup_wizard.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_handle.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_io.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_queue.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/mail_rules.c
@@ -117,6 +121,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/sync_flags.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/server_push.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/cron_table.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/email_cron.c
     ${CMAKE_SOURCE_DIR}/libemail/src/domain/history_view.c
     ${CMAKE_SOURCE_DIR}/tests/unit/html_medium_stub.c
     ${UNIT_TEST_PLATFORM_SOURCES}

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "config_store.h"
+#include "raii.h"
 #include "local_store.h"
 #include "mail_rules.h"
 #include "platform/path.h"
@@ -144,7 +145,8 @@ static void add_imap(const char *user) {
     c.smtp_host = smtp;
     c.smtp_port = test_unused_port();
     c.sync_interval = 5;   /* cron mode: the readers use the local store */
-    if (config_save_account(&c) != 0) printf("  cannot save %s: %s\n", user, config_last_error());
+    RAII_STRING char *why = NULL;
+    if (config_save_account_why(&c, &why) != 0) printf("  cannot save %s: %s\n", user, config_why(why));
 }
 
 static void add_gmail(const char *user) {
@@ -152,7 +154,8 @@ static void add_gmail(const char *user) {
     c.user = (char *)user;
     c.gmail_mode = 1;
     c.gmail_refresh_token = (char *)"not-a-real-token";
-    if (config_save_account(&c) != 0) printf("  cannot save %s: %s\n", user, config_last_error());
+    RAII_STRING char *why = NULL;
+    if (config_save_account_why(&c, &why) != 0) printf("  cannot save %s: %s\n", user, config_why(why));
 }
 
 #define UID42 "0000000000000042"   /* the decimal UID 42 */
@@ -360,9 +363,12 @@ static void test_main_config_gmail(void) {
     FAILS(CLI_IN("", "config", "reauth", "--import-token"),
           "expected one refresh token on standard input");
     FAILS(CLI_IN("", "config", "reauth", "--paste"), "the account is unchanged");
+    /* The program as a whole: its input is the environment (platform/endpoints.h,
+     * EMAIL-347).  Taken back before the verdict: a failed ASSERT returns. */
     setenv("GMAIL_TEST_NO_CLIENT_ID", "1", 1);   /* the login ends at once, no browser */
-    ASSERT(CLI_IN("", "config", "password") == 1, "password of a Gmail account re-authorizes");
+    int pw_rc = CLI_IN("", "config", "password");
     unsetenv("GMAIL_TEST_NO_CLIENT_ID");
+    ASSERT(pw_rc == 1, "password of a Gmail account re-authorizes");
     ASSERT(HAS(g_out, "it has no password here"), "and says why");
     Config *c = config_load_account(GMAIL);
     ASSERT(c && strcmp(c->gmail_refresh_token, "not-a-real-token") == 0,

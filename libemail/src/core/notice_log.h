@@ -21,9 +21,10 @@
  * warnings.  The oldest entries are dropped beyond NOTICE_LOG_MAX; the counts
  * are kept for the whole session.
  *
- * When the environment variable EMAIL_TUI_NOTICE_LOG names a file, every
- * entry is also appended to it as one line, "level<TAB>text" (for scripts
- * and the tests); without it nothing is written to disk.
+ * When the environment variable EMAIL_TUI_NOTICE_LOG names a file (read by
+ * the platform edge, platform/endpoints.h), every entry is also appended to
+ * it as one line, "level<TAB>text" (for scripts and the tests); without it
+ * nothing is written to disk.
  */
 
 /** @brief Most entries kept; older ones are dropped. */

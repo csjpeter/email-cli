@@ -32,26 +32,26 @@
 #define GMAIL_DEFAULT_CLIENT_SECRET ""
 #endif
 
-/** 1 when the test hook asks us to behave as a build with no built-in
- *  credentials.  Whether GMAIL_DEFAULT_CLIENT_ID is compiled in is a property
- *  of the build (gmail_credentials.cmake), so without this the "credentials
- *  are not configured" path is unreachable — and untestable — in any build
- *  that ships them. */
-static int no_builtin_credentials(void) {
-    const char *v = getenv("GMAIL_TEST_NO_CLIENT_ID");
-    return (v && v[0]) ? 1 : 0;
+/** 1 when the account asks us to behave as a build with no built-in
+ *  credentials (Config::gmail_no_builtin_credentials).  Whether
+ *  GMAIL_DEFAULT_CLIENT_ID is compiled in is a property of the build
+ *  (gmail_credentials.cmake), so without this the "credentials are not
+ *  configured" path is unreachable — and untestable — in any build that
+ *  ships them. */
+static int no_builtin_credentials(const Config *cfg) {
+    return cfg->gmail_no_builtin_credentials ? 1 : 0;
 }
 
 static const char *get_client_id(const Config *cfg) {
     if (cfg->gmail_client_id && cfg->gmail_client_id[0])
         return cfg->gmail_client_id;
-    return no_builtin_credentials() ? "" : GMAIL_DEFAULT_CLIENT_ID;
+    return no_builtin_credentials(cfg) ? "" : GMAIL_DEFAULT_CLIENT_ID;
 }
 
 static const char *get_client_secret(const Config *cfg) {
     if (cfg->gmail_client_secret && cfg->gmail_client_secret[0])
         return cfg->gmail_client_secret;
-    return no_builtin_credentials() ? "" : GMAIL_DEFAULT_CLIENT_SECRET;
+    return no_builtin_credentials(cfg) ? "" : GMAIL_DEFAULT_CLIENT_SECRET;
 }
 
 /* ── HTTP POST helper ─────────────────────────────────────────────── */
@@ -296,6 +296,11 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
 
 #define AUTH_URL    "https://accounts.google.com/o/oauth2/v2/auth"
 #define TOKEN_URL   "https://oauth2.googleapis.com/token"
+
+/** The token endpoint of @p cfg: its override, or Google's. */
+static const char *token_url_of(const Config *cfg) {
+    return (cfg->gmail_token_url && cfg->gmail_token_url[0]) ? cfg->gmail_token_url : TOKEN_URL;
+}
 #define GMAIL_SCOPE "https://mail.google.com/"
 
 int gmail_auth_authorize(Config *cfg, GmailAuthUi *ui) {
@@ -340,8 +345,8 @@ int gmail_auth_authorize(Config *cfg, GmailAuthUi *ui) {
     snprintf(redirect_uri, sizeof(redirect_uri), "http://localhost:%d/callback", port);
 
     /* A fresh state (CSRF, RFC 6749 10.12) and PKCE verifier (RFC 7636) for
-     * this login.  GMAIL_TEST_OAUTH_STATE fixes the state for the tests. */
-    const char *state_override = getenv("GMAIL_TEST_OAUTH_STATE");
+     * this login.  Config::gmail_oauth_state fixes the state for the tests. */
+    const char *state_override = cfg->gmail_oauth_state;
     RAII_STRING char *state = (state_override && state_override[0])
                             ? strdup(state_override) : random_token(24);
     RAII_STRING char *verifier = random_token(32);
@@ -427,8 +432,7 @@ int gmail_auth_authorize(Config *cfg, GmailAuthUi *ui) {
         return -1;
     }
 
-    const char *url_override2 = getenv("GMAIL_TEST_TOKEN_URL");
-    const char *token_url2 = (url_override2 && url_override2[0]) ? url_override2 : TOKEN_URL;
+    const char *token_url2 = token_url_of(cfg);
 
     long tcode = 0;
     RAII_STRING char *tresp = http_post(token_url2, post, &tcode);
@@ -460,8 +464,8 @@ int gmail_auth_authorize(Config *cfg, GmailAuthUi *ui) {
 /* ── Token Refresh ────────────────────────────────────────────────── */
 
 char *gmail_auth_refresh(const Config *cfg) {
-    /* Test hook: if GMAIL_TEST_TOKEN is set, skip real OAuth and return it directly */
-    const char *test_token = getenv("GMAIL_TEST_TOKEN");
+    /* A test token skips the real OAuth round trip and is returned as is. */
+    const char *test_token = cfg->gmail_test_token;
     if (test_token && test_token[0])
         return strdup(test_token);
 
@@ -480,9 +484,7 @@ char *gmail_auth_refresh(const Config *cfg) {
                  client_id, client_secret, cfg->gmail_refresh_token) == -1)
         return NULL;
 
-    /* Test hook: GMAIL_TEST_TOKEN_URL overrides the token endpoint for unit tests */
-    const char *url_override = getenv("GMAIL_TEST_TOKEN_URL");
-    const char *token_url = (url_override && url_override[0]) ? url_override : TOKEN_URL;
+    const char *token_url = token_url_of(cfg);
 
     long code = 0;
     RAII_STRING char *resp = http_post(token_url, post, &code);

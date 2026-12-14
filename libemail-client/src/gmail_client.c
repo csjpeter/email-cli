@@ -16,16 +16,6 @@
 
 #define GMAIL_API "https://gmail.googleapis.com/gmail/v1/users/me"
 
-/**
- * Return the base URL for all Gmail API calls.
- * If the environment variable GMAIL_API_BASE_URL is set and non-empty,
- * it overrides the default (useful for pointing at a mock server in tests).
- */
-static const char *gmail_api_base(void) {
-    const char *override = getenv("GMAIL_API_BASE_URL");
-    return (override && override[0]) ? override : GMAIL_API;
-}
-
 /* ── Client struct ────────────────────────────────────────────────── */
 
 struct GmailClient {
@@ -35,6 +25,13 @@ struct GmailClient {
     void   *progress_ctx;
     char    err[512];        /* what Google said to the last failed call */
 };
+
+/** The base URL of every Gmail API call of @p c: the account's override
+ *  (Config::gmail_api_base, a mock server in the tests), or Google's. */
+static const char *gmail_api_base(const GmailClient *c) {
+    const char *b = c && c->cfg ? c->cfg->gmail_api_base : NULL;
+    return (b && b[0]) ? b : GMAIL_API;
+}
 
 /* ── Bounded text building (EMAIL-346) ────────────────────────────── */
 
@@ -91,8 +88,8 @@ static int json_find_text(const char *json, const char *key, char *out, size_t c
 
 /** The part of @p url after the API base, without the query (a search
  *  query may hold private words). */
-static void endpoint_of(const char *url, char *out, size_t cap) {
-    const char *base = gmail_api_base();
+static void endpoint_of(const GmailClient *c, const char *url, char *out, size_t cap) {
+    const char *base = gmail_api_base(c);
     size_t bl = strlen(base);
     const char *p = strncmp(url, base, bl) == 0 ? url + bl : url;
     size_t n = strcspn(p, "?");
@@ -143,7 +140,7 @@ static size_t append_refusal(char *err, size_t cap, size_t n, const char *resp) 
 static void note_failure(GmailClient *c, const char *method, const char *url,
                          long code, const char *resp, const char *transport) {
     char ep[160];
-    endpoint_of(url, ep, sizeof(ep));
+    endpoint_of(c, url, ep, sizeof(ep));
     if (!resp) {
         snprintf(c->err, sizeof(c->err), "Gmail %s %s: no response (%s)",
                  method, ep, transport && transport[0] ? transport : "connection failed");
@@ -387,7 +384,7 @@ int gmail_create_label(GmailClient *c, const char *name, char **id_out) {
     if (id_out) *id_out = NULL;
 
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/labels", gmail_api_base()) == -1) return -1;
+    if (asprintf(&url, "%s/labels", gmail_api_base(c)) == -1) return -1;
 
     RAII_STRING char *body = NULL;
     size_t body_len = 0;
@@ -413,7 +410,7 @@ int gmail_create_label(GmailClient *c, const char *name, char **id_out) {
 
 int gmail_delete_label(GmailClient *c, const char *label_id) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/labels/%s", gmail_api_base(), label_id) == -1) return -1;
+    if (asprintf(&url, "%s/labels/%s", gmail_api_base(c), label_id) == -1) return -1;
 
     long code = 0;
     RAII_STRING char *resp = api_delete_retry(c, url, &code);
@@ -465,7 +462,7 @@ int gmail_list_labels(GmailClient *c, char ***names_out,
     *count_out = 0;
 
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/labels", gmail_api_base()) == -1) return -1;
+    if (asprintf(&url, "%s/labels", gmail_api_base(c)) == -1) return -1;
 
     long code = 0;
     RAII_STRING char *resp = api_get_retry(c, url, &code);
@@ -525,7 +522,7 @@ int gmail_list_messages(GmailClient *c, const char *label_id,
         /* Build URL with optional query parameters */
         char url_buf[2048];
         const size_t ucap = sizeof(url_buf);
-        size_t n = buf_append(url_buf, ucap, 0, gmail_api_base());
+        size_t n = buf_append(url_buf, ucap, 0, gmail_api_base(c));
         n = buf_append(url_buf, ucap, n, "/messages?maxResults=500");
         if (label_id) { n = buf_append(url_buf, ucap, n, "&labelIds="); n = buf_append(url_buf, ucap, n, label_id); }
         if (query) { n = buf_append(url_buf, ucap, n, "&q="); n = buf_append(url_buf, ucap, n, query); }
@@ -584,7 +581,7 @@ char *gmail_fetch_message(GmailClient *c, const char *uid,
     if (label_count_out) *label_count_out = 0;
 
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/%s?format=raw", gmail_api_base(), uid) == -1)
+    if (asprintf(&url, "%s/messages/%s?format=raw", gmail_api_base(c), uid) == -1)
         return NULL;
 
     long code = 0;
@@ -650,7 +647,7 @@ int gmail_modify_labels(GmailClient *c, const char *uid,
                         const char **add_labels, int add_count,
                         const char **remove_labels, int remove_count) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/%s/modify", gmail_api_base(), uid) == -1)
+    if (asprintf(&url, "%s/messages/%s/modify", gmail_api_base(c), uid) == -1)
         return -1;
 
     char *body = gmail_modify_body(add_labels, add_count, remove_labels, remove_count);
@@ -672,7 +669,7 @@ int gmail_modify_labels(GmailClient *c, const char *uid,
 
 int gmail_trash(GmailClient *c, const char *uid) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/%s/trash", gmail_api_base(), uid) == -1)
+    if (asprintf(&url, "%s/messages/%s/trash", gmail_api_base(c), uid) == -1)
         return -1;
 
     long code = 0;
@@ -686,7 +683,7 @@ int gmail_trash(GmailClient *c, const char *uid) {
 
 int gmail_untrash(GmailClient *c, const char *uid) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/%s/untrash", gmail_api_base(), uid) == -1)
+    if (asprintf(&url, "%s/messages/%s/untrash", gmail_api_base(c), uid) == -1)
         return -1;
 
     long code = 0;
@@ -700,7 +697,7 @@ int gmail_untrash(GmailClient *c, const char *uid) {
 
 int gmail_delete_permanently(GmailClient *c, const char *uid) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/%s", gmail_api_base(), uid) == -1)
+    if (asprintf(&url, "%s/messages/%s", gmail_api_base(c), uid) == -1)
         return -1;
 
     long code = 0;
@@ -716,7 +713,7 @@ int gmail_delete_permanently(GmailClient *c, const char *uid) {
 
 int gmail_send(GmailClient *c, const char *raw_msg, size_t len) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/messages/send", gmail_api_base()) == -1)
+    if (asprintf(&url, "%s/messages/send", gmail_api_base(c)) == -1)
         return -1;
 
     /* Base64url encode the raw RFC 2822 message */
@@ -746,7 +743,7 @@ int gmail_send(GmailClient *c, const char *raw_msg, size_t len) {
 
 char *gmail_get_history_id(GmailClient *c) {
     RAII_STRING char *url = NULL;
-    if (asprintf(&url, "%s/profile", gmail_api_base()) == -1) return NULL;
+    if (asprintf(&url, "%s/profile", gmail_api_base(c)) == -1) return NULL;
 
     long code = 0;
     RAII_STRING char *resp = api_get_retry(c, url, &code);
@@ -764,7 +761,7 @@ char *gmail_get_history(GmailClient *c, const char *history_id) {
                  "&historyTypes=messageDeleted"
                  "&historyTypes=labelAdded"
                  "&historyTypes=labelRemoved",
-                 gmail_api_base(), history_id) == -1)
+                 gmail_api_base(c), history_id) == -1)
         return NULL;
 
     long code = 0;

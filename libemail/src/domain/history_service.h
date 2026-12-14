@@ -26,7 +26,8 @@
 
 /**
  * The calls that reach the server when a step is reverted.  The defaults use
- * libemail-client; a test installs its own with history_set_backend().
+ * libemail-client; a test passes its own to history_revert() (EMAIL-347: no
+ * setter, no global).
  */
 typedef struct {
     /** Moves the mail with @p msgid from folder @p from back to @p to
@@ -40,12 +41,15 @@ typedef struct {
     int (*folder)(const Config *cfg, const char *name, const char *id, int create);
 } HistoryBackend;
 
-/** @brief Installs @p b as the server backend; NULL restores the default. */
-void history_set_backend(const HistoryBackend *b);
+/** The account a revert acts on and the server calls it uses. */
+typedef struct RevertEnv {
+    const Config         *cfg;
+    const HistoryBackend *backend;   /**< NULL: the real server calls */
+} RevertEnv;
 
 /** @brief Moves the mail with @p msgid from @p from back to @p to through the
- *         server backend (the revert of a move that already ran). */
-int history_move_back(const Config *cfg, const char *msgid, const char *from,
+ *         server backend of @p env (the revert of a move that already ran). */
+int history_move_back(const RevertEnv *env, const char *msgid, const char *from,
                       const char *to, char *refusal, size_t size);
 
 /** @brief The Message-ID of a locally stored mail; heap string, NULL if the
@@ -102,12 +106,15 @@ void history_note_folder(const Config *cfg, const char *name, const char *id,
 
 /**
  * @brief Reverts step @p id: checks who may, that the step was not overtaken,
- *        performs the inverse and records it as a step naming @p id.
+ *        performs the inverse and records it as a step naming @p id.  The
+ *        store the caller has selected is selected again at the end.
+ * @param backend  The server calls; NULL: the real ones (a test passes a fake).
  * @param refusal  Receives the reason when refused (the server's words where
  *                 the server refused).
  * @return 0 on success, -1 refused or failed.
  */
-int history_revert(unsigned long id, char *refusal, size_t size);
+int history_revert(const HistoryBackend *backend, unsigned long id,
+                   char *refusal, size_t size);
 
 /**
  * @brief Loads the steps of @p account (all when NULL), newest first; with

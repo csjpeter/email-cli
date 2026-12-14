@@ -443,22 +443,19 @@ static void write_config_to_fp(FILE *fp, const Config *cfg) {
 }
 
 /** Load a config from a specific file path. Decrypts enc: credentials transparently.
- *  Sets *out_needs_resave to 1 if any credential was plaintext and obfuscation is ON. */
-/* Quiet mode and failure reason of load_config_from_path(), for the callers
- * that must print nothing and tell the causes apart (config_load_account_quiet). */
-static int g_lc_quiet = 0;
-static int g_lc_reason = CFG_LOAD_OK;
-
-static Config *load_config_from_path(const char *path, int *out_needs_resave) {
-    g_lc_reason = CFG_LOAD_OK;
+ *  Sets *out_needs_resave to 1 if any credential was plaintext and obfuscation is ON.
+ *  @p quiet: print nothing (a library caller); @p reason receives a CFG_LOAD_*
+ *  value, the cause of a NULL (EMAIL-347: returned, not left in a global). */
+static Config *load_config_from_path(const char *path, int *out_needs_resave, int quiet, int *reason) {
+    *reason = CFG_LOAD_OK;
     RAII_FILE FILE *fp = fopen(path, "r");
     if (!fp) {
-        g_lc_reason = errno == ENOENT ? CFG_LOAD_NOT_FOUND : CFG_LOAD_UNREADABLE;
+        *reason = errno == ENOENT ? CFG_LOAD_NOT_FOUND : CFG_LOAD_UNREADABLE;
         return NULL;
     }
 
     Config *cfg = calloc(1, sizeof(Config));
-    if (!cfg) return NULL;
+    if (!cfg) { *reason = CFG_LOAD_NO_MEMORY; return NULL; }
 
     int plaintext_cred_found  = 0; /* set if any credential lacks enc: prefix */
     int encrypted_cred_found  = 0; /* set if any credential has  enc: prefix */
@@ -515,12 +512,12 @@ static Config *load_config_from_path(const char *path, int *out_needs_resave) {
         if (dec) {
             cfg->pass = dec;
         } else {
-            if (!g_lc_quiet) fprintf(stderr,
+            if (!quiet) fprintf(stderr,
                 "Warning: Could not decrypt stored password for '%s'.\n"
                 "  The system key may have changed. Re-enter the password with:\n"
                 "    email-cli config password\n", email);
             cfg->pass = NULL;
-            g_lc_reason = CFG_LOAD_UNDECRYPTABLE;
+            *reason = CFG_LOAD_UNDECRYPTABLE;
         }
     }
 
@@ -528,7 +525,7 @@ static Config *load_config_from_path(const char *path, int *out_needs_resave) {
         char *dec = decrypt_credential(cfg->smtp_pass, email);
         free(cfg->smtp_pass);
         cfg->smtp_pass = dec; /* NULL on failure is acceptable for SMTP */
-        if (!dec) g_lc_reason = CFG_LOAD_UNDECRYPTABLE;
+        if (!dec) *reason = CFG_LOAD_UNDECRYPTABLE;
     }
 
     if (cfg->gmail_refresh_token && strncmp(cfg->gmail_refresh_token, "enc:", 4) == 0) {
@@ -537,39 +534,39 @@ static Config *load_config_from_path(const char *path, int *out_needs_resave) {
         if (dec) {
             cfg->gmail_refresh_token = dec;
         } else {
-            if (!g_lc_quiet) fprintf(stderr,
+            if (!quiet) fprintf(stderr,
                 "Warning: Could not decrypt stored refresh token for '%s'.\n"
                 "  Re-run the Gmail OAuth2 setup: email-cli add-account\n", email);
             cfg->gmail_refresh_token = NULL;
-            g_lc_reason = CFG_LOAD_UNDECRYPTABLE;
+            *reason = CFG_LOAD_UNDECRYPTABLE;
         }
     }
 
-    if (g_lc_reason == CFG_LOAD_UNDECRYPTABLE && g_lc_quiet) { config_free(cfg); return NULL; }
+    if (*reason == CFG_LOAD_UNDECRYPTABLE && quiet) { config_free(cfg); return NULL; }
 
     /* Gmail mode requires user + refresh token; IMAP mode requires host + user + pass */
     if (cfg->gmail_mode) {
-        if (!cfg->user || !cfg->gmail_refresh_token) { g_lc_reason = CFG_LOAD_UNREADABLE; config_free(cfg); return NULL; }
+        if (!cfg->user || !cfg->gmail_refresh_token) { *reason = CFG_LOAD_UNREADABLE; config_free(cfg); return NULL; }
     } else {
-        if (!cfg->host || !cfg->user || !cfg->pass) { g_lc_reason = CFG_LOAD_UNREADABLE; config_free(cfg); return NULL; }
+        if (!cfg->host || !cfg->user || !cfg->pass) { *reason = CFG_LOAD_UNREADABLE; config_free(cfg); return NULL; }
     }
 
     /* TLS enforcement (IMAP mode only — Gmail uses OAuth2 over HTTPS) */
     if (!cfg->gmail_mode && !cfg->ssl_no_verify) {
         if (strncmp(cfg->host, "imaps://", 8) != 0) {
-            if (!g_lc_quiet) fprintf(stderr,
+            if (!quiet) fprintf(stderr,
                 "Error: EMAIL_HOST must start with imaps:// (TLS required).\n"
                 "  Got: %s\n", cfg->host);
-            g_lc_reason = CFG_LOAD_UNREADABLE;
+            *reason = CFG_LOAD_UNREADABLE;
             config_free(cfg);
             return NULL;
         }
         if (cfg->smtp_host && cfg->smtp_host[0] &&
             strncmp(cfg->smtp_host, "smtps://", 8) != 0) {
-            if (!g_lc_quiet) fprintf(stderr,
+            if (!quiet) fprintf(stderr,
                 "Error: SMTP_HOST must start with smtps:// (TLS required).\n"
                 "  Got: %s\n", cfg->smtp_host);
-            g_lc_reason = CFG_LOAD_UNREADABLE;
+            *reason = CFG_LOAD_UNREADABLE;
             config_free(cfg);
             return NULL;
         }
@@ -598,36 +595,42 @@ Config *config_load_account(const char *name) {
     return result;
 }
 
+/* The account in @p dir whose EMAIL_USER is @p name; NULL with @p reason
+ * CFG_LOAD_NOT_FOUND, or CFG_LOAD_NO_MEMORY when a candidate could not be
+ * read for want of memory (EMAIL-347: not told as "no such account"). */
+static Config *find_by_user(const char *dir, const char *name, int *reason) {
+    char path[1024];
+    RAII_DIR DIR *d = opendir(dir);
+    struct dirent *ent;
+    *reason = CFG_LOAD_NOT_FOUND;
+    while (d && (ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        snprintf(path, sizeof(path), "%s/%s/config.ini", dir, ent->d_name);
+        int why = CFG_LOAD_OK;
+        Config *c = load_config_from_path(path, NULL, 1, &why);
+        if (why == CFG_LOAD_NO_MEMORY) { *reason = why; return NULL; }
+        if (c && c->user && strcmp(c->user, name) == 0) {
+            *reason = CFG_LOAD_OK;
+            return c;
+        }
+        config_free(c);
+    }
+    return NULL;
+}
+
 Config *config_load_account_quiet(const char *name, int *reason) {
     int dummy;
     if (!reason) reason = &dummy;
     *reason = CFG_LOAD_NOT_FOUND;
     if (!name || !name[0] || name[0] == '.' || strchr(name, '/')) return NULL;
     RAII_STRING char *dir = get_accounts_dir();
-    if (!dir) return NULL;
+    if (!dir) { *reason = CFG_LOAD_NO_MEMORY; return NULL; }
     char path[1024];
     Config *cfg = NULL;
-    g_lc_quiet = 1;
     snprintf(path, sizeof(path), "%s/%s/config.ini", dir, name);
-    cfg = load_config_from_path(path, NULL);
-    *reason = g_lc_reason;
-    if (!cfg && g_lc_reason == CFG_LOAD_NOT_FOUND) {
-        /* not a directory name: an account whose EMAIL_USER is the name */
-        RAII_DIR DIR *d = opendir(dir);
-        struct dirent *ent;
-        while (d && (ent = readdir(d)) != NULL) {
-            if (ent->d_name[0] == '.') continue;
-            snprintf(path, sizeof(path), "%s/%s/config.ini", dir, ent->d_name);
-            Config *c = load_config_from_path(path, NULL);
-            if (c && c->user && strcmp(c->user, name) == 0) {
-                cfg = c;
-                break;
-            }
-            config_free(c);
-        }
-        *reason = cfg ? CFG_LOAD_OK : CFG_LOAD_NOT_FOUND;
-    }
-    g_lc_quiet = 0;
+    cfg = load_config_from_path(path, NULL, 1, reason);
+    /* not a directory name: an account whose EMAIL_USER is the name */
+    if (!cfg && *reason == CFG_LOAD_NOT_FOUND) cfg = find_by_user(dir, name, reason);
     return cfg;
 }
 
@@ -779,13 +782,23 @@ int config_revert_step(const OpStep *st, char *refusal, size_t size) {
     return -1;
 }
 
-static char g_cfg_error[1300];
-
-const char *config_last_error(void) { return g_cfg_error; }
-
-static void cfg_error(const char *what, const char *path) {
-    snprintf(g_cfg_error, sizeof(g_cfg_error), "%.60s %.1000s: %.100s", what, path, strerror(errno));
+/* The words of a failed step into *@p why (NULL @p why: none wanted): what
+ * failed, the path and the errno text. */
+static void cfg_error(char **why, const char *what, const char *path) {
+    const int err = errno;   /* before free() */
+    if (!why) return;
+    free(*why);
+    if (asprintf(why, "%.60s %.1000s: %.100s", what, path, strerror(err)) == -1) *why = NULL;
 }
+
+/* A reason without a path or errno into *@p why. */
+static void cfg_why_text(char **why, const char *text) {
+    if (!why) return;
+    free(*why);
+    *why = strdup(text);
+}
+
+const char *config_why(const char *why) { return why ? why : "out of memory"; }
 
 /* Writes @p cfg as the whole new content of @p path, mode 0600 from the
  * start; the old file stays until the new one is written whole (EMAIL-343).
@@ -802,18 +815,26 @@ static int config_write_file(const char *path, const Config *cfg) {
 }
 
 int config_save_account(const Config *cfg) {
-    g_cfg_error[0] = '\0';
-    if (!cfg || !cfg->user || !cfg->user[0]) return -1;
-    Config *before = config_load_account(cfg->user);
+    return config_save_account_why(cfg, NULL);
+}
 
+int config_save_account_why(const Config *cfg, char **why) {
+    if (!cfg || !cfg->user || !cfg->user[0]) {
+        cfg_why_text(why, "the account has no user name");
+        return -1;
+    }
     RAII_STRING char *accounts_dir = get_accounts_dir();
-    if (!accounts_dir) { config_free(before); return -1; }
+    if (!accounts_dir) {
+        cfg_why_text(why, "cannot find the configuration directory");
+        return -1;
+    }
+    Config *before = config_load_account(cfg->user);
 
     char account_dir[1024];
     snprintf(account_dir, sizeof(account_dir), "%s/%s", accounts_dir, cfg->user);
 
     if (fs_mkdir_p(account_dir, 0700) != 0) {
-        cfg_error("cannot create directory", account_dir);
+        cfg_error(why, "cannot create directory", account_dir);
         config_free(before);
         return -1;
     }
@@ -822,7 +843,7 @@ int config_save_account(const Config *cfg) {
     snprintf(path, sizeof(path), "%s/config.ini", account_dir);
 
     if (config_write_file(path, cfg) != 0) {
-        cfg_error("cannot write", path);
+        cfg_error(why, "cannot write", path);
         config_free(before);
         return -1;
     }
@@ -837,12 +858,20 @@ int config_save_to_store(const Config *cfg) {
 }
 
 int config_delete_account(const char *name) {
-    g_cfg_error[0] = '\0';
-    if (!name || !name[0]) return -1;
-    Config *before = config_load_account(name);
+    return config_delete_account_why(name, NULL);
+}
 
+int config_delete_account_why(const char *name, char **why) {
+    if (!name || !name[0]) {
+        cfg_why_text(why, "no account name given");
+        return -1;
+    }
     RAII_STRING char *accounts_dir = get_accounts_dir();
-    if (!accounts_dir) return -1;
+    if (!accounts_dir) {
+        cfg_why_text(why, "cannot find the configuration directory");
+        return -1;
+    }
+    Config *before = config_load_account(name);
 
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s/config.ini", accounts_dir, name);
@@ -851,7 +880,7 @@ int config_delete_account(const char *name) {
     char dir[1024];
     snprintf(dir, sizeof(dir), "%s/%s", accounts_dir, name);
     if (rmdir(dir) != 0 && errno != ENOENT) {
-        cfg_error("cannot remove directory", dir);
+        cfg_error(why, "cannot remove directory", dir);
         config_free(before);
         return -1;
     }
@@ -893,13 +922,12 @@ AccountEntry *config_list_accounts(int *count_out) {
         snprintf(path, sizeof(path), "%s/%s/config.ini",
                  accounts_dir, ent->d_name);
 
-        int needs_resave = 0;
-        Config *cfg = load_config_from_path(path, &needs_resave);
+        int needs_resave = 0, why = CFG_LOAD_OK;
+        Config *cfg = load_config_from_path(path, &needs_resave, 0, &why);
         if (!cfg) continue;
         if (needs_resave && config_write_file(path, cfg) != 0) {
             /* the old form still loads: the account works, the rewrite waits */
-            cfg_error("cannot rewrite", path);
-            logger_error("config: %s", g_cfg_error);
+            logger_error("config: cannot rewrite %s: %s", path, strerror(errno));
         }
 
         if (count >= cap) {

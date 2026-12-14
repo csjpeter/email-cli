@@ -46,7 +46,7 @@ tests/unit/test_main_tui.c test_tui_sending:steps 14 step boundary in typed keys
 tests/unit/test_main_tui.c test_tui_smtp_not_configured:steps 6 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_main_tui_mail.h test_tui_body_editor_keys:steps 15 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_main_tui_mail.h test_tui_folders_live:steps 31 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_main_tui_mail.h test_tui_gmail_live:steps 114 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_main_tui_mail.h tui_gmail_live_steps:steps 114 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_main_tui_mail.h test_tui_list_live:steps 96 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_net_clients.c http_mock 1 stand: a server that drips a byte until the client gives up; the interval is what the client time limit is tested against
 tests/unit/test_sync_ports.c test_port_run_limits 1 stand: a program that writes every 0.2 s, so only the ceiling of run() ends it; nothing is waited for

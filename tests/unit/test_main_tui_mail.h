@@ -198,6 +198,11 @@ static void test_tui_body_editor_keys(void) {
 static pid_t g_gmail_pid = -1;
 static int g_gmail_port;
 
+/* These tests drive email-tui as a whole: its input is the environment that
+ * platform/endpoints.h reads (EMAIL-347), as the functional tests give it.
+ * The variables are set by gmail_begin() and always taken back by
+ * gmail_end(); the test bodies run apart (..._steps()), so that no ASSERT
+ * returns past gmail_end(). */
 static void gmail_end(void) {
     if (g_gmail_pid > 0) { kill(g_gmail_pid, SIGKILL); waitpid(g_gmail_pid, NULL, 0); g_gmail_pid = -1; }
     unsetenv("GMAIL_API_BASE_URL");
@@ -259,8 +264,7 @@ static int gsvc(const Config *c, int step) {
     return quiet_call(gsvc_fn, &a);
 }
 
-static void test_mail_service_gmail(void) {
-    gmail_begin("svc-gmail", 12);
+static void mail_service_gmail_steps(void) {
     Config *c = config_load_account(GMAIL_USER_UT);
     ASSERT(c != NULL, "the Gmail account loads");
     if (c) {
@@ -276,12 +280,18 @@ static void test_mail_service_gmail(void) {
             ASSERT(gsvc(c, i) >= -1, "a Gmail service call runs");
         config_free(c);
     }
+}
+
+/* The steps apart, so that a failed ASSERT (it returns) still ends the mock
+ * and takes its environment back. */
+static void test_mail_service_gmail(void) {
+    gmail_begin("svc-gmail", 12);
+    mail_service_gmail_steps();
     gmail_end();
     home_end();
 }
 
-static void test_tui_gmail_live(void) {
-    gmail_begin("gmail-live", 12);
+static void tui_gmail_live_steps(void) {
     Config *c = config_load_account(GMAIL_USER_UT);
     if (c) { local_store_init(c->host, c->user); gsvc(c, 0); config_free(c); }
     int rc = TUI("\r|\r|*|+|!|j|*|k|q|q|" KEY_ESC, NULL);
@@ -306,6 +316,13 @@ static void test_tui_gmail_live(void) {
     ASSERT(rc == 0, "Gmail Archive view");
     rc = TUI("\r|/Message\r|" KEY_ESC KEY_ESC KEY_ESC, NULL);
     ASSERT(rc == 0, "Gmail search");
+}
+
+/* The steps apart, so that a failed ASSERT (it returns) still ends the mock
+ * and takes its environment back. */
+static void test_tui_gmail_live(void) {
+    gmail_begin("gmail-live", 12);
+    tui_gmail_live_steps();
     gmail_end();
     home_end();
 }

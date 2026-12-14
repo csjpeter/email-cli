@@ -24,7 +24,11 @@ static void refresh_folders(emc_client *mc, const Config *cfg) {
     char **names = NULL;
     int n = 0;
     char sep = '.';
-    local_store_init(cfg->host, cfg->user);
+    if (local_store_init(cfg->host, cfg->user) != 0) {
+        logger_error("history: the folder cache of %s is not refreshed: %s",
+                     cfg->user ? cfg->user : "?", local_store_last_error());
+        return;
+    }
     if (emc_list_names(mc, &names, &n, &sep) != 0) return;
     if (n > 0) local_folder_list_save((const char **)names, n, sep);
     for (int i = 0; i < n; i++) free(names[i]);
@@ -113,17 +117,18 @@ static int default_folder(const Config *cfg, const char *name, const char *id,
     return rc == 0 ? 0 : -1;
 }
 
-static const HistoryBackend g_default = { default_move_back, default_label,
-                                          default_folder };
-static const HistoryBackend *g_backend = &g_default;
+static const HistoryBackend k_default_backend = { default_move_back, default_label,
+                                                  default_folder };
 
-void history_set_backend(const HistoryBackend *b) {
-    g_backend = b ? b : &g_default;
+/* The backend a revert was given (EMAIL-347: passed, no global); NULL: the
+ * real server calls. */
+static const HistoryBackend *backend_of(const RevertEnv *env) {
+    return env && env->backend ? env->backend : &k_default_backend;
 }
 
-int history_move_back(const Config *cfg, const char *msgid, const char *from,
+int history_move_back(const RevertEnv *env, const char *msgid, const char *from,
                       const char *to, char *refusal, size_t size) {
-    return g_backend->move_back(cfg, msgid, from, to, refusal, size);
+    return backend_of(env)->move_back(env->cfg, msgid, from, to, refusal, size);
 }
 
 /* ── Recording ────────────────────────────────────────────────────────── */
@@ -347,18 +352,24 @@ static int csv_each(const char *csv, int (*fn)(const char *tok, void *ctx), void
     return rc;
 }
 
-typedef struct { const Config *cfg; const char *uid; } LabelCtx;
+/* A Gmail label of the mail on the server, through the backend of @p env. */
+static int server_label(const RevertEnv *env, const char *uid, const char *label, int add) {
+    return backend_of(env)->label(env->cfg, uid, label, add);
+}
 
-static int gmail_label_set(const Config *cfg, const char *uid, const char *label,
+typedef struct { const RevertEnv *env; const char *uid; } LabelCtx;
+
+static int gmail_label_set(const RevertEnv *env, const char *uid, const char *label,
                            int add, int server) {
+    const Config *cfg = env->cfg;
     /* The pseudo labels "_trash", "_nolabel", "_spam" are views of the local
      * index only; "_trash" is TRASH on the server. */
     if (server && label[0] == '_') {
         if (strcmp(label, "_trash") == 0) {
-            if (g_backend->label(cfg, uid, "TRASH", add) != 0) return -1;
+            if (backend_of(env)->label(cfg, uid, "TRASH", add) != 0) return -1;
         }
         server = 0;
-    } else if (server && g_backend->label(cfg, uid, label, add) != 0) {
+    } else if (server && backend_of(env)->label(cfg, uid, label, add) != 0) {
         return -1;
     }
     if (label[0] == '_') {
@@ -379,13 +390,13 @@ static int tok_add_back(const char *tok, void *ctx) {
     LabelCtx *c = ctx;
     /* IMPORTANT and CATEGORY_* were never taken off on the server. */
     int server = strcmp(tok, "IMPORTANT") != 0 && strncmp(tok, "CATEGORY_", 9) != 0;
-    return gmail_label_set(c->cfg, c->uid, tok, 1, server);
+    return gmail_label_set(c->env, c->uid, tok, 1, server);
 }
 
 static int tok_take_off(const char *tok, void *ctx) {
     LabelCtx *c = ctx;
     int server = strcmp(tok, "IMPORTANT") != 0 && strncmp(tok, "CATEGORY_", 9) != 0;
-    return gmail_label_set(c->cfg, c->uid, tok, 0, server);
+    return gmail_label_set(c->env, c->uid, tok, 0, server);
 }
 
 static int tok_local_add(const char *tok, void *ctx) {
@@ -419,8 +430,9 @@ static int revert_flag(const Config *cfg, const OpStep *s, char *refusal, size_t
     return rc;
 }
 
-static int revert_imap_move(const Config *cfg, const OpStep *s, char *refusal,
+static int revert_imap_move(const RevertEnv *env, const OpStep *s, char *refusal,
                             size_t size) {
+    const Config *cfg = env->cfg;
     char *folder = NULL, *uid = NULL;
     if (parse_mail_object(s->object, &folder, &uid) != 0) {
         free(folder); free(uid);
@@ -431,8 +443,8 @@ static int revert_imap_move(const Config *cfg, const OpStep *s, char *refusal,
     if (!s->ref[0]) {
         snprintf(refusal, size, "the local store had not the mail %s, so it cannot "
                  "be found on the server by its Message-ID", uid);
-    } else if (g_backend->move_back(cfg, s->ref, s->new_value, s->old_value,
-                                    refusal, size) == 0) {
+    } else if (history_move_back(env, s->ref, s->new_value, s->old_value,
+                                 refusal, size) == 0) {
         record_revert(cfg, s);
         rc = 0;
     }
@@ -440,7 +452,7 @@ static int revert_imap_move(const Config *cfg, const OpStep *s, char *refusal,
     return rc;
 }
 
-static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_t size) {
+static int revert_gmail(const RevertEnv *env, const OpStep *s, char *refusal, size_t size) {
     char *folder = NULL, *uid = NULL;
     if (parse_mail_object(s->object, &folder, &uid) != 0) {
         free(folder); free(uid);
@@ -448,7 +460,7 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
         return -1;
     }
     int rc = -1;
-    LabelCtx lc = { cfg, uid };
+    LabelCtx lc = { env, uid };
     if (!local_hdr_exists("", uid) && !local_msg_exists("", uid)) {
         snprintf(refusal, size, "the local store has not the mail %s any more", uid);
     } else if (strcmp(s->op, "move") == 0) {
@@ -457,9 +469,9 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
         if (!in_t || in_s) {
             snprintf(refusal, size, "step %lu was overtaken: the mail is %s '%s'",
                      s->id, in_t ? "still also in" : "not in", in_t ? s->old_value : s->new_value);
-        } else if (gmail_label_set(cfg, uid, s->old_value, 1, 1) == 0 &&
-                   gmail_label_set(cfg, uid, s->new_value, 0, 1) == 0) {
-            record_revert(cfg, s);
+        } else if (gmail_label_set(env, uid, s->old_value, 1, 1) == 0 &&
+                   gmail_label_set(env, uid, s->new_value, 0, 1) == 0) {
+            record_revert(env->cfg, s);
             rc = 0;
         } else {
             snprintf(refusal, size, "the server refused the label change");
@@ -469,8 +481,8 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
         int now = label_idx_contains(label, uid) > 0;
         if (now != (strcmp(s->new_value, "yes") == 0)) {
             overtaken(s, yesno(now), refusal, size);
-        } else if (gmail_label_set(cfg, uid, label, strcmp(s->old_value, "yes") == 0, 1) == 0) {
-            record_revert(cfg, s);
+        } else if (gmail_label_set(env, uid, label, strcmp(s->old_value, "yes") == 0, 1) == 0) {
+            record_revert(env->cfg, s);
             rc = 0;
         } else {
             snprintf(refusal, size, "the server refused the label change");
@@ -481,23 +493,23 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
             snprintf(refusal, size, "step %lu was overtaken: the mail is in the "
                      "trash already", s->id);
         } else if (csv_each(s->new_value, tok_take_off, &lc) != 0 ||
-                   g_backend->label(cfg, uid, "TRASH", 1) != 0) {
+                   server_label(env, uid, "TRASH", 1) != 0) {
             snprintf(refusal, size, "the server refused to put the mail into the trash");
         } else {
             label_idx_add("_trash", uid);
-            record_revert(cfg, s);
+            record_revert(env->cfg, s);
             rc = 0;
         }
     } else if (strcmp(s->op, "trash") == 0) {
         if (label_idx_contains("_trash", uid) <= 0) {
             snprintf(refusal, size, "step %lu was overtaken: the mail is not in the "
                      "trash any more", s->id);
-        } else if (g_backend->label(cfg, uid, "TRASH", 0) != 0) {
+        } else if (server_label(env, uid, "TRASH", 0) != 0) {
             snprintf(refusal, size, "the server refused to take the mail out of the trash");
         } else {
             csv_each(s->old_value, tok_local_add, &lc);
             label_idx_remove("_trash", uid);
-            record_revert(cfg, s);
+            record_revert(env->cfg, s);
             rc = 0;
         }
     } else if (strcmp(s->op, "archive") == 0 && strcmp(s->old_value, "_nolabel") == 0) {
@@ -509,10 +521,10 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
             snprintf(refusal, size, "the server refused the label change");
         } else {
             if (strcmp(s->ref, "unread") == 0 &&
-                g_backend->label(cfg, uid, "UNREAD", 0) == 0)
+                server_label(env, uid, "UNREAD", 0) == 0)
                 label_idx_remove("UNREAD", uid);
             label_idx_add("_nolabel", uid);
-            record_revert(cfg, s);
+            record_revert(env->cfg, s);
             rc = 0;
         }
     } else if (strcmp(s->op, "archive") == 0) {
@@ -523,10 +535,10 @@ static int revert_gmail(const Config *cfg, const OpStep *s, char *refusal, size_
             snprintf(refusal, size, "the server refused the label change");
         } else {
             if (strcmp(s->ref, "unread") == 0 &&
-                g_backend->label(cfg, uid, "UNREAD", 1) == 0)
+                server_label(env, uid, "UNREAD", 1) == 0)
                 label_idx_add("UNREAD", uid);
             label_idx_remove("_nolabel", uid);
-            record_revert(cfg, s);
+            record_revert(env->cfg, s);
             rc = 0;
         }
     }
@@ -555,14 +567,15 @@ static int revert_junk(const Config *cfg, const OpHistory *h, const OpStep *s,
     return rc;
 }
 
-static int revert_folder(const Config *cfg, const OpHistory *h, const OpStep *s,
+static int revert_folder(const RevertEnv *env, const OpHistory *h, const OpStep *s,
                          char *refusal, size_t size) {
+    const Config *cfg = env->cfg;
     const char *name = strchr(s->object, ' ');
     name = name ? name + 1 : s->object;
     const char *now = value_now(h, s);
     if (now && strcmp(now, s->new_value) != 0) return overtaken(s, now, refusal, size);
     const int create = strcmp(s->old_value, "yes") == 0;
-    if (g_backend->folder(cfg, name, s->ref, create) != 0) {
+    if (backend_of(env)->folder(cfg, name, s->ref, create) != 0) {
         if (create)
             snprintf(refusal, size, "the server refused to create '%s'", name);
         else
@@ -574,7 +587,56 @@ static int revert_folder(const Config *cfg, const OpHistory *h, const OpStep *s,
     return 0;
 }
 
-int history_revert(unsigned long id, char *refusal, size_t size) {
+/* What one history_revert() call works with. */
+typedef struct {
+    const HistoryBackend *backend;
+    const OpHistory      *h;
+    char                 *refusal;
+    size_t                size;
+} RevertCall;
+
+/* Reverts step @p s of the account of @p env, its store selected. */
+static int revert_step_in(const RevertEnv *env, const RevertCall *c, const OpStep *s) {
+    if (strcmp(s->op, "ruleapply") == 0)
+        return email_service_rules_revert_step(env, s, c->refusal, c->size);
+    if (strcmp(s->op, "flag") == 0)
+        return revert_flag(env->cfg, s, c->refusal, c->size);
+    if (strcmp(s->op, "junk") == 0)
+        return revert_junk(env->cfg, c->h, s, c->refusal, c->size);
+    if (strcmp(s->op, "folder") == 0)
+        return revert_folder(env, c->h, s, c->refusal, c->size);
+    if (strcmp(s->thing, "folder") == 0)
+        return revert_imap_move(env, s, c->refusal, c->size);
+    return revert_gmail(env, s, c->refusal, c->size);
+}
+
+/* The store of @p cfg's account cannot be opened: the refusal says why. */
+static int store_refused(const Config *cfg, char *refusal, size_t size) {
+    snprintf(refusal, size, "the local store of %s cannot be opened: %s",
+             cfg->user && cfg->user[0] ? cfg->user : (cfg->host ? cfg->host : "?"),
+             local_store_last_error());
+    return -1;
+}
+
+/* Reverts step @p s on the account it names: its configuration loaded, its
+ * store selected (the caller selects its own back). */
+static int revert_on_account(const RevertCall *c, const OpStep *s) {
+    Config *cfg = s->account[0] ? config_load_account(s->account) : NULL;
+    if (!cfg) {
+        snprintf(c->refusal, c->size, "the account '%s' of step %lu is not configured",
+                 s->account, s->id);
+        return -1;
+    }
+    const RevertEnv env = { cfg, c->backend };
+    int rc = local_store_init(cfg->host, cfg->user) != 0
+           ? store_refused(cfg, c->refusal, c->size)
+           : revert_step_in(&env, c, s);
+    config_free(cfg);
+    return rc;
+}
+
+int history_revert(const HistoryBackend *backend, unsigned long id,
+                   char *refusal, size_t size) {
     refusal[0] = '\0';
     OpHistory h = {0};
     if (op_history_load(NULL, NULL, &h) != 0) {
@@ -590,40 +652,19 @@ int history_revert(unsigned long id, char *refusal, size_t size) {
     if (op_history_may_revert(&h, s, refusal, size) != 0) goto out;
 
     op_history_revert_begin(id);
+    /* A revert works on the store of the step's account; the caller's is
+     * selected back at the end (EMAIL-347: the switch is not hidden). */
+    LocalStore *caller_store = local_store_current();
     if (strcmp(s->op, "rule") == 0) {
         rc = mail_rules_revert_step(s, refusal, size);
-    } else if (strcmp(s->op, "ruleapply") == 0) {
-        Config *cfg = s->account[0] ? config_load_account(s->account) : NULL;
-        if (!cfg) {
-            snprintf(refusal, size, "the account '%s' of step %lu is not configured",
-                     s->account, id);
-        } else {
-            local_store_init(cfg->host, cfg->user);
-            rc = email_service_rules_revert_step(cfg, s, refusal, size);
-            config_free(cfg);
-        }
     } else if (strcmp(s->op, "account") == 0 || strcmp(s->op, "setting") == 0) {
         rc = config_revert_step(s, refusal, size);
     } else {
-        Config *cfg = s->account[0] ? config_load_account(s->account) : NULL;
-        if (!cfg) {
-            snprintf(refusal, size, "the account '%s' of step %lu is not configured",
-                     s->account, id);
-        } else {
-            local_store_init(cfg->host, cfg->user);
-            if (strcmp(s->op, "flag") == 0)
-                rc = revert_flag(cfg, s, refusal, size);
-            else if (strcmp(s->op, "junk") == 0)
-                rc = revert_junk(cfg, &h, s, refusal, size);
-            else if (strcmp(s->op, "folder") == 0)
-                rc = revert_folder(cfg, &h, s, refusal, size);
-            else if (strcmp(s->thing, "folder") == 0)
-                rc = revert_imap_move(cfg, s, refusal, size);
-            else
-                rc = revert_gmail(cfg, s, refusal, size);
-            config_free(cfg);
-        }
+        const RevertCall call = { backend, &h, refusal, size };
+        rc = revert_on_account(&call, s);
     }
+    local_store_use(caller_store);
+    local_store_close(caller_store);
     op_history_revert_end();
 out:
     op_history_free(&h);

@@ -140,19 +140,14 @@ static char *body_mock_finish(BodyMock *m) {
 }
 
 static GmailClient *client_at(int port, Config *cfg) {
-    char base[128];
+    static char base[128];   /* the client borrows the account */
     snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "test_access_token_12345", 1);
-    setenv("GMAIL_API_BASE_URL", base, 1);
     memset(cfg, 0, sizeof(*cfg));
     cfg->gmail_mode = 1;
     cfg->gmail_refresh_token = "fake_refresh_token";
+    cfg->gmail_test_token = "test_access_token_12345";
+    cfg->gmail_api_base = base;
     return gmail_connect(cfg);
-}
-
-static void restore_env(void) {
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
 }
 
 /* ── The proofs ──────────────────────────────────────────────────── */
@@ -178,7 +173,6 @@ static void test_modify_long_label(void) {
     ASSERT(got && strcmp(got, expect) == 0, "long label: the body holds the whole label, well formed");
     free(got);
     gmail_disconnect(c);
-    restore_env();
 }
 
 /* Many long labels on both sides: the body grows with the real lengths. */
@@ -241,7 +235,6 @@ static void test_create_label_escaped(void) {
     free(got);
     free(id);
     gmail_disconnect(c);
-    restore_env();
 }
 
 /* A refusal with fields of the maximum length to a long endpoint: the error
@@ -272,7 +265,6 @@ static void test_error_text_bounded(void) {
     ASSERT(e && strncmp(e, "Gmail DELETE /labels/LLL", 24) == 0, "error text: names the call");
     ASSERT(e && strstr(e, "HTTP 404 SSSS") != NULL, "error text: holds the server status");
     gmail_disconnect(c);
-    restore_env();
 }
 
 void test_security_gmail_request_bounds(void) {

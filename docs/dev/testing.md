@@ -177,7 +177,7 @@ Each source module has a corresponding test file:
 | `test_input_line.c` | `libemail/src/core/input_line.c` |
 | `test_path_complete.c` | `libemail/src/core/path_complete.c` |
 | `test_platform.c` | `libemail/src/platform/` |
-| `test_sync_ports.c` | the sync lock verdict, the crontab text edits, the clock source and the process port (EMAIL-340); the limits of `run()`: a silent program killed after its idle limit, a chatty one at its ceiling, a finished one not waited for past its grace (EMAIL-343).  Tests of the mail service give it a fake `PlatformProcessPort` (`email_service_set_process_port`) and a fake `ClockSource` (`clock_set_source`) instead of real processes and time |
+| `test_sync_ports.c` | the sync lock verdict, the crontab text edits, the clock source and the process port (EMAIL-340); the limits of `run()`: a silent program killed after its idle limit, a chatty one at its ceiling, a finished one not waited for past its grace (EMAIL-343).  Tests of the mail service pass a fake `PlatformProcessPort` to the call under test (`EmailListOpts.proc`, the `proc` argument of the cron calls; EMAIL-347: no setter) and a fake `ClockSource` (`clock_set_source`) instead of real processes and time |
 | `test_local_queue.c` | the queues of `local_queue.c` and the manifest on a full disk: the file is a link to `/dev/full`, every write gives -1 with the cause, and a rewrite keeps the old content (EMAIL-343) |
 | `test_server_push.c` | `server_push.c` and `sync_flags.c`: what stays queued after a push, the flags a refused query leaves to the cache, the noted refusal and the Gmail queue of a failed background push (EMAIL-343) |
 | `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
@@ -235,17 +235,24 @@ otherwise test a different code path depending on the checkout.  That is how
 flow, open the loopback listener and sit out its own 300-second accept timeout
 — while still returning `-1`, so it passed for the wrong reason.
 
-`gmail_auth.c` therefore recognises three environment hooks:
+The endpoints and test switches are therefore fields of the account, not
+environment reads in the library (EMAIL-347): `Config` inside the library,
+`emc_endpoints` at its interface (`emc_open_ex()`, `emc_gmail_authorize_ex()`):
 
-| Variable | Effect |
-|---|---|
-| `GMAIL_TEST_NO_CLIENT_ID` | `get_client_id()`/`get_client_secret()` behave as in a build with no compiled-in credentials |
-| `GMAIL_TEST_TOKEN` | `gmail_auth_refresh()` returns this value instead of contacting Google |
-| `GMAIL_TEST_TOKEN_URL` | the token endpoint, so a local mock server can answer |
+| `Config` field (`emc_endpoints`) | Environment variable of the programs | Effect |
+|---|---|---|
+| `gmail_no_builtin_credentials` | `GMAIL_TEST_NO_CLIENT_ID` | `get_client_id()`/`get_client_secret()` behave as in a build with no compiled-in credentials |
+| `gmail_test_token` | `GMAIL_TEST_TOKEN` | `gmail_auth_refresh()` returns this value instead of contacting Google |
+| `gmail_token_url` | `GMAIL_TEST_TOKEN_URL` | the token endpoint, so a local mock server can answer |
+| `gmail_oauth_state` | `GMAIL_TEST_OAUTH_STATE` | a fixed OAuth2 state instead of a random one |
+| `gmail_api_base` | `GMAIL_API_BASE_URL` | the Gmail REST base URL (the mock server) |
 
-Set a hook with `setenv()` immediately before the call and `unsetenv()` it
-immediately after: they are global state, and a leaked hook changes the
-meaning of every later test in the same process.
+The library reads no environment.  The programs read the variables in one
+place, `platform/posix/endpoints.c`, and `mail_account.h` hands them to the
+library, a field the `Config` sets winning.  A unit test sets the field of the
+account it builds; only a test that drives a whole program (`test_main_cli.c`,
+`test_main_tui_mail.h`) sets the variable, and takes it back before its
+verdict, because a failed `ASSERT` returns.
 
 A test that waits for a network peer must also assert *how long* the answer
 took when the point of the branch is that it answers without waiting.  A
@@ -497,8 +504,9 @@ there is no Gmail to run in a container and no test may use a public service
 `mock-gmail-server`, and that is all it is: "tested against a mock", not
 "tested against a real server".  The environment variables `GMAIL_TEST_NO_CLIENT_ID`,
 `GMAIL_TEST_TOKEN_URL`, `GMAIL_TEST_TOKEN` and `GMAIL_API_BASE_URL` are test
-hooks that ship in the product so the functional and PTY suites can point it at
-the mock; this test does not use them.
+hooks of the programs (read in `platform/posix/endpoints.c`) that ship in the
+product so the functional and PTY suites can point it at the mock; this test
+does not use them.
 
 ## PTY-based TUI Tests (`libs/libptytest`, submodule)
 

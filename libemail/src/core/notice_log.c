@@ -3,6 +3,7 @@
 /* Created: 2026-11-30 */
 /* The log of email-tui: the notices that the header does not show (EMAIL-325). */
 #include "platform/clock.h"
+#include "platform/endpoints.h"
 #include "notice_log.h"
 #include "status_line.h"
 #include "tui_frame.h"
@@ -57,9 +58,10 @@ void notice_log_add(NoticeLevel level, const char *text) {
     if (level == NOTICE_WARNING) g_new_warnings++;
     if (level == NOTICE_ERROR) g_errors++;
     /* The log on a file, when asked for (for scripts and the tests). */
-    const char *path = getenv("EMAIL_TUI_NOTICE_LOG");
-    if (path && *path) {
-        FILE *f = fopen(path, "a");
+    PlatformEndpoints env;
+    platform_endpoints(&env);
+    if (env.notice_log) {
+        FILE *f = fopen(env.notice_log, "a");
         if (f) {
             fprintf(f, "%s\t%s\n", notice_level_name(level), e->text);
             fclose(f);

@@ -11,6 +11,7 @@
 #include "config.h"
 #include "op_history.h"
 #include "mail_rules.h"
+#include "history_service.h"
 
 /**
  * @file email_service.h
@@ -50,6 +51,9 @@ typedef struct {
     char        action_uid[17];  /**< Output: UID for reply/fwd/reply-all */
     char        action_folder[512]; /**< Output: physical folder for action_uid */
     int         cursor_out;     /**< Output (pager): cursor message, 1-based */
+    /** The processes the list starts (background pushes and sync, EMAIL-347);
+     *  NULL: the real ones (platform_process_port()), a test gives a fake. */
+    const PlatformProcessPort *proc;
 } EmailListOpts;
 
 /**
@@ -329,8 +333,11 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
  */
 int email_service_rules_revert(FILE *out, const char *only_account);
 
-/** @brief Like email_service_rules_revert(), the refusals go to @p err (the TUI shows them). */
-int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account);
+/** @brief Like email_service_rules_revert(), the refusals go to @p err (the TUI shows them);
+ *         a move that already ran is moved back through @p backend (NULL: the
+ *         real server calls; a test passes a fake, EMAIL-347). */
+int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account,
+                                  const HistoryBackend *backend);
 
 /* ── The rules overview, preview and test (EMAIL-312) ────────────────── */
 
@@ -394,7 +401,7 @@ char **email_service_rules_known_labels(const char *account, int *count);
  * @brief Reverts one "ruleapply" history step.  Used by history_revert().
  * @return 0, or -1 with the reason in @p refusal.
  */
-int email_service_rules_revert_step(const Config *cfg, const OpStep *s,
+int email_service_rules_revert_step(const RevertEnv *env, const OpStep *s,
                                     char *refusal, size_t size);
 
 /**
@@ -409,6 +416,10 @@ int email_service_rules_revert_step(const Config *cfg, const OpStep *s,
  */
 int email_service_rebuild_contacts(const char *only_account);
 
+/** @brief The path of email-sync beside the running binary; heap string,
+ *         NULL when the running binary cannot be found (or out of memory). */
+char *email_service_sync_bin(void);
+
 /**
  * @brief Installs a user crontab entry to run 'email-cli sync' periodically.
  *
@@ -417,24 +428,27 @@ int email_service_rebuild_contacts(const char *only_account);
  *
  * @param cfg  Connection configuration.  cfg->sync_interval must be > 0;
  *             the caller is responsible for setting a default before calling.
+ * @param proc The processes it runs (crontab); NULL: the real ones.
  * @return 0 on success or already-exists, -1 on error.
  */
-int email_service_cron_setup(const Config *cfg);
+int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc);
 
 /**
  * @brief Removes the 'email-cli sync' crontab entry added by cron_setup.
  *
+ * @param proc The processes it runs (crontab); NULL: the real ones.
  * @return 0 on success or not-found, -1 on error.
  */
-int email_service_cron_remove(void);
+int email_service_cron_remove(const PlatformProcessPort *proc);
 
 /**
  * @brief Prints the current status of the 'email-cli sync' crontab entry.
  *
  * Shows whether an entry exists and what it looks like.
+ * @param proc The processes it runs (crontab); NULL: the real ones.
  * @return 0 always.
  */
-int email_service_cron_status(void);
+int email_service_cron_status(const PlatformProcessPort *proc);
 
 /**
  * @brief Try the account's credential against its server and say what happened.
@@ -703,11 +717,5 @@ int email_service_save_attachment(const Config *cfg, const char *uid,
  * @param n      Number of rows.
  */
 void email_service_help_popup(const char *view, const char *title, const char *rows[][2], int n);
-
-/**
- * @brief Replaces the processes the service starts (background pushes, the
- *        background sync, crontab); NULL gives the real ones back.
- */
-void email_service_set_process_port(const PlatformProcessPort *port);
 
 #endif /* EMAIL_SERVICE_H */

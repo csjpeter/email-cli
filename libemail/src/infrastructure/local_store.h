@@ -60,6 +60,39 @@ const char *local_store_last_error(void);
 /** @brief Returns the account name (email address or hostname) set by local_store_init. */
 const char *local_store_account_name(void);
 
+/**
+ * @brief The local store of one account (EMAIL-347): its directory and its
+ *        name, opaque.  The store functions below still act on the store
+ *        the process selected (local_store_init(), local_store_use()); a
+ *        caller that works on another account for a while opens that one,
+ *        selects it, and selects the one it found back, so that the switch
+ *        is never hidden from its caller.
+ */
+typedef struct LocalStore LocalStore;
+
+/**
+ * @brief Opens the store of the account (@p host_url, @p username, as
+ *        local_store_init() names it) and makes its directory.
+ * @param err      Receives the cause on a failure; may be NULL.
+ * @param err_len  Size of @p err.
+ * @return the store (release with local_store_close()), or NULL.
+ */
+LocalStore *local_store_open(const char *host_url, const char *username,
+                             char *err, size_t err_len);
+
+/** @brief A copy of the store the process has selected now (NULL when none
+ *         is selected, or out of memory); release with local_store_close(). */
+LocalStore *local_store_current(void);
+
+/** @brief Selects @p st for the store functions; NULL selects none. */
+void local_store_use(const LocalStore *st);
+
+/** @brief Releases @p st; NULL is allowed. */
+void local_store_close(LocalStore *st);
+
+/** @brief The directory of @p st ("" for NULL). */
+const char *local_store_dir(const LocalStore *st);
+
 /* ── Message store ───────────────────────────────────────────────────── */
 
 /** @brief Checks whether a locally stored message exists. */

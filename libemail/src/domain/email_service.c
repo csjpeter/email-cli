@@ -4,6 +4,7 @@
 /* The mail service: listing, reading, syncing and applying rules through the mail client. */
 #include "email_service.h"
 #include "cli_table.h"
+#include "sort_ctx.h"
 #include "config_store.h"
 #include "history_service.h"
 #include "history_view.h"
@@ -235,21 +236,56 @@ static void warn_charset(const MimeTextInfo *info, const char *uid);
 static void show_label_picker(const Config *cfg, emc_client *mc, const char *uid,
                                char *feedback_out, int feedback_cap);
 static int is_system_or_special_label(const char *name);
-static int flag_push_background(const Config *cfg, const char *uid,
-                                const char *flag_name, int add_flag,
-                                char *err, size_t errsize);
-static int junk_push_background(const Config *cfg, const char *uid, int mark_junk,
-                                char *err, size_t errsize);
+/* One state change to send to the server from a background process. */
+typedef struct {
+    const Config *cfg;
+    const char   *uid;
+    const char   *flag_name;   /* NULL: the junk mark */
+    int           on;
+} PushRequest;
 
-/* The processes the service starts; NULL: the real ones (EMAIL-340). */
-static const PlatformProcessPort *g_process_port;
+static int push_background(const PlatformProcessPort *proc, const PushRequest *q,
+                           char *err, size_t errsize);
 
-void email_service_set_process_port(const PlatformProcessPort *port) {
-    g_process_port = port;
+/* The processes the service starts (EMAIL-340): the port the caller passed
+ * (a test's fake), NULL meaning the real ones.  No global (EMAIL-347). */
+static const PlatformProcessPort *proc_or_platform(const PlatformProcessPort *proc) {
+    return proc ? proc : platform_process_port();
 }
 
-static const PlatformProcessPort *process_port(void) {
-    return g_process_port ? g_process_port : platform_process_port();
+/* Opens the local store of @p cfg's account for what follows (EMAIL-347:
+ * checked at every call): 0, or -1 with the cause on stderr. */
+static int store_open(const Config *cfg) {
+    if (local_store_init(cfg->host, cfg->user) == 0) return 0;
+    fprintf(stderr, "Error: cannot open the local store of %s: %s\n",
+            cfg->user && cfg->user[0] ? cfg->user : (cfg->host ? cfg->host : "?"),
+            local_store_last_error());
+    return -1;
+}
+
+/* The folder a command acts on (@p folder, else the account's, else INBOX),
+ * with the account's store opened; NULL (reported) when it cannot be. */
+static const char *store_folder(const Config *cfg, const char *folder) {
+    if (store_open(cfg) != 0) return NULL;
+    if (folder) return folder;
+    return cfg->folder ? cfg->folder : "INBOX";
+}
+
+/* The configuration of @p account with its store opened; NULL when the
+ * account is not configured or its store cannot be opened (reported). */
+static Config *account_with_store(const char *account) {
+    Config *cfg = config_load_account(account);
+    if (cfg && store_open(cfg) != 0) {
+        config_free(cfg);
+        return NULL;
+    }
+    return cfg;
+}
+
+/* The start of a browser: no "go up" yet, the account's store opened. */
+static int browser_begin(const Config *cfg, int *go_up) {
+    if (go_up) *go_up = 0;
+    return store_open(cfg);
 }
 
 /**
@@ -1000,14 +1036,19 @@ static int gmail_delete_now(const Config *cfg, emc_client *mc, const char *uid) 
     return rc;
 }
 
-/** Set by the reader when it was left with Esc (not q or Backspace); read by
- *  email_service_show_embedded() for the exit code of the embedding command. */
-static int g_reader_left_by_esc = 0;
+/** The reader's state across a call (EMAIL-347): the flags of the message,
+ *  in and out, and whether it was left with Esc (not q or Backspace), for the
+ *  exit code of email_service_show_embedded()'s embedding command. */
+typedef struct {
+    int flags;
+    int left_by_esc;
+    const PlatformProcessPort *proc;   /* the processes it starts; NULL: the real ones */
+} ReaderState;
 
 static int show_uid_interactive(const Config *cfg, emc_client *mc,
                                 const char *folder,
                                 const char *uid, int page_size,
-                                int initial_flags, int *flags_out) {
+                                ReaderState *state) {
     char *raw = NULL;
     /* For Gmail (and virtual flag views) the .eml is stored under the empty
      * folder regardless of which label manifest the entry came from. */
@@ -1062,7 +1103,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
      * For Gmail: .hdr contains a flags field — use it if available.
      * For IMAP:  .hdr contains raw RFC 2822 headers without flags — use
      *            the caller-supplied initial_flags instead. */
-    int reader_flags = initial_flags;
+    int reader_flags = state->flags;
     if (cfg->gmail_mode) {
         char *hdr = local_hdr_load("", uid);
         if (hdr) {
@@ -1247,7 +1288,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
         switch (key) {
         case TERM_KEY_BACK:
         case TERM_KEY_ESC:
-            g_reader_left_by_esc = (key == TERM_KEY_ESC);
+            state->left_by_esc = (key == TERM_KEY_ESC);
             result = 0;          /* back to list (Esc, q and Backspace alike) */
             goto show_int_done;
         case TERM_KEY_QUIT:
@@ -1532,8 +1573,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                         label_idx_add(lbl, uid);
                         local_hdr_update_labels("", uid, &lbl, 1, NULL, 0);
                     }
-                    flag_push_background(cfg, uid, "\\Flagged", add_flag,
-                                         push_err, sizeof(push_err));
+                    push_background(state->proc, &(PushRequest){ cfg, uid, "\\Flagged", add_flag },
+                                    push_err, sizeof(push_err));
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
@@ -1563,8 +1604,8 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                         label_idx_add(lbl, uid);
                         local_hdr_update_labels("", uid, &lbl, 1, NULL, 0);
                     }
-                    flag_push_background(cfg, uid, "\\Seen", add_flag,
-                                         push_err, sizeof(push_err));
+                    push_background(state->proc, &(PushRequest){ cfg, uid, "\\Seen", add_flag },
+                                    push_err, sizeof(push_err));
                     free(show_labels);
                     show_labels = local_hdr_get_labels("", uid);
                 } else if (mc) {
@@ -1597,7 +1638,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 reader_flags ^= MSG_FLAG_JUNK;
                 char push_err[256] = "";
                 if (is_gmail)
-                    junk_push_background(cfg, uid, want, push_err, sizeof(push_err));
+                    push_background(state->proc, &(PushRequest){ cfg, uid, NULL, want }, push_err, sizeof(push_err));
                 else if (mc) snprintf(push_err, sizeof(push_err), "%.255s", server_junk_push(mc,
                          folder, want, &(ServerChange){ "the junk mark", uid, 1, "" }));
                 history_note_junk(cfg, uid, want != 0);
@@ -1730,7 +1771,7 @@ show_int_done:
     mime_free_attachments(atts, att_count);
     free(show_path); free(show_dmarc); free(show_to); free(show_cc); free(show_bcc);
     free(body); free(body_wrapped); free(raw_safe); free(from); free(subject); free(date); free(show_labels); free(raw);
-    if (flags_out) *flags_out = reader_flags;
+    state->flags = reader_flags;
     return result;
 }
 
@@ -1769,7 +1810,7 @@ void email_service_print_json_string(const char *s) { print_json_string(s); }
  * The '-' menu of a list with no rows: only a sync can be started, after a
  * confirmation that names the account and the folder (EMAIL-175).
  */
-static int sync_start_background(char *err, size_t errsize);
+static int sync_start_background(const PlatformProcessPort *proc, char *err, size_t errsize);
 
 /**
  * The key-table view of a message list: the IMAP list, or one of the Gmail
@@ -1785,14 +1826,15 @@ static const char *list_view_for(const Config *cfg, const char *folder) {
     return EKV_LIST_GMAIL;
 }
 
-static void sync_menu(const Config *cfg, const char *folder, const char *folder_display) {
+static void sync_menu(const Config *cfg, const char *folder, const char *folder_display,
+                      const PlatformProcessPort *proc) {
     char t[400];
     const char *tt[EA_COUNT] = { NULL };
     snprintf(t, sizeof(t), "%s (%s)", folder_display ? folder_display : "?",
              cfg->user ? cfg->user : "?");
     tt[EA_SYNC] = t;
     if (ekeys_menu(list_view_for(cfg, folder), tt) == EA_SYNC)
-        sync_start_background(NULL, 0);     /* a failure is in the notice log */
+        sync_start_background(proc, NULL, 0);     /* a failure is in the notice log */
 }
 
 static int list_filters_off(const EmailListOpts *o) {
@@ -1855,12 +1897,23 @@ static time_t parse_manifest_date(const char *d) {
 /* Build path to email-sync binary (same directory as the running binary). */
 static void get_sync_bin_path(char *buf, size_t size) {
     snprintf(buf, size, "email-sync"); /* fallback: PATH lookup */
-    char self[1024] = {0};
-    if (platform_executable_path(self, sizeof(self)) == 0) {
+    RAII_STRING char *self = calloc(1, 1024);
+    if (self && platform_executable_path(self, 1024) == 0) {
         char *slash = strrchr(self, '/');
         if (slash)
             snprintf(buf, size, "%.*s/email-sync", (int)(slash - self), self);
     }
+}
+
+char *email_service_sync_bin(void) {
+    char *buf = malloc(1024);
+    /* the running binary must be found: a PATH lookup is no cron entry */
+    if (!buf || platform_executable_path(buf, 1024) != 0) {
+        free(buf);
+        return NULL;
+    }
+    get_sync_bin_path(buf, 1024);
+    return buf;
 }
 
 /* The background sync: running, and ended since the last refresh.  Both are
@@ -1872,14 +1925,6 @@ static void bg_sync_finished(void) {
     bg_sync_running = 0;
     bg_sync_done = 1;
 }
-
-/* One state change to send to the server from a background process. */
-typedef struct {
-    const Config *cfg;
-    const char   *uid;
-    const char   *flag_name;   /* NULL: the junk mark */
-    int           on;
-} PushRequest;
 
 /* A refused change is noted (the notice log) and, for Gmail, queued as label
  * changes for the sync, which retries it (EMAIL-343). */
@@ -1896,27 +1941,20 @@ static void push_work(void *arg) {
 }
 
 /**
- * Pushes a single flag change to the mail server in the background.  A
- * refusal is noted and queued (push_work()), so the sync retries it.
+ * Pushes a single flag change, or the junk mark, to the mail server in a
+ * background process of @p proc.  A refusal is noted and queued
+ * (push_work()), so the sync retries it.
  * @return 0, or -1 with the cause in @p err.
  */
-static int flag_push_background(const Config *cfg, const char *uid,
-                                const char *flag_name, int add_flag,
-                                char *err, size_t errsize) {
-    PushRequest q = { cfg, uid, flag_name, add_flag };
-    if (process_port()->spawn_work(push_work, &q) == 0) return 0;
-    snprintf(err, errsize, "Cannot send %s of %s now: no background process (%s); "
-             "the next sync sends it", flag_name, uid, strerror(errno));
-    return -1;
-}
-
-/** As flag_push_background() for the junk mark. */
-static int junk_push_background(const Config *cfg, const char *uid, int mark_junk,
-                                char *err, size_t errsize) {
-    PushRequest q = { cfg, uid, NULL, mark_junk };
-    if (process_port()->spawn_work(push_work, &q) == 0) return 0;
-    snprintf(err, errsize, "Cannot send the junk mark of %s: no background process (%s); "
-             "mark it again", uid, strerror(errno));
+static int push_background(const PlatformProcessPort *proc, const PushRequest *q,
+                           char *err, size_t errsize) {
+    if (proc_or_platform(proc)->spawn_work(push_work, (void *)q) == 0) return 0;
+    if (q->flag_name)
+        snprintf(err, errsize, "Cannot send %s of %s now: no background process (%s); "
+                 "the next sync sends it", q->flag_name, q->uid, strerror(errno));
+    else
+        snprintf(err, errsize, "Cannot send the junk mark of %s: no background process (%s); "
+                 "mark it again", q->uid, strerror(errno));
     return -1;
 }
 
@@ -1925,13 +1963,13 @@ static int junk_push_background(const Config *cfg, const char *uid, int mark_jun
  * @return 1 started, 0 a sync is already running, -1 with the cause in
  *         @p err (which is also recorded in the notice log).
  */
-static int sync_start_background(char *err, size_t errsize) {
+static int sync_start_background(const PlatformProcessPort *proc, char *err, size_t errsize) {
     if (sync_lock_holder()) return 0;
     char sync_bin[1024];
     get_sync_bin_path(sync_bin, sizeof(sync_bin));
     char *args[] = { sync_bin, NULL };
     bg_sync_running = 1;
-    if (process_port()->spawn_program(args, bg_sync_finished) == 0) return 1;
+    if (proc_or_platform(proc)->spawn_program(args, bg_sync_finished) == 0) return 1;
     int failure = errno;
     bg_sync_running = 0;
     char text[256];
@@ -1977,16 +2015,22 @@ static int cmp_str(const void *a, const void *b) {
  * that a folder is followed by its whole subtree (pre-order) whatever the
  * names around it are: "A", "A.b", "A-x" and not "A", "A-x", "A.b".  The tree
  * widget needs this order (EMAIL-200). */
-static char g_fb_sep = '.';
-static int cmp_folder(const void *a, const void *b) {
+static int cmp_folder(const void *a, const void *b, void *ctx) {
+    const unsigned char sep = (unsigned char)*(const char *)ctx;
     const unsigned char *x = *(const unsigned char *const *)a;
     const unsigned char *y = *(const unsigned char *const *)b;
     for (;; x++, y++) {
-        unsigned cx = *x == (unsigned char)g_fb_sep ? 1u : *x;
-        unsigned cy = *y == (unsigned char)g_fb_sep ? 1u : *y;
+        unsigned cx = *x == sep ? 1u : *x;
+        unsigned cy = *y == sep ? 1u : *y;
         if (cx != cy) return (int)cx - (int)cy;
         if (cx == 0) return 0;
     }
+}
+
+/* Sorts folder names in the tree order of separator @p sep. */
+static void sort_folders(char **names, int count, char sep) {
+    const SortCmp cmp = { cmp_folder, &sep };
+    if (count > 1) sort_ctx(names, (size_t)count, sizeof(char *), &cmp);
 }
 
 /* The rows of the folder tree for tui_tree: one per folder, in the sorted
@@ -2496,11 +2540,20 @@ static int is_virtual_folder_name(const char *f) {
  * back, ctrl-c quits, '-' opens the sync menu, '?' the help, c composes, U
  * lists again and l opens the rules editor.
  *
- * @param note  Appended to the title bar (the no-cache advice), or NULL.
+ * @param v  The folder, its display name, the note appended to the title bar
+ *           (the no-cache advice, or NULL) and the processes the sync menu
+ *           starts (NULL: the real ones).
  * @return 1 back, 0 quit, 2 compose, 4 refresh, 7 rules editor.
  */
-static int list_empty_screen(const Config *cfg, const char *folder,
-                             const char *folder_display, const char *note) {
+typedef struct {
+    const char *folder;
+    const char *folder_display;
+    const char *note;
+    const PlatformProcessPort *proc;
+} EmptyListView;
+
+static int list_empty_screen(const Config *cfg, const EmptyListView *v) {
+    const char *folder = v->folder, *folder_display = v->folder_display, *note = v->note;
     RAII_TERM_RAW TermRawState *tui_raw = terminal_raw_enter();
     int in_trash = cfg->gmail_mode && strcmp(folder, "_trash") == 0;
     for (;;) {
@@ -2542,7 +2595,7 @@ static int list_empty_screen(const Config *cfg, const char *folder,
         if (key != TERM_KEY_IGNORE) continue;
         int ch = terminal_last_printable();
         if (ch == 'c') return 2; /* compose */
-        if (ch == '-') sync_menu(cfg, folder, folder_display);
+        if (ch == '-') sync_menu(cfg, folder, folder_display, v->proc);
         if (ch == '?')
             ekeys_help(list_view_for(cfg, folder),
                        cfg->gmail_mode ? "Message list shortcuts (Gmail)"
@@ -2574,8 +2627,8 @@ static int list_empty_cache_view(const Config *cfg, const EmailListOpts *opts,
         }
         return 0;
     }
-    return list_empty_screen(cfg, folder, folder_display,
-                             "  ⚠ No cached data — run 'email-sync'");
+    return list_empty_screen(cfg, &(EmptyListView){ folder, folder_display,
+                             "  ⚠ No cached data — run 'email-sync'", opts->proc });
 }
 
 /* ── Bulk actions on the marked messages of the TUI list (EMAIL-86) ─────
@@ -2597,6 +2650,7 @@ typedef struct {
     int          *pend_remove;      /* may be NULL */
     int          *pend_label;       /* may be NULL */
     int          *pend_restore;     /* may be NULL */
+    const PlatformProcessPort *proc; /* the background pushes; NULL: the real ones */
 } BulkCtx;
 
 static const char *bulk_folder(const BulkCtx *b, int ei) {
@@ -2653,8 +2707,8 @@ static int bulk_set_flag(BulkCtx *b, int ei, int bit, const char *flag_name,
             local_hdr_update_flags("", uid, e->flags);
         }
         char push_err[256];
-        rc = flag_push_background(b->cfg, uid, flag_name, add_flag,
-                                  push_err, sizeof(push_err));
+        rc = push_background(b->proc, &(PushRequest){ b->cfg, uid, flag_name, add_flag },
+                             push_err, sizeof(push_err));
         if (rc != 0) notice_log_add(NOTICE_ERROR, push_err);
     } else if (b->mc) {
         rc = emc_set_flag(b->mc, uid, flag_name, add_flag);
@@ -2796,7 +2850,8 @@ static int bulk_junk(BulkCtx *b, int ei, int want) {
     int rc = 0;
     if (b->is_gmail) {
         char push_err[256];
-        rc = junk_push_background(b->cfg, uid, want != 0, push_err, sizeof(push_err));
+        rc = push_background(b->proc, &(PushRequest){ b->cfg, uid, NULL, want != 0 },
+                             push_err, sizeof(push_err));
         if (rc != 0) notice_log_add(NOTICE_ERROR, push_err);
     } else if (b->mc)
         rc = want ? emc_mark_junk(b->mc, uid) : emc_mark_notjunk(b->mc, uid);
@@ -3253,19 +3308,23 @@ static void list_out_cell(void *ctx, int row, int col, char *buf, size_t n) {
     }
 }
 
-int email_service_list(const Config *cfg, EmailListOpts *opts) {
-    /* Always re-initialise the local store so the correct account's manifests
-     * and header cache are used, regardless of which account was active before. */
-    local_store_init(cfg->host, cfg->user);
+/* The start of a list: the account's store opened (the right account's
+ * manifests and header cache, whichever was selected before), and the
+ * --columns / --sort of the batch table resolved (a bad name is a usage
+ * error, found before any work; the TUI has no such options). */
+static int list_begin(const Config *cfg, const EmailListOpts *opts,
+                      CliColumns *out_sel, CliSort *out_sort) {
+    if (store_open(cfg) != 0) return -1;
+    cli_columns_all(LIST_OUT_NCOLS, out_sel);
+    out_sort->n = 0;
+    if (opts->pager) return 0;
+    return cli_out_resolve(list_out_cols, LIST_OUT_NCOLS, out_sel, out_sort);
+}
 
-    /* --columns / --sort of the batch table: a bad name is a usage error,
-     * found before any work.  The TUI has no such options. */
+int email_service_list(const Config *cfg, EmailListOpts *opts) {
     CliColumns out_sel;
     CliSort out_sort;
-    cli_columns_all(LIST_OUT_NCOLS, &out_sel);
-    out_sort.n = 0;
-    if (!opts->pager && cli_out_resolve(list_out_cols, LIST_OUT_NCOLS, &out_sel, &out_sort) != 0)
-        return -1;
+    if (list_begin(cfg, opts, &out_sel, &out_sort) != 0) return -1;
     const int out_spec = !opts->pager && cli_out_requested();
 
     const char *raw_folder = opts->folder ? opts->folder : cfg->folder;
@@ -3558,7 +3617,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
                 printf("No messages in %s.\n", folder_display);
                 return 0;
             }
-            return list_empty_screen(cfg, folder, folder_display, NULL);
+            return list_empty_screen(cfg, &(EmptyListView){ folder, folder_display, NULL, opts->proc });
         }
 
         /* Build tagged entry array */
@@ -3587,7 +3646,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
             printf("No messages in %s.\n", folder_display);
             return 0;
         }
-        return list_empty_screen(cfg, folder, folder_display, NULL);
+        return list_empty_screen(cfg, &(EmptyListView){ folder, folder_display, NULL, opts->proc });
     }
 
     /* Batch filters run before sorting and paging so that --limit/--offset and
@@ -4302,10 +4361,10 @@ read_key_again: ;
                 int ei_cur = (filter_active && fentries) ? fentries[cursor] : cursor;
                 const char *efolder = entries[ei_cur].folder[0] ? entries[ei_cur].folder : folder;
                 int prev_flags = entries[ei_cur].flags;
-                int new_flags  = prev_flags;
+                ReaderState rst = { prev_flags, 0, opts->proc };
                 int ret = show_uid_interactive(cfg, list_mc, efolder,
-                                               entries[ei_cur].uid, opts->limit,
-                                               prev_flags, &new_flags);
+                                               entries[ei_cur].uid, opts->limit, &rst);
+                int new_flags = rst.flags;
                 /* Propagate any flag changes made inside the reader */
                 if (new_flags != prev_flags) {
                     entries[ei_cur].flags = new_flags;
@@ -4449,7 +4508,7 @@ read_key_again: ;
                     targets[nt++] = (filter_active && fentries) ? fentries[cursor] : cursor;
                 BulkCtx bctx = { cfg, list_mc, manifest, entries, folder, is_gmail,
                                  is_virtual_flags, is_virtual_search,
-                                 pending_remove, pending_label, pending_restore };
+                                 pending_remove, pending_label, pending_restore, opts->proc };
                 int confirmed = deferred_now != EA_NONE;
                 if (ch == '-') {
                     char sync_t[400], del_t[600];
@@ -4471,7 +4530,7 @@ read_key_again: ;
                 }
                 if (act == EA_SYNC) {
                     /* the confirmation was the menu's */
-                    sync_start_background(feedback_msg, sizeof(feedback_msg));
+                    sync_start_background(opts->proc, feedback_msg, sizeof(feedback_msg));
                 } else if (act == EA_LABELS && targets && nt > 0) {
                     const char *uid = entries[targets[0]].uid;
                     /* Remember whether this message is currently in Archive or Trash
@@ -4640,7 +4699,6 @@ static void folder_cell(void *ctx, int row, int col, char *buf, size_t n) {
  * rows of the two ancestors (or, with no such row, by the component text); an
  * ancestor comes before its descendants. */
 typedef struct { const FolderRows *f; const CliSort *sort; } TreeSortCtx;
-static TreeSortCtx g_tsc;
 
 static int folder_row_of(const FolderRows *f, const char *path, size_t len) {
     for (int i = 0; i < f->count; i++)
@@ -4649,8 +4707,9 @@ static int folder_row_of(const FolderRows *f, const char *path, size_t len) {
     return -1;
 }
 
-static int tree_cmp(const void *pa, const void *pb) {
-    const FolderRows *f = g_tsc.f;
+static int tree_cmp(const void *pa, const void *pb, void *ctx) {
+    const TreeSortCtx *tsc = ctx;
+    const FolderRows *f = tsc->f;
     int a = *(const int *)pa, b = *(const int *)pb;
     const char *na = f->names[a], *nb = f->names[b];
     size_t i = 0;            /* start of the component being compared */
@@ -4667,7 +4726,7 @@ static int tree_cmp(const void *pa, const void *pb) {
         }
         int ra = folder_row_of(f, na, i + la), rb = folder_row_of(f, nb, i + lb);
         if (ra >= 0 && rb >= 0) {
-            int c = cli_row_compare(folder_cols, g_tsc.sort, folder_cell, (void *)f, ra, rb);
+            int c = cli_row_compare(folder_cols, tsc->sort, folder_cell, (void *)f, ra, rb);
             if (c) return c;
         }
         size_t m = la < lb ? la : lb;
@@ -4710,8 +4769,8 @@ int email_service_list_folders(const Config *cfg, int tree) {
         if (order && nf && (ns || !statuses)) {
             for (int i = 0; i < count; i++) order[i] = i;
             if (tree) {
-                g_tsc = (TreeSortCtx){ &plain, &srt };
-                qsort(order, (size_t)count, sizeof(int), tree_cmp);
+                const SortCmp cmp = { tree_cmp, &(TreeSortCtx){ &plain, &srt } };
+                sort_ctx(order, (size_t)count, sizeof(int), &cmp);
             } else {
                 cli_sort_rows(order, count, folder_cols, &srt, folder_cell, &plain);
             }
@@ -4813,8 +4872,7 @@ static const char *fb_row_name(int cursor, int tree_mode, char **folders, int co
 char *email_service_list_folders_interactive(const Config *cfg,
                                              const char *current_folder,
                                              int *go_up) {
-    local_store_init(cfg->host, cfg->user);
-    if (go_up) *go_up = 0;
+    if (browser_begin(cfg, go_up) != 0) return NULL;
     int count = 0;
     char sep = '.';
     int read_ok = 0;
@@ -4827,8 +4885,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
     }
     /* A list that was read and is empty opens the browser with the virtual
      * rows alone; the menu creates a folder (EMAIL-193). */
-    g_fb_sep = sep;
-    if (count > 0) qsort(folders, (size_t)count, sizeof(char *), cmp_folder);
+    sort_folders(folders, count, sep);
 
     FolderStatus *statuses = fetch_all_folder_statuses(cfg, folders, count);
 
@@ -5291,8 +5348,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
             if (go_up) *go_up = -1;
             return NULL;
         }
-        g_fb_sep = nsep;
-        if (ncount > 0) qsort(nfolders, (size_t)ncount, sizeof(char *), cmp_folder);
+        sort_folders(nfolders, ncount, nsep);
         tui_treerow *ntrows = fb_make_rows(nfolders, ncount, nsep);
         int *nvis = malloc((size_t)(ncount > 0 ? ncount : 1) * sizeof(int));
         if (!ntrows || !nvis || tui_tree_set_rows(&ftree, ntrows, ncount) != 0) {
@@ -5690,8 +5746,7 @@ static int label_create_prompt(const Config *cfg, int prompt_row,
 char *email_service_list_labels_interactive(const Config *cfg,
                                             const char *current_label,
                                             int *go_up) {
-    local_store_init(cfg->host, cfg->user);
-    if (go_up) *go_up = 0;
+    if (browser_begin(cfg, go_up) != 0) return NULL;
     if (current_label && strncmp(current_label, "__search__:", 11) == 0)
         current_label = g_lb_row;       /* back from a search: the row it started from */
     EmailAction lbl_defer = EA_NONE;   /* a menu action that prompts runs after a redraw */
@@ -6090,15 +6145,8 @@ labels_done:
     return selected;
 }
 
-/**
- * Sum unread and flagged counts across all locally-cached folders for one
- * account.  Temporarily switches g_account_base via local_store_init; the
- * caller must restore the correct account after iterating all accounts.
- */
-static void get_account_totals(const Config *cfg, int *unseen_out, int *flagged_out) {
-    *unseen_out = 0; *flagged_out = 0;
-    if (!cfg) return;
-    local_store_init(cfg->host, cfg->user);
+/* The counts of the store selected now (see get_account_totals()). */
+static void count_selected_store(const Config *cfg, int *unseen_out, int *flagged_out) {
     if (cfg->gmail_mode) {
         /* Gmail: count from local label index files */
         *unseen_out  = label_idx_count("UNREAD");
@@ -6117,6 +6165,25 @@ static void get_account_totals(const Config *cfg, int *unseen_out, int *flagged_
         free(flist[i]);
     }
     free(flist);
+}
+
+/**
+ * Sum unread and flagged counts across all locally-cached folders for one
+ * account.  The store of @p cfg is selected for the count and the one
+ * selected before is selected back (EMAIL-347: no switch hidden from the
+ * caller).  A store that cannot be opened counts 0.
+ */
+static void get_account_totals(const Config *cfg, int *unseen_out, int *flagged_out) {
+    *unseen_out = 0; *flagged_out = 0;
+    if (!cfg) return;
+    LocalStore *st = local_store_open(cfg->host, cfg->user, NULL, 0);
+    if (!st) return;
+    LocalStore *prev = local_store_current();
+    local_store_use(st);
+    count_selected_store(cfg, unseen_out, flagged_out);
+    local_store_use(prev);
+    local_store_close(prev);
+    local_store_close(st);
 }
 
 /** Print one account row; cursor=1 draws the selection arrow. */
@@ -6399,10 +6466,9 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                 snprintf(data_path, sizeof(data_path),
                          "%s/email-cli/accounts/%s", data_base, name);
 
-            if (config_delete_account(name) != 0) {
-                snprintf(flash_note, sizeof(flash_note),
-                         "  Could not remove account %.60s: %.300s", name,
-                         config_last_error()[0] ? config_last_error() : "unknown cause");
+            RAII_STRING char *why = NULL;
+            if (config_delete_account_why(name, &why) != 0) {
+                snprintf(flash_note, sizeof(flash_note), "  Could not remove account %.60s: %.300s", name, config_why(why));
                 flash_msg = flash_note;
                 status_line_notice_forget();   /* a new action: a new notice */
                 ACC_FREE();
@@ -6581,11 +6647,10 @@ int email_service_show_embedded(const Config *cfg, const char *folder,
         if (e) flags = e->flags;
         manifest_free(m);
     }
-    int new_flags = flags;
-    g_reader_left_by_esc = 0;
-    int ret = show_uid_interactive(cfg, NULL, f, uid, page_size, flags, &new_flags);
+    ReaderState rst = { flags, 0, NULL };   /* the platform's processes */
+    int ret = show_uid_interactive(cfg, NULL, f, uid, page_size, &rst);
     if (ret < 0) return -1;
-    if (esc_out) *esc_out = g_reader_left_by_esc;
+    if (esc_out) *esc_out = rst.left_by_esc;
     if (folder_out) *folder_out = strdup(f);
     return 0;
 }
@@ -7168,8 +7233,8 @@ int email_service_sync_all(const char *only_account, int force_reconcile) {
             continue;
         if (count > 1)
             printf("\n=== Syncing account: %s ===\n", accounts[i].name);
-        local_store_init(accounts[i].cfg->host, accounts[i].cfg->user);
-        if (sync_account(accounts[i].cfg, force_reconcile) < 0)
+        if (store_open(accounts[i].cfg) != 0 ||
+            sync_account(accounts[i].cfg, force_reconcile) < 0)
             errors++;
         synced++;
     }
@@ -7205,7 +7270,11 @@ int email_service_rebuild_indexes(const char *only_account) {
             continue;
         }
         printf("=== Rebuilding indexes: %s ===\n", accounts[i].name);
-        local_store_init(accounts[i].cfg->host, accounts[i].cfg->user);
+        if (store_open(accounts[i].cfg) != 0) {
+            errors++;
+            done++;
+            continue;
+        }
         {
             emc_account ra;
             mail_account_from_config(accounts[i].cfg, &ra);
@@ -7550,8 +7619,8 @@ static int rules_overtaken(const OpStep *s, const char *what, char *refusal, siz
     return -1;
 }
 
-int email_service_rules_revert_step(const Config *cfg, const OpStep *s,
-                                    char *refusal, size_t size) {
+int email_service_rules_revert_step(const RevertEnv *env, const OpStep *s, char *refusal, size_t size) {
+    const Config *cfg = env->cfg;
     RuleState was = {0}, now = {0};
     char *folder = NULL, *uid = NULL;
     int rc = -1;
@@ -7602,7 +7671,7 @@ int email_service_rules_revert_step(const Config *cfg, const OpStep *s,
                              "and the mail has no recorded Message-ID: not revertible",
                              s->object, now.move);
                     ok = 0;
-                } else if (history_move_back(cfg, now.mid, now.move, folder, refusal, size) != 0) {
+                } else if (history_move_back(env, now.mid, now.move, folder, refusal, size) != 0) {
                     ok = 0;
                 } else {
                     moved_back = 1;
@@ -7637,7 +7706,8 @@ out:
     return rc;
 }
 
-int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account) {
+int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account,
+                                  const HistoryBackend *backend) {
     OpHistory h = {0};
     if (op_history_load(NULL, NULL, &h) != 0) {
         fprintf(err, "The history could not be read.\n");
@@ -7660,13 +7730,13 @@ int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account
     char apply_id[128], account[512];
     snprintf(apply_id, sizeof(apply_id), "%s", last->ref);
     snprintf(account, sizeof(account), "%s", last->account);
-    Config *cfg = config_load_account(account);
+    Config *cfg = account_with_store(account);
     if (!cfg) {
-        fprintf(err, "The account '%s' of the last rules apply is not configured.\n", account);
+        fprintf(err, "The account '%s' of the last rules apply is not configured, "
+                "or its local store cannot be opened.\n", account);
         op_history_free(&h);
         return -1;
     }
-    local_store_init(cfg->host, cfg->user);
     int restored = 0, failed = 0;
     for (int i = h.count - 1; i >= 0; i--) {
         const OpStep *s = &h.steps[i];
@@ -7681,7 +7751,8 @@ int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account
             continue;
         }
         op_history_revert_begin(s->id);
-        int rc = email_service_rules_revert_step(cfg, s, refusal, sizeof(refusal));
+        const RevertEnv env = { cfg, backend };
+        int rc = email_service_rules_revert_step(&env, s, refusal, sizeof(refusal));
         op_history_revert_end();
         if (rc == 0) restored++;
         else {
@@ -7697,7 +7768,7 @@ int email_service_rules_revert_to(FILE *out, FILE *err, const char *only_account
 }
 
 int email_service_rules_revert(FILE *out, const char *only_account) {
-    return email_service_rules_revert_to(out, stderr, only_account);
+    return email_service_rules_revert_to(out, stderr, only_account, NULL);
 }
 
 /* ── apply_rules: print rule match lines ─────────────────────────────── */
@@ -7774,6 +7845,17 @@ static void print_rule_matches(FILE *out, const MailRules *rules,
     }
 }
 
+/* The rules of account @p a with its store opened, the faults of the rules
+ * file said on @p out (EMAIL-314); NULL with @p store_failed 1 when the store
+ * cannot be opened (reported). */
+static MailRules *account_rules(FILE *out, const AccountEntry *a, int *store_failed) {
+    *store_failed = store_open(a->cfg) != 0;
+    if (*store_failed) return NULL;
+    MailRules *rules = mail_rules_load(a->name);
+    mail_rules_report_errors(out, a->name, rules);
+    return rules;
+}
+
 int email_service_apply_rules_to(FILE *out, const char *only_account,
                                  int dry_run, int verbose) {
     const time_t rules_now = clock_now();   /* the age conditions of this run (EMAIL-338) */
@@ -7794,10 +7876,9 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
 
         fprintf(out, "=== %s rules: %s ===\n",
                dry_run ? "Dry-run" : "Applying", accounts[i].name);
-        local_store_init(accounts[i].cfg->host, accounts[i].cfg->user);
-
-        MailRules *rules = mail_rules_load(accounts[i].name);
-        mail_rules_report_errors(out, accounts[i].name, rules);   /* EMAIL-314 */
+        int store_failed = 0;
+        MailRules *rules = account_rules(out, &accounts[i], &store_failed);
+        errors += store_failed;
         if (!rules || rules->count == 0) {
             fprintf(out, "  No rules found for %s.\n", accounts[i].name);
             mail_rules_free(rules);
@@ -8096,9 +8177,8 @@ static int rule_uid_equal(const char *a, const char *b) {
 }
 
 int email_service_rules_scan(const char *account, RuleScanFn fn, void *ctx) {
-    Config *cfg = config_load_account(account);
+    Config *cfg = account_with_store(account);
     if (!cfg) return -1;
-    local_store_init(cfg->host, cfg->user);
     int seen = 0, stop = 0;
     if (cfg->gmail_mode) {
         char (*uids)[17] = NULL;
@@ -8400,16 +8480,16 @@ int email_service_rebuild_contacts(const char *only_account) {
         return -1;
     }
 
-    int done = 0;
+    int done = 0, errors = 0;
     for (int i = 0; i < count; i++) {
         if (only_account && only_account[0] &&
             strcmp(accounts[i].name, only_account) != 0)
             continue;
         printf("=== Rebuilding contacts: %s ===\n", accounts[i].name);
-        local_store_init(accounts[i].cfg->host, accounts[i].cfg->user);
+        done++;
+        if (store_open(accounts[i].cfg) != 0) { errors++; continue; }
         local_contacts_rebuild();
         printf("Contacts rebuilt for %s\n", accounts[i].name);
-        done++;
     }
     config_free_account_list(accounts, count);
 
@@ -8418,91 +8498,7 @@ int email_service_rebuild_contacts(const char *only_account) {
                 only_account ? only_account : "");
         return -1;
     }
-    return 0;
-}
-
-/* Says what crontab did, in its own words. */
-static void crontab_failed(const char *what, const PlatformRunResult *r) {
-    size_t n = strlen(r->err);
-    while (n > 0 && r->err[n - 1] == '\n') n--;
-    fprintf(stderr, "%s (exit %d): %.*s\n", what, r->status,
-            (int)(n > 1024 ? 1024 : n), n ? r->err : "no message");
-}
-
-/* The user's crontab, "" when there is none; NULL (reported) when it cannot
- * be read, so that nothing is ever written over an unread table. */
-static char *crontab_load(void) {
-    char *argv[] = { "crontab", "-l", NULL };
-    PlatformRunResult r;
-    if (process_port()->run(argv, NULL, NULL, &r) != 0) {
-        fprintf(stderr, "Cannot run 'crontab -l': %s\n", strerror(errno));
-        return NULL;
-    }
-    char *table = NULL;
-    if (r.status == 0)                          table = strdup(r.out);
-    else if (cron_read_means_empty(r.status, r.err)) table = strdup("");
-    else crontab_failed("Cannot read the crontab with 'crontab -l', nothing was changed", &r);
-    platform_run_result_free(&r);
-    return table;
-}
-
-/* Installs @p table as the user's crontab; -1 is reported. */
-static int crontab_store(const char *table) {
-    char *argv[] = { "crontab", "-", NULL };
-    PlatformRunResult r;
-    if (!table || process_port()->run(argv, table, NULL, &r) != 0) {
-        fprintf(stderr, "Failed to update crontab: %s\n", strerror(errno));
-        return -1;
-    }
-    int rc = r.status == 0 ? 0 : -1;
-    if (rc != 0) crontab_failed("crontab update failed", &r);
-    platform_run_result_free(&r);
-    return rc;
-}
-
-int email_service_cron_setup(const Config *cfg) {
-
-    /* email-sync stands beside the running binary */
-    char self_path[1024] = {0};
-    if (platform_executable_path(self_path, sizeof(self_path)) != 0) {
-        fprintf(stderr, "Cannot determine binary path.\n");
-        return -1;
-    }
-    char sync_bin[1024];
-    get_sync_bin_path(sync_bin, sizeof(sync_bin));
-
-    /* Build the cron line */
-    char cron_line[2048];
-    snprintf(cron_line, sizeof(cron_line),
-             "*/%d * * * * %s >> ~/.cache/email-cli/sync.log 2>&1",
-             cfg->sync_interval, sync_bin);
-
-    RAII_STRING char *table = crontab_load();
-    if (!table) return -1;
-    if (cron_has_sync_line(table)) {
-        printf("Cron job already installed. "
-               "Run 'email-sync cron remove' first to change the interval.\n");
-        return 0;
-    }
-    RAII_STRING char *changed = cron_add_line(table, cron_line);
-    if (crontab_store(changed) != 0) return -1;
-
-    printf("Cron job installed: %s\n", cron_line);
-    return 0;
-}
-
-int email_service_cron_remove(void) {
-    RAII_STRING char *table = crontab_load();
-    if (!table) return -1;
-    if (!cron_has_sync_line(table)) {
-        printf("No email-sync cron entry found.\n");
-        return 0;
-    }
-    RAII_STRING char *changed = cron_remove_sync_lines(table);
-    if (crontab_store(changed) != 0) return -1;
-
-    printf("Cron job removed.\n");
-    return 0;
+    return errors > 0 ? -1 : 0;
 }
 
 /* ── Credential check ────────────────────────────────────────────────── */
@@ -8527,29 +8523,6 @@ int email_service_check_credential(const Config *cfg) {
     }
 
     printf("Connected: %s accepted by %s.\n", who, where);
-    return 0;
-}
-
-int email_service_cron_status(void) {
-    char *table = crontab_load();
-    if (!table) return -1;
-    RAII_STRING char *lines = cron_sync_lines(table);
-    free(table);
-    if (!lines) {
-        fprintf(stderr, "Out of memory.\n");
-        return -1;
-    }
-    if (lines[0]) {
-        printf("Cron entry found:\n");
-        for (char *line = lines; *line; ) {
-            char *nl = strchr(line, '\n');
-            *nl = '\0';
-            printf("  %s\n", line);
-            line = nl + 1;
-        }
-    } else {
-        printf("No email-sync cron entry found.\n");
-    }
     return 0;
 }
 
@@ -8827,7 +8800,7 @@ int email_service_set_label(const Config *cfg, const char *uid,
         fprintf(stderr, "Error: Could not connect to server.\n");
         return -1;
     }
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) { emc_close(mc); return -1; }
     const int had_label = label_idx_contains(label, uid) > 0;
     int rc = emc_modify_label(mc, uid, label, add);
     emc_close(mc);
@@ -8956,7 +8929,7 @@ int email_service_create_label(const Config *cfg, const char *name) {
     emc_close(mc);
 
     if (rc == 0) {
-        local_store_init(cfg->host, cfg->user);
+        if (store_open(cfg) != 0) { free(new_id); return -1; }
         history_note_folder(cfg, name, new_id ? new_id : name, 1);
         printf("Label '%s' created (ID: %s).\n", name, new_id ? new_id : name);
     }
@@ -8978,7 +8951,7 @@ int email_service_delete_label(const Config *cfg, const char *label_id) {
     emc_close(mc);
 
     if (rc == 0) {
-        local_store_init(cfg->host, cfg->user);
+        if (store_open(cfg) != 0) return -1;
         history_note_folder(cfg, label_id, label_id, 0);
         printf("Label '%s' deleted.\n", label_id);
     }
@@ -8986,7 +8959,7 @@ int email_service_delete_label(const Config *cfg, const char *label_id) {
 }
 
 int email_service_mark_junk(const Config *cfg, const char *uid) {
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     emc_client *mc = make_mail(cfg);
     if (!mc) { fprintf(stderr, "Error: Could not connect.\n"); return -1; }
     int rc = emc_mark_junk(mc, uid);
@@ -8999,7 +8972,7 @@ int email_service_mark_junk(const Config *cfg, const char *uid) {
 }
 
 int email_service_mark_notjunk(const Config *cfg, const char *uid) {
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     emc_client *mc = make_mail(cfg);
     if (!mc) { fprintf(stderr, "Error: Could not connect.\n"); return -1; }
     int rc = emc_mark_notjunk(mc, uid);
@@ -9018,7 +8991,7 @@ int email_service_move(const Config *cfg, const char *uid,
         fprintf(stderr, "Error: the message is already in '%s'.\n", target);
         return -1;
     }
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     emc_client *mc = make_mail(cfg);
     if (!mc) { fprintf(stderr, "Error: Could not connect.\n"); return -1; }
 
@@ -9078,9 +9051,8 @@ int email_service_trash_is_permanent(const Config *cfg, const char *folder) {
 }
 
 int email_service_trash(const Config *cfg, const char *uid, const char *folder) {
-    const char *use_folder = folder ? folder
-                           : (cfg->folder ? cfg->folder : "INBOX");
-    local_store_init(cfg->host, cfg->user);
+    const char *use_folder = store_folder(cfg, folder);
+    if (!use_folder) return -1;
     emc_client *mc = make_mail(cfg);
     if (!mc) { fprintf(stderr, "Error: Could not connect.\n"); return -1; }
     char *hist_msgid = cfg->gmail_mode ? NULL : history_message_id(use_folder, uid);
@@ -9141,9 +9113,8 @@ int email_service_trash(const Config *cfg, const char *uid, const char *folder) 
 }
 
 int email_service_archive(const Config *cfg, const char *uid, const char *folder) {
-    const char *use_folder = folder ? folder
-                           : (cfg->folder ? cfg->folder : "INBOX");
-    local_store_init(cfg->host, cfg->user);
+    const char *use_folder = store_folder(cfg, folder);
+    if (!use_folder) return -1;
 
     if (!cfg->gmail_mode) {
         const char *arf = cfg->archive_folder ? cfg->archive_folder : "Archive";
@@ -9252,7 +9223,7 @@ static int change_folder(const Config *cfg, const char *name, int create, int qu
     }
     int rc = create ? emc_create_folder(mc, name) : emc_delete_folder(mc, name);
     if (rc == 0) {
-        local_store_init(cfg->host, cfg->user);
+        if (store_open(cfg) != 0) { emc_close(mc); return -1; }
         refresh_folder_cache(mc);
         history_note_folder(cfg, name, "", create);
     }
@@ -9357,9 +9328,8 @@ int email_service_forward(const Config *cfg, const char *uid,
         fprintf(stderr, "Error: forward requires a recipient (--to).\n");
         return -1;
     }
-    const char *use_folder = folder ? folder
-                           : (cfg->folder ? cfg->folder : "INBOX");
-    local_store_init(cfg->host, cfg->user);
+    const char *use_folder = store_folder(cfg, folder);
+    if (!use_folder) return -1;
 
     char *raw = NULL;
     if (local_msg_exists(use_folder, uid)) {
@@ -9414,13 +9384,13 @@ int email_service_forward(const Config *cfg, const char *uid,
 }
 
 int email_service_save_sent(const Config *cfg, const char *msg, size_t msg_len) {
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     const char *folder = cfg->sent_folder ? cfg->sent_folder : "Sent";
     return local_save_outgoing(folder, msg, msg_len);
 }
 
 int email_service_save_draft(const Config *cfg, const char *msg, size_t msg_len) {
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     return local_save_outgoing("Drafts", msg, msg_len);
 }
 
@@ -9516,7 +9486,7 @@ char *email_service_reply_all_cc(const char *raw, const char *own) {
 }
 
 int email_service_mark_answered(const Config *cfg, const char *folder, const char *uid) {
-    local_store_init(cfg->host, cfg->user);
+    if (store_open(cfg) != 0) return -1;
     Manifest *mf = manifest_load(folder);
     if (!mf) return -1;
     int rc = -1;
@@ -9532,9 +9502,8 @@ int email_service_mark_answered(const Config *cfg, const char *folder, const cha
 
 int email_service_reply(const Config *cfg, const char *uid, const char *folder,
                         int all, const char *body) {
-    const char *use_folder = folder ? folder
-                           : (cfg->folder ? cfg->folder : "INBOX");
-    local_store_init(cfg->host, cfg->user);
+    const char *use_folder = store_folder(cfg, folder);
+    if (!use_folder) return -1;
     char *raw = local_msg_exists(use_folder, uid)
                     ? local_msg_load(use_folder, uid)
                     : fetch_uid_content_in(cfg, use_folder, uid, 0);

@@ -10,6 +10,7 @@
 #include "email-client.h"
 #include "gmail_login.h"
 #include "op_history.h"
+#include "platform/endpoints.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,31 @@ static inline void mail_account_from_config(const Config *cfg, emc_account *a)
     a->gmail_client_secret = cfg->gmail_client_secret;
 }
 
+/** @brief @p field when it is set, else @p env. */
+static inline const char *mail_endpoint_pick(const char *field, const char *env)
+{
+    return (field && field[0]) ? field : env;
+}
+
+/**
+ * @brief Fill @p e with the endpoints of @p cfg (EMAIL-347): a field the
+ *        Config sets (a test does) wins; else what the environment says
+ *        (platform/endpoints.h, the functional tests' mock servers); else
+ *        NULL, the real service.  Borrowed strings.
+ */
+static inline void mail_endpoints_from_config(const Config *cfg, emc_endpoints *e)
+{
+    PlatformEndpoints env;
+    platform_endpoints(&env);
+    memset(e, 0, sizeof(*e));
+    e->gmail_api_base    = mail_endpoint_pick(cfg->gmail_api_base, env.gmail_api_base);
+    e->gmail_token_url   = mail_endpoint_pick(cfg->gmail_token_url, env.gmail_token_url);
+    e->gmail_test_token  = mail_endpoint_pick(cfg->gmail_test_token, env.gmail_test_token);
+    e->gmail_oauth_state = mail_endpoint_pick(cfg->gmail_oauth_state, env.gmail_oauth_state);
+    e->gmail_no_builtin_credentials =
+        cfg->gmail_no_builtin_credentials || env.gmail_no_builtin_credentials;
+}
+
 /**
  * @brief Open a client for @p cfg without connecting (for sending).
  * @return the handle, or NULL when the account is unusable.
@@ -51,10 +77,12 @@ static inline void mail_account_from_config(const Config *cfg, emc_account *a)
 static inline emc_client *mail_open(const Config *cfg)
 {
     emc_account a;
+    emc_endpoints e;
     emc_client *c = NULL;
     if (!cfg) return NULL;
     mail_account_from_config(cfg, &a);
-    return emc_open(&c, &a) == EMC_OK ? c : NULL;
+    mail_endpoints_from_config(cfg, &e);
+    return emc_open_ex(&c, &a, &e) == EMC_OK ? c : NULL;
 }
 
 /**

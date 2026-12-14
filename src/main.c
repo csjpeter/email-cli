@@ -1531,10 +1531,10 @@ int main(int argc, char *argv[]) {
                 /* No accounts: run setup wizard */
                 cfg = setup_wizard_run();
                 if (cfg) {
-                    if (config_save_to_store(cfg) != 0) {
-                        logger_error("Failed to save configuration: %s", config_last_error());
-                        fprintf(stderr, "Error: Failed to save configuration to disk: %s\n",
-                        config_last_error()[0] ? config_last_error() : "unknown cause");
+                    RAII_STRING char *why = NULL;
+                    if (config_save_account_why(cfg, &why) != 0) {
+                        logger_error("Failed to save configuration: %s", config_why(why));
+                        fprintf(stderr, "Error: Failed to save configuration to disk: %s\n", config_why(why));
                     } else {
                         printf("Configuration saved. Run 'email-cli sync' to download your mail.\n");
                         /* The wizard used to promise a connection check and
@@ -2213,7 +2213,7 @@ int main(int argc, char *argv[]) {
                     result = declined();
                 } else {
                     char refusal[512] = "";
-                    if (history_revert(id, refusal, sizeof(refusal)) == 0) {
+                    if (history_revert(NULL, id, refusal, sizeof(refusal)) == 0) {
                         printf("Step %lu reverted.\n", id);
                         result = 0;
                     } else {
@@ -2457,10 +2457,10 @@ int main(int argc, char *argv[]) {
             } else if (!confirm_irreversible(q)) {
                 result = declined();
             } else {
-                if (config_delete_account(account_name) != 0) {
+                RAII_STRING char *why = NULL;
+                if (config_delete_account_why(account_name, &why) != 0) {
                     fprintf(stderr, "Error: could not remove the account '%s': %s\n",
-                            account_name,
-                            config_last_error()[0] ? config_last_error() : "unknown cause");
+                            account_name, config_why(why));
                     logger_close();
                     return EXIT_FAILURE;
                 }

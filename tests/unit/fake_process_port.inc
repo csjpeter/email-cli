@@ -56,12 +56,10 @@ static void fk_begin(void) {
     memset(&fk, 0, sizeof(fk));
     fk.read_status = 1;
     fk.read_err = "no crontab for tester\n";
-    email_service_set_process_port(&fk_port);
 }
 
 static void fk_end(void) {
     free(fk.written);
     fk.written = NULL;
-    email_service_set_process_port(NULL);
     ASSERT(fk.limits_given == 0, "process port: the product runs within the default limits");
 }

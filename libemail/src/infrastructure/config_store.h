@@ -28,6 +28,7 @@
  */
 
 #include "config.h"
+#include <stddef.h>
 #include "op_history.h"
 
 /**
@@ -58,16 +59,32 @@ void config_free_account_list(AccountEntry *list, int count);
 int config_save_account(const Config *cfg);
 
 /**
- * @brief The words of the last failed config_save_account / config_delete_account:
- *        what failed, the path and the errno text.  Empty when none.
+ * @brief config_save_account() that also says why it failed (EMAIL-347: the
+ *        words are returned to the caller, not kept in a global).
+ * @param why  May be NULL; else *why receives, on a failure, a heap string
+ *             (what failed, the path, the errno text; the caller frees it),
+ *             NULL when even that could not be made.  Read it with
+ *             config_why().  Left NULL on success.
+ * @return 0 on success, -1 on failure.
  */
-const char *config_last_error(void);
+int config_save_account_why(const Config *cfg, char **why);   /* *why NULL on entry */
+
+/** @brief The words of a reason from the *_why() calls: @p why, or
+ *         "out of memory" when it could not be made. */
+const char *config_why(const char *why);
 
 /**
  * @brief Deletes a named account profile directory.
  * @return 0 on success or not-found, -1 on error.
  */
 int config_delete_account(const char *name);
+
+/**
+ * @brief config_delete_account() that also says why it failed; @p why as in
+ *        config_save_account_why().
+ * @return 0 on success or not-found, -1 on error.
+ */
+int config_delete_account_why(const char *name, char **why);
 
 /**
  * @brief Loads a specific account by email address (or directory name).
@@ -82,7 +99,8 @@ enum {
     CFG_LOAD_OK = 0,        /**< loaded */
     CFG_LOAD_NOT_FOUND,     /**< no such account */
     CFG_LOAD_UNREADABLE,    /**< the file cannot be read, is incomplete or insecure */
-    CFG_LOAD_UNDECRYPTABLE  /**< an enc: credential cannot be decrypted */
+    CFG_LOAD_UNDECRYPTABLE, /**< an enc: credential cannot be decrypted */
+    CFG_LOAD_NO_MEMORY      /**< an allocation failed (EMAIL-347) */
 };
 
 /**

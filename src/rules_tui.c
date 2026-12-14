@@ -896,7 +896,7 @@ static void apply_flow(const char *account, char *msg, size_t msgsz) {
             char *rb = NULL; size_t rbl = 0;
             FILE *ro = open_memstream(&rb, &rbl);
             if (ro) {
-                email_service_rules_revert_to(ro, ro, account);
+                email_service_rules_revert_to(ro, ro, account, NULL);
                 rb = capture_end(ro, &rb, &rbl);
                 tui_frame_run_textview("  Undo of the last apply", rb, NULL, NULL);
                 free(rb);
@@ -916,7 +916,7 @@ static void undo_flow(const char *account, char *msg, size_t msgsz) {
     char *rb = NULL; size_t rbl = 0;
     FILE *ro = open_memstream(&rb, &rbl);
     if (!ro) return;
-    int rc = email_service_rules_revert_to(ro, ro, account);
+    int rc = email_service_rules_revert_to(ro, ro, account, NULL);
     rb = capture_end(ro, &rb, &rbl);
     tui_frame_run_textview(rc == 0 ? "  Undo of the last apply" : "  Undo of the last apply: not everything was restored",
                            rb, NULL, NULL);

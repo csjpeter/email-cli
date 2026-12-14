@@ -149,7 +149,7 @@ static void ui_test_bulk_gmail(void) {
                         strdup("2026-01-01 10:00"), ents[i].flags);
     }
     int pr[3] = {0}, pl[3] = {0}, ps[3] = {0};
-    BulkCtx b = { &gc, NULL, m, ents, "INBOX", 1, 0, 0, pr, pl, ps };
+    BulkCtx b = { &gc, NULL, m, ents, "INBOX", 1, 0, 0, pr, pl, ps, NULL };
     int one[1] = { 0 }, all[3] = { 0, 1, 2 };
 
     ActArg a = act_run(EA_ARCHIVE, &b, one, 1, 1, "");
@@ -227,7 +227,7 @@ static void ui_test_bulk_imap(void) {
         ents[i].flags = e ? e->flags : 0;
     }
     int pr[4] = {0}, pl[4] = {0}, ps[4] = {0};
-    BulkCtx b = { &ic, NULL, m, ents, UI_FOLDER, 0, 0, 0, pr, pl, ps };
+    BulkCtx b = { &ic, NULL, m, ents, UI_FOLDER, 0, 0, 0, pr, pl, ps, NULL };
     int one[1] = { 0 }, two[2] = { 1, 2 };
 
     ActArg a = act_run(EA_DONE, &b, one, 1, 1, "");

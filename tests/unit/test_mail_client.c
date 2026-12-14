@@ -39,9 +39,7 @@ static void test_mc_connect_imap_no_host(void) {
 }
 
 static void test_mc_connect_gmail_no_token(void) {
-    /* Ensure the GMAIL_TEST_TOKEN hook is not active */
-    unsetenv("GMAIL_TEST_TOKEN");
-    Config cfg = {0};
+    Config cfg = {0};   /* no test token: the real refresh path */
     cfg.gmail_mode = 1;
     /* Gmail mode, no refresh_token → gmail_connect fails */
     MailClient *mc = mail_client_connect(&cfg);
@@ -90,9 +88,7 @@ static void test_mc_connect_imap_null_host(void) {
 /* ── gmail_mode branches exercised via failed connect ──────────────── */
 
 static void test_mc_connect_gmail_empty_token(void) {
-    /* Ensure the GMAIL_TEST_TOKEN hook is not active */
-    unsetenv("GMAIL_TEST_TOKEN");
-    Config cfg = {0};
+    Config cfg = {0};   /* no test token: the real refresh path */
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "";   /* empty string, not NULL */
     MailClient *mc = mail_client_connect(&cfg);
@@ -329,16 +325,15 @@ static void mc_wait(pid_t pid) {
 
 /* Build a connected Gmail MailClient pointing to our mock server */
 static MailClient *mc_make_gmail_client(int port) {
-    char api_base[128];
+    static char api_base[128];   /* the client borrows the account */
     snprintf(api_base, sizeof(api_base),
              "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "mc_test_token_xyz", 1);
-    setenv("GMAIL_API_BASE_URL", api_base, 1);
-
     static Config s_cfg;
     memset(&s_cfg, 0, sizeof(s_cfg));
     s_cfg.gmail_mode = 1;
     s_cfg.gmail_refresh_token = "fake_token";
+    s_cfg.gmail_test_token = "mc_test_token_xyz";
+    s_cfg.gmail_api_base = api_base;
 
     return mail_client_connect(&s_cfg);
 }

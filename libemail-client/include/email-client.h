@@ -118,6 +118,29 @@ typedef struct emc_client emc_client;
  */
 emc_status emc_open(emc_client **out, const emc_account *account);
 
+/**
+ * @brief The service endpoints and test switches of a client (EMAIL-347).
+ *
+ * The library reads no environment: a program that lets its environment
+ * point it at a mock server reads the variables itself and hands them in
+ * here.  Every field may be NULL / 0, which means the real Google service.
+ * Strings are copied.
+ */
+typedef struct {
+    const char *gmail_api_base;  /**< Gmail REST base URL; NULL = Google's. */
+    const char *gmail_token_url; /**< OAuth2 token endpoint; NULL = Google's. */
+    const char *gmail_test_token;  /**< Access token used as is, no refresh (tests). */
+    const char *gmail_oauth_state; /**< Fixed OAuth2 state instead of a random one (tests). */
+    int         gmail_no_builtin_credentials; /**< 1 = ignore the built-in client credentials. */
+} emc_endpoints;
+
+/**
+ * @brief emc_open() with the endpoints @p endpoints (NULL = the real ones).
+ * @return as emc_open().
+ */
+emc_status emc_open_ex(emc_client **out, const emc_account *account,
+                       const emc_endpoints *endpoints);
+
 /** @brief Close the connection and free the handle.  NULL is allowed. */
 void emc_close(emc_client *client);
 
@@ -364,6 +387,15 @@ typedef struct emc_gmail_auth {
  */
 emc_status emc_gmail_authorize_with(const emc_account *account, emc_gmail_auth *auth,
                                     char **refresh_token);
+
+/**
+ * @brief emc_gmail_authorize_with() with the endpoints @p endpoints (NULL =
+ *        the real ones).
+ * @return as emc_gmail_authorize_with().
+ */
+emc_status emc_gmail_authorize_ex(const emc_account *account,
+                                  const emc_endpoints *endpoints,
+                                  emc_gmail_auth *auth, char **refresh_token);
 
 /**
  * @brief Deprecated: kept for binary compatibility, it always returns

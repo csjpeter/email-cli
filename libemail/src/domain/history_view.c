@@ -22,7 +22,7 @@ typedef struct {
 
 static int revert_cb(void *ctx, uint64_t id, char *refusal, size_t size) {
     (void)ctx;
-    return history_revert((unsigned long)id, refusal, size);
+    return history_revert(NULL, (unsigned long)id, refusal, size);
 }
 
 static void draw_view(tui_canvas c, void *ctx) {

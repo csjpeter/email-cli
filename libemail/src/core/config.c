@@ -23,5 +23,9 @@ void config_free(Config *cfg) {
     free(cfg->gmail_refresh_token);
     free(cfg->gmail_client_id);
     free(cfg->gmail_client_secret);
+    free(cfg->gmail_api_base);
+    free(cfg->gmail_token_url);
+    free(cfg->gmail_test_token);
+    free(cfg->gmail_oauth_state);
     free(cfg);
 }

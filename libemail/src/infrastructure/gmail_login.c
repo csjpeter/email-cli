@@ -106,8 +106,10 @@ int gmail_login(Config *cfg, GmailLoginMode mode, FILE *in)
     auth.show_url = login_show_url;
     auth.read_redirect = login_read_redirect;
     auth.user = &ctx;
+    emc_endpoints ep;
     mail_account_from_config(cfg, &a);
-    if (emc_gmail_authorize_with(&a, &auth, &token) != EMC_OK) {
+    mail_endpoints_from_config(cfg, &ep);
+    if (emc_gmail_authorize_ex(&a, &ep, &auth, &token) != EMC_OK) {
         fprintf(stderr, "Error: %s\n", auth.error[0] ? auth.error : "authorization failed");
         return -1;
     }

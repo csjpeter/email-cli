@@ -10,6 +10,7 @@ set(LIBEMAIL_PLATFORM_SOURCES
     src/platform/posix/process.c
     src/platform/posix/clock.c
     src/platform/posix/credential_key.c
+    src/platform/posix/endpoints.c
 )
 
 add_library(libemail STATIC
@@ -32,16 +33,19 @@ add_library(libemail STATIC
     src/core/compose_draft.c
     src/core/path_complete.c
     src/core/cli_table.c
+    src/core/sort_ctx.c
     src/infrastructure/config_store.c
     src/infrastructure/gmail_login.c
     src/infrastructure/setup_wizard.c
     src/infrastructure/local_store.c
+    src/infrastructure/local_store_handle.c
     src/infrastructure/local_store_io.c
     src/infrastructure/local_queue.c
     src/infrastructure/when_expr.c
     src/infrastructure/mail_rules.c
     src/infrastructure/op_history.c
     src/domain/email_service.c
+    src/domain/email_cron.c
     src/domain/sync_lock.c
     src/domain/sync_flags.c
     src/domain/server_push.c

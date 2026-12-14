@@ -262,7 +262,13 @@ static void net_stop(pid_t pid) {
     waitpid(pid, &st, 0);
 }
 
-/* ── the Gmail REST mock (plain HTTP on loopback, GMAIL_API_BASE_URL) ──── */
+/* ── the Gmail REST mock (plain HTTP on loopback, Config::gmail_api_base) ── */
+
+/* The API base gm_cfg() puts into the account: the last mock started, or a
+ * port nothing listens on (gm_offline()). */
+#define GM_OFFLINE_BASE "http://127.0.0.1:1/gmail/v1/users/me"
+static char g_gm_base[128] = GM_OFFLINE_BASE;
+static void gm_offline(void) { snprintf(g_gm_base, sizeof(g_gm_base), "%s", GM_OFFLINE_BASE); }
 
 static const char b64u[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -387,10 +393,7 @@ static pid_t net_gmail_start(int mode, int *port) {
     socklen_t len = sizeof(a);
     getsockname(lfd, (struct sockaddr *)&a, &len);
     *port = ntohs(a.sin_port);
-    char base[128];
-    snprintf(base, sizeof(base), "http://127.0.0.1:%d/gmail/v1/users/me", *port);
-    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-    setenv("GMAIL_API_BASE_URL", base, 1);
+    snprintf(g_gm_base, sizeof(g_gm_base), "http://127.0.0.1:%d/gmail/v1/users/me", *port);
     pid_t pid = fork();
     if (pid == 0) net_gmail_run(lfd, mode);
     close(lfd);
@@ -649,6 +652,8 @@ static void gm_cfg(Config *c) {
     c->user = "gm@example.org";
     c->gmail_mode = 1;
     c->gmail_refresh_token = "fake";
+    c->gmail_test_token = "test_access_token";
+    c->gmail_api_base = g_gm_base;
     c->folder = "INBOX";
     local_store_init(NULL, c->user);
 }
@@ -658,8 +663,7 @@ static void test_es_net_gmail(int alive) {
     int port = 0;
     pid_t pid = 0;
     if (alive == 2) {
-        setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-        setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
+        gm_offline();
     } else {
         pid = net_gmail_start(0, &port);
         ASSERT(pid > 0, "the Gmail mock starts");
@@ -765,7 +769,7 @@ static void bk_run(const Config *cfg, emc_client *mc, int gmail, const char *fol
     Manifest *m = NULL;
     bk_entries(e, &m, uids, folder);
     int rm[3] = {0}, lb[3] = {0}, rs[3] = {0};
-    BulkCtx b = { cfg, mc, m, e, folder, gmail, 0, 0, rm, lb, rs };
+    BulkCtx b = { cfg, mc, m, e, folder, gmail, 0, 0, rm, lb, rs, NULL };
     static const EmailAction acts[] = { EA_STAR, EA_READ, EA_DONE, EA_JUNK, EA_STAR, EA_READ, EA_JUNK,
                                         EA_ARCHIVE, EA_RESTORE, EA_RM_LABEL, EA_DELETE };
     const char *view = gmail ? EKV_LIST_GMAIL : EKV_LIST_IMAP;
@@ -818,8 +822,7 @@ static void test_es_net_bulk(void) {
         pid_t pid = 0;
         if (k < 2) pid = net_gmail_start(gmodes[k], &port);
         else {
-            setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-            setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
+            gm_offline();
         }
         Config cfg;
         gm_cfg(&cfg);
@@ -1193,8 +1196,7 @@ static void test_es_net_sync(void) {
     }
     /* a Gmail sync with the server down */
     test_set_home(TP("net-sync-g"));
-    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
+    gm_offline();
     Config gc;
     gm_cfg(&gc);
     quiet();
@@ -1277,7 +1279,7 @@ static void test_es_net_push_refused(void) {
     notice_log_reset();
     char err[256] = "";
     quiet();
-    int rc = junk_push_background(&cfg, g_gids[0], 1, err, sizeof(err));
+    int rc = push_background(&fk_port, &(PushRequest){ &cfg, g_gids[0], NULL, 1 }, err, sizeof(err));
     loud();
     fk_end();
     net_stop(pid);

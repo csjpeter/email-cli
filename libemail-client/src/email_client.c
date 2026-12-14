@@ -111,6 +111,27 @@ EMC_API void emc_account_free(emc_account *a)
     memset(a, 0, sizeof(*a));
 }
 
+/* Why config_load_account_quiet() found no account @p name, as a status. */
+static emc_status load_refused(int reason, const char *name, char *err, size_t err_len)
+{
+    switch (reason) {
+    case CFG_LOAD_UNDECRYPTABLE:
+        set_err(err, err_len, "account '%s': %s", name,
+                "a stored credential cannot be decrypted (the installation key changed?)");
+        return EMC_ERR_CREDENTIAL;
+    case CFG_LOAD_NO_MEMORY:
+        set_err(err, err_len, "account '%s': %s", name, "out of memory");
+        return EMC_ERR_MEMORY;
+    case CFG_LOAD_UNREADABLE:
+        set_err(err, err_len, "account '%s': %s", name,
+                "the configuration cannot be read, is incomplete or names a server without TLS");
+        return EMC_ERR_CONFIG;
+    default:
+        set_err(err, err_len, "account '%s': %s", name, "no such account");
+        return EMC_ERR_NO_ACCOUNT;
+    }
+}
+
 EMC_API emc_status emc_account_load(const char *name, emc_account *out,
                                     char *err, size_t err_len)
 {
@@ -123,21 +144,7 @@ EMC_API emc_status emc_account_load(const char *name, emc_account *out,
     }
     int reason = 0;
     Config *cfg = config_load_account_quiet(name, &reason);
-    if (!cfg) {
-        switch (reason) {
-        case CFG_LOAD_UNDECRYPTABLE:
-            set_err(err, err_len, "account '%s': %s", name,
-                    "a stored credential cannot be decrypted (the installation key changed?)");
-            return EMC_ERR_CREDENTIAL;
-        case CFG_LOAD_UNREADABLE:
-            set_err(err, err_len, "account '%s': %s", name,
-                    "the configuration cannot be read, is incomplete or names a server without TLS");
-            return EMC_ERR_CONFIG;
-        default:
-            set_err(err, err_len, "account '%s': %s", name, "no such account");
-            return EMC_ERR_NO_ACCOUNT;
-        }
-    }
+    if (!cfg) return load_refused(reason, name, err, err_len);
     out->host = dup_or_null(cfg->host);
     out->user = dup_or_null(cfg->user);
     out->pass = dup_or_null(cfg->pass);
@@ -164,20 +171,40 @@ EMC_API emc_status emc_account_load(const char *name, emc_account *out,
     return EMC_OK;
 }
 
+/** Copy @p ep into the endpoint fields of @p cfg; 0, or -1 when out of memory. */
+static int endpoints_into(Config *cfg, const emc_endpoints *ep)
+{
+    if (!ep) return 0;
+    cfg->gmail_api_base    = dup_or_null(ep->gmail_api_base);
+    cfg->gmail_token_url   = dup_or_null(ep->gmail_token_url);
+    cfg->gmail_test_token  = dup_or_null(ep->gmail_test_token);
+    cfg->gmail_oauth_state = dup_or_null(ep->gmail_oauth_state);
+    cfg->gmail_no_builtin_credentials = ep->gmail_no_builtin_credentials ? 1 : 0;
+    return (ep->gmail_api_base && !cfg->gmail_api_base) ||
+           (ep->gmail_token_url && !cfg->gmail_token_url) ||
+           (ep->gmail_test_token && !cfg->gmail_test_token) ||
+           (ep->gmail_oauth_state && !cfg->gmail_oauth_state) ? -1 : 0;
+}
+
 EMC_API emc_status emc_open(emc_client **out, const emc_account *a)
 {
-    if (!out) return EMC_ERR_ARGUMENT;
-    *out = NULL;
-    if (!a) return EMC_ERR_ARGUMENT;
-    if (!a->gmail && (!a->host || !a->host[0] || !a->user || !a->user[0]))
-        return EMC_ERR_ARGUMENT;
-    if (a->gmail && (!a->gmail_refresh_token || !a->gmail_refresh_token[0]))
-        return EMC_ERR_ARGUMENT;
+    return emc_open_ex(out, a, NULL);
+}
 
-    emc_client *c = calloc(1, sizeof(*c));
+/* 1 when @p a names what emc_open() needs: a server and a user (IMAP), a
+ * refresh token (Gmail). */
+static int account_usable(const emc_account *a)
+{
+    if (!a) return 0;
+    if (a->gmail) return a->gmail_refresh_token && a->gmail_refresh_token[0];
+    return a->host && a->host[0] && a->user && a->user[0];
+}
+
+/* The client's own copy of @p a and @p ep; NULL when out of memory. */
+static Config *config_of_account(const emc_account *a, const emc_endpoints *ep)
+{
     Config *cfg = calloc(1, sizeof(*cfg));
-    if (!c || !cfg) { free(c); free(cfg); return EMC_ERR_MEMORY; }
-
+    if (!cfg) return NULL;
     cfg->host        = dup_or_null(a->host);
     cfg->user        = dup_or_null(a->user);
     cfg->pass        = dup_or_null(a->pass);
@@ -192,8 +219,22 @@ EMC_API emc_status emc_open(emc_client **out, const emc_account *a)
     cfg->gmail_refresh_token  = dup_or_null(a->gmail_refresh_token);
     cfg->gmail_client_id      = dup_or_null(a->gmail_client_id);
     cfg->gmail_client_secret  = dup_or_null(a->gmail_client_secret);
-    if (!cfg->folder) { config_free(cfg); free(c); return EMC_ERR_MEMORY; }
+    if (!cfg->folder || endpoints_into(cfg, ep) != 0) {
+        config_free(cfg);
+        return NULL;
+    }
+    return cfg;
+}
 
+EMC_API emc_status emc_open_ex(emc_client **out, const emc_account *a,
+                               const emc_endpoints *ep)
+{
+    if (!out) return EMC_ERR_ARGUMENT;
+    *out = NULL;
+    if (!account_usable(a)) return EMC_ERR_ARGUMENT;
+    emc_client *c = calloc(1, sizeof(*c));
+    Config *cfg = c ? config_of_account(a, ep) : NULL;
+    if (!cfg) { free(c); return EMC_ERR_MEMORY; }
     c->cfg = cfg;
     *out = c;
     return EMC_OK;
@@ -638,26 +679,63 @@ EMC_API emc_status emc_append(emc_client *c, const char *folder, const char *msg
                  EMC_ERR_SEND, "append");
 }
 
+/* Runs @p fn on the local store of the account (@p host, @p user) and selects
+ * the store the caller had back (EMAIL-347: the library does not leave the
+ * process on another account).  -2 when the store cannot be opened. */
+static int on_store_of(const char *host, const char *user,
+                       int (*fn)(void *arg), void *arg)
+{
+    LocalStore *st = local_store_open(host, user, NULL, 0);
+    if (!st) return -2;
+    LocalStore *prev = local_store_current();
+    local_store_use(st);
+    int rc = fn(arg);
+    local_store_use(prev);
+    local_store_close(prev);
+    local_store_close(st);
+    return rc;
+}
+
+typedef struct { MailClient *mc; int full; } SyncArg;
+
+static int sync_step(void *arg)
+{
+    const SyncArg *s = arg;
+    return s->full ? mail_client_sync_full(s->mc) : mail_client_sync(s->mc);
+}
+
+static int rebuild_step(void *arg)
+{
+    (void)arg;
+    return gmail_sync_rebuild_indexes() < 0 ? -1 : 0;
+}
+
 EMC_API emc_status emc_sync(emc_client *c, int full)
 {
     EMC_NEED(c, "sync");
     if (!c->cfg->gmail_mode) return EMC_OK;   /* IMAP: the caller, folder by folder */
-    /* The library's own copy of the local store state names the account. */
-    if (local_store_init(c->cfg->host, c->cfg->user) != 0)
-        return fail(c, EMC_ERR_CONFIG, "sync (local store)");
-    int rc = full ? mail_client_sync_full(c->mc) : mail_client_sync(c->mc);
+    SyncArg arg = { c->mc, full };
+    int rc = on_store_of(c->cfg->host, c->cfg->user, sync_step, &arg);
+    if (rc == -2) return fail(c, EMC_ERR_CONFIG, "sync (local store)");
     return ok_or(c, rc, EMC_ERR_PROTOCOL, "sync");
 }
 
 EMC_API emc_status emc_rebuild_indexes(const emc_account *a)
 {
     if (!a) return EMC_ERR_ARGUMENT;
-    if (local_store_init(a->host, a->user) != 0) return EMC_ERR_CONFIG;
-    return gmail_sync_rebuild_indexes() < 0 ? EMC_ERR_PROTOCOL : EMC_OK;
+    int rc = on_store_of(a->host, a->user, rebuild_step, NULL);
+    if (rc == -2) return EMC_ERR_CONFIG;
+    return rc < 0 ? EMC_ERR_PROTOCOL : EMC_OK;
 }
 
 EMC_API emc_status emc_gmail_authorize_with(const emc_account *a, emc_gmail_auth *auth,
                                             char **refresh_token)
+{
+    return emc_gmail_authorize_ex(a, NULL, auth, refresh_token);
+}
+
+EMC_API emc_status emc_gmail_authorize_ex(const emc_account *a, const emc_endpoints *ep,
+                                          emc_gmail_auth *auth, char **refresh_token)
 {
     if (!a || !auth || !refresh_token) return EMC_ERR_ARGUMENT;
     *refresh_token = NULL;
@@ -675,6 +753,12 @@ EMC_API emc_status emc_gmail_authorize_with(const emc_account *a, emc_gmail_auth
     cfg.gmail_client_id = (char *)a->gmail_client_id;
     cfg.gmail_client_secret = (char *)a->gmail_client_secret;
     cfg.ssl_no_verify = a->insecure_tls ? 1 : 0;
+    if (ep) {   /* borrowed, as the fields above: the caller's for the call */
+        cfg.gmail_token_url   = (char *)ep->gmail_token_url;
+        cfg.gmail_oauth_state = (char *)ep->gmail_oauth_state;
+        cfg.gmail_test_token  = (char *)ep->gmail_test_token;
+        cfg.gmail_no_builtin_credentials = ep->gmail_no_builtin_credentials ? 1 : 0;
+    }
     GmailAuthUi ui;
     memset(&ui, 0, sizeof(ui));
     ui.paste = auth->mode == EMC_GMAIL_AUTH_PASTE;

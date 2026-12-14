@@ -103,15 +103,15 @@ static char *gs_b64encode(const char *data, size_t len) {
 
 /* Build a GmailClient pointing at a mock server on loopback */
 static GmailClient *gs_make_client(int port) {
-    char api_base[128];
+    static char api_base[128];   /* the client borrows the account */
+    static Config cfg;
     snprintf(api_base, sizeof(api_base),
              "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-    setenv("GMAIL_API_BASE_URL", api_base, 1);
-
-    Config cfg = {0};
+    memset(&cfg, 0, sizeof(cfg));
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake";
+    cfg.gmail_test_token = "test_access_token";
+    cfg.gmail_api_base = api_base;
     return gmail_connect(&cfg);
 }
 
@@ -839,9 +839,9 @@ static void test_fetch_pending_empty_queue(void) {
     local_pending_fetch_clear();
 
     /* No network needed — empty queue exits early */
-    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
     Config cfg = {0};
+    cfg.gmail_test_token = "test_access_token";
+    cfg.gmail_api_base = "http://127.0.0.1:1/gmail/v1/users/me";
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake";
     GmailClient *gc = gmail_connect(&cfg);
@@ -1134,9 +1134,9 @@ static void test_fetch_pending_already_cached(void) {
     local_pending_fetch_add(uid);
 
     /* Use an unreachable port — no network calls should happen */
-    setenv("GMAIL_TEST_TOKEN", "test_access_token", 1);
-    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
     Config cfg = {0};
+    cfg.gmail_test_token = "test_access_token";
+    cfg.gmail_api_base = "http://127.0.0.1:1/gmail/v1/users/me";
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake";
     GmailClient *gc = gmail_connect(&cfg);

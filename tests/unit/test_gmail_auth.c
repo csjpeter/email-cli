@@ -101,7 +101,7 @@ static void redirect_child(const char *request, int deadline_ms) {
     _exit(redirect_deliver(request, deadline_ms));
 }
 
-/** The state every loopback test redirect carries (GMAIL_TEST_OAUTH_STATE). */
+/** The state every loopback test redirect carries (Config::gmail_oauth_state). */
 #define TEST_STATE "unitstate"
 
 
@@ -353,7 +353,7 @@ static int mock_listen(void) {
 static void test_refresh_with_client_credentials(void) {
     /* Covers get_client_id/get_client_secret taking the configured values and
      * the request body built from them.  The token endpoint is the local mock
-     * (GMAIL_TEST_TOKEN_URL): this test never leaves the machine, and it
+     * (Config::gmail_token_url): this test never leaves the machine, and it
      * checks what was sent as well as what came back. */
     const int mock_port = mock_listen();
     const char *http_resp =
@@ -380,10 +380,9 @@ static void test_refresh_with_client_credentials(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
-    unsetenv("GMAIL_TEST_TOKEN");
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("dummy_refresh_token");
     cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg.gmail_client_secret = strdup("test-client-secret");
@@ -399,7 +398,6 @@ static void test_refresh_with_client_credentials(void) {
     int sent_all = strcmp(verdict, "OK") == 0;
 
     /* Release everything before asserting: a failed ASSERT returns. */
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     free(tok);
     free(cfg.gmail_refresh_token);
     free(cfg.gmail_client_id);
@@ -422,14 +420,12 @@ static void test_device_flow_no_credentials(void) {
      * listener and sat out its own 300-second accept timeout waiting for a
      * browser — and still returned -1 at the end, so the assertion passed for
      * entirely the wrong reason while costing five minutes per unit run. */
-    setenv("GMAIL_TEST_NO_CLIENT_ID", "1", 1);
-
     Config cfg = {0};
+    cfg.gmail_oauth_state = TEST_STATE;
+    cfg.gmail_no_builtin_credentials = 1;
     time_t t0 = time(NULL);
     int rc = authorize_run(&cfg, 0, NULL);
     time_t elapsed = time(NULL) - t0;
-
-    unsetenv("GMAIL_TEST_NO_CLIENT_ID");
 
     ASSERT(rc == -1, "device_flow: no client_id returns -1");
     ASSERT(strstr(g_auth_ui.error, "credentials are not configured") != NULL,
@@ -446,6 +442,7 @@ static void test_device_flow_access_denied(void) {
      * (covers open_listener, wait_for_auth_code error path, device_flow setup).
      * No network call needed since auth_code is NULL → function returns -1. */
     Config cfg = {0};
+    cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg.gmail_client_secret = strdup("test-client-secret");
 
@@ -468,17 +465,16 @@ static void test_device_flow_access_denied(void) {
 }
 
 static void test_refresh_test_token_hook(void) {
-    /* Covers the GMAIL_TEST_TOKEN early-return path in gmail_auth_refresh */
-    setenv("GMAIL_TEST_TOKEN", "test_access_token_xyz", 1);
+    /* Covers the test-token early-return path in gmail_auth_refresh */
     Config cfg = {0};
+    cfg.gmail_test_token = "test_access_token_xyz";
     cfg.gmail_refresh_token = strdup("some_refresh_token");
     char *tok = gmail_auth_refresh(&cfg);
-    ASSERT(tok != NULL, "refresh: GMAIL_TEST_TOKEN path returns non-NULL");
+    ASSERT(tok != NULL, "refresh: the test-token path returns non-NULL");
     if (tok)
         ASSERT(strcmp(tok, "test_access_token_xyz") == 0, "refresh: test token value");
     free(tok);
     free(cfg.gmail_refresh_token);
-    unsetenv("GMAIL_TEST_TOKEN");
 }
 
 /* Minimal HTTP server child that sends a fixed response */
@@ -547,20 +543,16 @@ static void test_refresh_via_mock_server_200(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
-    unsetenv("GMAIL_TEST_TOKEN");
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("valid_looking_refresh_token");
     char *tok = gmail_auth_refresh(&cfg);
-    ASSERT(tok != NULL, "mock 200: access_token returned");
-    if (tok)
-        ASSERT(strcmp(tok, "mock_access_tok") == 0, "mock 200: access_token value");
+    int tok_ok = tok != NULL && strcmp(tok, "mock_access_tok") == 0;
     free(tok);
     free(cfg.gmail_refresh_token);
-
-    unsetenv("GMAIL_TEST_TOKEN_URL");
-    wait_child(pid);
+    wait_child(pid);   /* before the verdict: a failed ASSERT returns */
+    ASSERT(tok_ok, "mock 200: the mock's access_token is returned");
 }
 
 static void test_refresh_via_mock_server_200_no_token(void) {
@@ -577,16 +569,15 @@ static void test_refresh_via_mock_server_200_no_token(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("valid_looking_refresh_token");
     char *tok = gmail_auth_refresh(&cfg);
-    ASSERT(tok == NULL, "mock 200 no token: returns NULL");
     free(cfg.gmail_refresh_token);
-
-    unsetenv("GMAIL_TEST_TOKEN_URL");
-    wait_child(pid);
+    wait_child(pid);   /* before the verdict: a failed ASSERT returns */
+    ASSERT(tok == NULL, "mock 200 no token: returns NULL");
+    free(tok);
 }
 
 static void test_refresh_via_mock_server_400_unknown_error(void) {
@@ -604,9 +595,9 @@ static void test_refresh_via_mock_server_400_unknown_error(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("some_refresh_token");
     int saved = dup(2);
     int dn = open("/dev/null", O_WRONLY);
@@ -614,26 +605,23 @@ static void test_refresh_via_mock_server_400_unknown_error(void) {
     char *tok = gmail_auth_refresh(&cfg);
     if (dn >= 0) { dup2(saved, 2); close(dn); }
     close(saved);
-    ASSERT(tok == NULL, "mock 400 unknown error: returns NULL");
     free(cfg.gmail_refresh_token);
-
-    unsetenv("GMAIL_TEST_TOKEN_URL");
-    wait_child(pid);
+    wait_child(pid);   /* before the verdict: a failed ASSERT returns */
+    ASSERT(tok == NULL, "mock 400 unknown error: returns NULL");
+    free(tok);
 }
 
 static void test_refresh_via_mock_server_curl_error(void) {
     /* Covers lines 76-80: curl error path (port not listening → connect failure) */
-    /* Use a port that is definitely not listening */
-    setenv("GMAIL_TEST_TOKEN_URL", "http://127.0.0.1:19999/token", 1);
-    unsetenv("GMAIL_TEST_TOKEN");
-
     Config cfg = {0};
+    char url[64];   /* a port nothing listens on */
+    snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", test_unused_port());
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("some_token");
     char *tok = gmail_auth_refresh(&cfg);
     ASSERT(tok == NULL, "mock curl error: returns NULL");
     free(cfg.gmail_refresh_token);
 
-    unsetenv("GMAIL_TEST_TOKEN_URL");
 }
 
 static void test_device_flow_full_mock(void) {
@@ -655,9 +643,10 @@ static void test_device_flow_full_mock(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
+    cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg.gmail_client_secret = strdup("test-client-secret");
 
@@ -689,7 +678,6 @@ static void test_device_flow_full_mock(void) {
     wait_child(br_pid);
     wait_child(srv_pid);
 
-    unsetenv("GMAIL_TEST_TOKEN_URL");
 }
 
 static void test_device_flow_with_code(void) {
@@ -698,6 +686,7 @@ static void test_device_flow_with_code(void) {
      * step in gmail_auth_authorize.  http_post to TOKEN_URL fails
      * (invalid credentials / no network) → returns -1. */
     Config cfg = {0};
+    cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg.gmail_client_secret = strdup("test-client-secret");
 
@@ -750,9 +739,10 @@ static int paste_case(const char *pasted, const char *expect, char **tok_out,
     g_mock_report_fd = -1;
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
+    cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg.gmail_client_secret = strdup("test-client-secret");
     int rc = authorize_run(&cfg, 1, pasted);
@@ -760,7 +750,6 @@ static int paste_case(const char *pasted, const char *expect, char **tok_out,
     cfg.gmail_refresh_token = NULL;
     free(cfg.gmail_client_id);
     free(cfg.gmail_client_secret);
-    unsetenv("GMAIL_TEST_TOKEN_URL");
 
     if (rc != 0) kill(srv, SIGKILL);    /* no exchange happened: nothing to wait for */
     ssize_t vn = read(report[0], verdict, vcap - 1);
@@ -816,6 +805,7 @@ static void test_paste_refusals(void) {
 
 static void test_client_id_is_escaped_in_url(void) {
     Config cfg = {0};
+    cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_client_id     = strdup("x';touch pwned;'");
     cfg.gmail_client_secret = strdup("secret");
     int rc = authorize_run(&cfg, 1, NULL);
@@ -938,7 +928,6 @@ static void test_refresh_invalid_grant_message(void) {
 
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     char errfile[PATH_MAX];
     snprintf(errfile, sizeof(errfile), "%s/invalid-grant-XXXXXX", test_scratch_dir());
@@ -946,6 +935,7 @@ static void test_refresh_invalid_grant_message(void) {
     ASSERT(efd >= 0, "invalid_grant: temp file for stderr");
 
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("revoked_token");
     cfg.user                = strdup("someone@gmail.com");
 
@@ -976,7 +966,6 @@ static void test_refresh_invalid_grant_message(void) {
 
     free(cfg.gmail_refresh_token);
     free(cfg.user);
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     wait_child(pid);
 }
 
@@ -984,6 +973,7 @@ static void test_refresh_invalid_grant_message(void) {
 
 static Config *fi_cfg(Config *cfg) {
     memset(cfg, 0, sizeof(*cfg));
+    cfg->gmail_oauth_state   = TEST_STATE;   /* the state every test redirect carries */
     cfg->gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
     cfg->gmail_client_secret = strdup("test-client-secret");
     return cfg;
@@ -1084,11 +1074,10 @@ static void test_authorize_token_response_without_access_token(void) {
     if (srv == 0) run_mock_token_server(mock_port, resp);
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
     Config cfg;
     fi_cfg(&cfg);
+    cfg.gmail_token_url = url;
     int rc = authorize_run(&cfg, 1, "code=abc");
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     kill(srv, SIGKILL);
     wait_child(srv);
     ASSERT(rc == -1, "a token reply without access_token fails the authorization");
@@ -1106,13 +1095,13 @@ static void test_refresh_invalid_client_message(void) {
     if (pid == 0) run_mock_token_server(mock_port, resp);
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
 
     char errfile[PATH_MAX];
     snprintf(errfile, sizeof(errfile), "%s/invalid-client-XXXXXX", test_scratch_dir());
     int efd = mkstemp(errfile);
     ASSERT(efd >= 0, "invalid_client: temp file for stderr");
     Config cfg = {0};
+    cfg.gmail_token_url = url;
     cfg.gmail_refresh_token = strdup("some_token");
     fflush(stderr);
     int saved = dup(2);
@@ -1132,7 +1121,6 @@ static void test_refresh_invalid_client_message(void) {
     ASSERT(strstr(buf, "email-cli help gmail") != NULL,
            "invalid_client: names the guide that creates them");
     free(cfg.gmail_refresh_token);
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     wait_child(pid);
 }
 
@@ -1144,11 +1132,11 @@ static void test_refresh_invalid_client_message(void) {
 static void test_authorize_every_allocation_failing_in_turn(void) {
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", test_unused_port());
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
     int swept = 0, oom = 0;
     for (long k = 1; k < 300; k++) {
         Config cfg;
         fi_cfg(&cfg);
+        cfg.gmail_token_url = url;
         fault_alloc_arm(k);
         int rc = authorize_run(&cfg, 1, "code=abc");
         int fired = fault_alloc_disarm();
@@ -1157,7 +1145,6 @@ static void test_authorize_every_allocation_failing_in_turn(void) {
         ASSERT(rc == -1, "the token endpoint is down: the authorization fails");
         if (!fired) { swept = 1; break; }
     }
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     ASSERT(swept, "the sweep reached the end of the allocations");
     ASSERT(oom > 0, "a failed allocation is reported as out of memory");
 }
@@ -1202,13 +1189,12 @@ static void test_gmail_login_paste_mode(void) {
     if (srv == 0) run_mock_token_server(mock_port, k_login_token_reply);
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
     Config cfg;
     fi_cfg(&cfg);
+    cfg.gmail_token_url = url;
     char text[4096];
     int rc = login_captured(&cfg, GMAIL_LOGIN_PASTE,
                             "http://localhost:8089/callback?code=PASTED&scope=x\n", text, sizeof(text));
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     kill(srv, SIGKILL);
     wait_child(srv);
     ASSERT(rc == 0, "paste login succeeds");
@@ -1237,14 +1223,13 @@ static void test_gmail_login_loopback_mode(void) {
     if (srv == 0) run_mock_token_server(mock_port, k_login_token_reply);
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
     pid_t br = fork();
     if (br == 0) redirect_child("GET /callback?code=LOOPED&state=" TEST_STATE " HTTP/1.1\r\n\r\n", 8000);
     Config cfg;
     fi_cfg(&cfg);
+    cfg.gmail_token_url = url;
     char text[4096];
     int rc = login_captured(&cfg, GMAIL_LOGIN_LOOPBACK, NULL, text, sizeof(text));
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     kill(br, SIGKILL);
     wait_child(br);
     kill(srv, SIGKILL);
@@ -1274,9 +1259,9 @@ static int url_param(const char *url, const char *name, char *out, size_t cap) {
 }
 
 static void test_authorization_url_has_random_state_and_pkce(void) {
-    unsetenv("GMAIL_TEST_OAUTH_STATE");
     Config cfg;
     fi_cfg(&cfg);
+    cfg.gmail_oauth_state = NULL;   /* the real, random state */
     char st1[128] = "", ch1[128] = "", m1[16] = "", st2[128] = "";
     (void)authorize_run(&cfg, 1, NULL);
     int a = url_param(g_auth_url, "state", st1, sizeof(st1)) &&
@@ -1284,7 +1269,6 @@ static void test_authorization_url_has_random_state_and_pkce(void) {
             url_param(g_auth_url, "code_challenge_method", m1, sizeof(m1));
     (void)authorize_run(&cfg, 1, NULL);
     int b = url_param(g_auth_url, "state", st2, sizeof(st2));
-    setenv("GMAIL_TEST_OAUTH_STATE", TEST_STATE, 1);
     fi_cfg_free(&cfg);
     ASSERT(a && b, "the URL carries state, code_challenge and code_challenge_method");
     ASSERT(strcmp(m1, "S256") == 0, "the challenge method is S256");
@@ -1336,18 +1320,17 @@ static void test_loopback_ignores_strays_and_sends_verifier(void) {
     g_mock_report_fd = -1;
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
-    setenv("GMAIL_TEST_TOKEN_URL", url, 1);
     pid_t br = fork();
     if (br == 0) stray_then_valid_child();
 
     Config cfg;
     fi_cfg(&cfg);
+    cfg.gmail_token_url = url;
     int rc = authorize_run(&cfg, 0, NULL);
     char verdict[300] = "";
     ssize_t vn = read(report[0], verdict, sizeof(verdict) - 1);
     verdict[vn > 0 ? vn : 0] = '\0';
     close(report[0]);
-    unsetenv("GMAIL_TEST_TOKEN_URL");
     wait_child(br);
     wait_child(srv);
     int token_ok = cfg.gmail_refresh_token &&
@@ -1360,7 +1343,6 @@ static void test_loopback_ignores_strays_and_sends_verifier(void) {
 }
 
 void test_gmail_auth(void) {
-    setenv("GMAIL_TEST_OAUTH_STATE", TEST_STATE, 1);
     RUN_TEST(test_authorization_url_has_random_state_and_pkce);
     RUN_TEST(test_paste_state_is_checked_when_present);
     RUN_TEST(test_loopback_ignores_strays_and_sends_verifier);

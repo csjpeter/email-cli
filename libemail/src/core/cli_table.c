@@ -3,6 +3,7 @@
 /* Created: 2026-10-23 */
 /* The shared --columns / --sort implementation of the CLI tables. */
 #include "cli_table.h"
+#include "sort_ctx.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,19 +261,18 @@ typedef struct {
     void          *ctx;
 } SortCtx;
 
-static SortCtx g_sc;
-
-static int sort_cmp(const void *pa, const void *pb) {
+static int sort_cmp(const void *pa, const void *pb, void *ctx) {
+    const SortCtx *sc = ctx;
     int a = *(const int *)pa, b = *(const int *)pb;
-    int c = cli_row_compare(g_sc.cols, g_sc.sort, g_sc.get, g_sc.ctx, a, b);
-    return c ? c : (a < b ? -1 : a > b ? 1 : 0);   /* stable */
+    return cli_row_compare(sc->cols, sc->sort, sc->get, sc->ctx, a, b);
 }
 
 void cli_sort_rows(int *order, int nrows, const CliCol *cols, const CliSort *sort,
                    CliCellFn get, void *ctx) {
     if (!sort || sort->n == 0 || nrows < 2) return;
-    g_sc = (SortCtx){ cols, sort, get, ctx };
-    qsort(order, (size_t)nrows, sizeof(int), sort_cmp);
+    SortCtx sc = { cols, sort, get, ctx };
+    const SortCmp cmp = { sort_cmp, &sc };
+    sort_ctx(order, (size_t)nrows, sizeof(int), &cmp);   /* stable */
 }
 
 /* ── printing ────────────────────────────────────────────────────────── */

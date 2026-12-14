@@ -365,15 +365,15 @@ static pid_t start_mock_server(int *port_out, int connection_count) {
 
 /* Build a connected GmailClient pointing at a local mock HTTP server. */
 static GmailClient *make_test_client(int port) {
-    /* Set test token and API base URL */
-    char api_base[128];
+    /* The client borrows the account: it lives as long as the test's client. */
+    static char api_base[128];
+    static Config cfg;
     snprintf(api_base, sizeof(api_base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "test_access_token_12345", 1);
-    setenv("GMAIL_API_BASE_URL", api_base, 1);
-
-    Config cfg = {0};
+    memset(&cfg, 0, sizeof(cfg));
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake_refresh_token";
+    cfg.gmail_test_token = "test_access_token_12345";
+    cfg.gmail_api_base = api_base;
 
     GmailClient *c = gmail_connect(&cfg);
     return c;
@@ -387,29 +387,24 @@ static void wait_child(pid_t pid) {
 /* ── Tests using the mock HTTP server ─────────────────────────────── */
 
 static void test_connect_with_test_token(void) {
-    /* GMAIL_TEST_TOKEN allows connect without a real refresh */
-    setenv("GMAIL_TEST_TOKEN", "test_token_abc", 1);
-    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
-
+    /* A test token allows connect without a real refresh */
     Config cfg = {0};
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "any";
+    cfg.gmail_test_token = "test_token_abc";
+    cfg.gmail_api_base = "http://127.0.0.1:1/gmail/v1/users/me";
 
     GmailClient *c = gmail_connect(&cfg);
-    ASSERT(c != NULL, "connect with GMAIL_TEST_TOKEN: succeeds");
+    ASSERT(c != NULL, "connect with a test token: succeeds");
     gmail_disconnect(c);
-
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
 }
 
 static void test_set_progress(void) {
-    setenv("GMAIL_TEST_TOKEN", "tok", 1);
-    setenv("GMAIL_API_BASE_URL", "http://127.0.0.1:1/gmail/v1/users/me", 1);
-
     Config cfg = {0};
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "any";
+    cfg.gmail_test_token = "tok";
+    cfg.gmail_api_base = "http://127.0.0.1:1/gmail/v1/users/me";
     GmailClient *c = gmail_connect(&cfg);
     ASSERT(c != NULL, "set_progress: client created");
 
@@ -420,8 +415,6 @@ static void test_set_progress(void) {
     gmail_set_progress(c, NULL, NULL);
 
     gmail_disconnect(c);
-    unsetenv("GMAIL_TEST_TOKEN");
-    unsetenv("GMAIL_API_BASE_URL");
 }
 
 static void test_list_labels(void) {
@@ -1194,18 +1187,18 @@ static void run_stale_token_server(int listen_fd, int rounds) {
 
 /* A client whose access token is "stale_token"; the refresh goes to the mock. */
 static GmailClient *stale_client(int port) {
-    char api_base[128], tok_url[128];
+    static char api_base[128], tok_url[128];   /* the client borrows the account */
     snprintf(api_base, sizeof(api_base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
     snprintf(tok_url, sizeof(tok_url), "http://127.0.0.1:%d/token", port);
-    setenv("GMAIL_TEST_TOKEN", "stale_token", 1);
-    setenv("GMAIL_API_BASE_URL", api_base, 1);
     static Config cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake_refresh_token";
+    cfg.gmail_test_token = "stale_token";
+    cfg.gmail_api_base = api_base;
     GmailClient *c = gmail_connect(&cfg);
-    unsetenv("GMAIL_TEST_TOKEN");                 /* the refresh must ask the mock */
-    setenv("GMAIL_TEST_TOKEN_URL", tok_url, 1);
+    cfg.gmail_test_token = NULL;                  /* the refresh must ask the mock */
+    cfg.gmail_token_url = tok_url;
     return c;
 }
 
@@ -1238,8 +1231,6 @@ static void test_expired_token_is_refreshed_and_the_call_repeated(void) {
     int r_delete = gmail_delete_label(c, "Label_Fresh");
     gmail_disconnect(c);
 
-    unsetenv("GMAIL_TEST_TOKEN_URL");
-    unsetenv("GMAIL_API_BASE_URL");
     wait_child(pid);
     ASSERT(r_list == 0 && list_n == 1, "expired token: the label list is read after the refresh");
     ASSERT(r_create == 0 && id_ok, "expired token: the label is created after the refresh");
@@ -1284,8 +1275,6 @@ static void test_expired_token_that_cannot_be_refreshed_fails(void) {
     c = stale_client(port);
     int r3 = gmail_delete_label(c, "X");
     gmail_disconnect(c);
-    unsetenv("GMAIL_TEST_TOKEN_URL");
-    unsetenv("GMAIL_API_BASE_URL");
     wait_child(pid);
     ASSERT(r != 0 && r2 != 0 && r3 != 0, "refresh fails: each call reports the failure");
 }
@@ -1411,16 +1400,16 @@ static void test_error_401_cannot_refresh(void) {
     if (pid < 0) { ASSERT(0, "401: could not start mock server"); return; }
     char api_base[128];
     snprintf(api_base, sizeof(api_base), "http://127.0.0.1:%d/gmail/v1/users/me", port);
-    setenv("GMAIL_TEST_TOKEN", "test_access_token_12345", 1);
-    setenv("GMAIL_API_BASE_URL", api_base, 1);
     static Config cfg;               /* the client borrows it */
     cfg.gmail_mode = 1;
     cfg.gmail_refresh_token = "fake_refresh_token";
+    cfg.gmail_test_token = "test_access_token_12345";
+    cfg.gmail_api_base = api_base;
     GmailClient *c = gmail_connect(&cfg);
     ASSERT(c != NULL, "401: client connected");
     if (!c) { wait_child(pid); return; }
     cfg.gmail_refresh_token = NULL;
-    unsetenv("GMAIL_TEST_TOKEN");
+    cfg.gmail_test_token = NULL;
     ASSERT(gmail_trash(c, "m1") != 0, "401: fails");
     const char *e = gmail_last_error(c);
     ASSERT(strstr(e, "HTTP 401") && strstr(e, "UNAUTHENTICATED") &&

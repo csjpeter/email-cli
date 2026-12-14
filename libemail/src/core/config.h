@@ -32,6 +32,14 @@ typedef struct {
     char *gmail_refresh_token; /**< OAuth2 long-lived refresh token (persisted to config). */
     char *gmail_client_id;     /**< OAuth2 client ID override; NULL = use built-in default. */
     char *gmail_client_secret; /**< OAuth2 client secret override; NULL = use built-in default. */
+    /* Endpoints and test switches (EMAIL-347): never read from or written to
+     * config.ini.  The program's edge fills them (mail_account.h), a test sets
+     * them; NULL / 0 means the real Google service. */
+    char *gmail_api_base;      /**< Gmail REST base URL; NULL = Google's. */
+    char *gmail_token_url;     /**< OAuth2 token endpoint; NULL = Google's. */
+    char *gmail_test_token;    /**< Access token used as is, without a refresh (tests). */
+    char *gmail_oauth_state;   /**< Fixed OAuth2 state instead of a random one (tests). */
+    int   gmail_no_builtin_credentials; /**< 1 = act as a build without built-in client credentials. */
 } Config;
 
 /**

@@ -1273,22 +1273,30 @@ static void send_screen_say(SendScreen *ss, const char *text) {
  * @param init_cd   Optional initial CDResult for attachments (may be NULL).
  * Returns 0 on successful send, -1 on abort or SMTP error.
  */
-/* What the last compose did, for the embedded reply (EMAIL-307): the editor
- * was entered, a send was tried and failed, and the Message-ID of a sent one. */
-static int  g_compose_entered;
-static int  g_compose_send_failed;
-static char g_compose_sent_id[512];
+/* What a compose did, for the embedded reply (EMAIL-307): the editor was
+ * entered, a send was tried and failed, and the Message-ID of a sent one.
+ * Returned to the caller (EMAIL-347), not left in globals. */
+typedef struct {
+    int  entered;
+    int  send_failed;
+    char sent_id[512];
+} ComposeOutcome;
 
-static int cmd_compose_interactive(Config *cfg,
-                                   const char *prefill_to,
-                                   const char *prefill_cc,
-                                   const char *prefill_bcc,
-                                   const char *prefill_subject,
-                                   const char *reply_to_msg_id,
-                                   const char *prefill_body,
-                                   const CDResult *init_cd) {
+/* The outcome a compose writes: the caller's, or @p none when it wants none;
+ * cleared, the editor entered. */
+static ComposeOutcome *compose_outcome(ComposeOutcome *out, ComposeOutcome *none) {
+    ComposeOutcome *o = out ? out : none;
+    memset(o, 0, sizeof(*o));
+    o->entered = 1;
+    return o;
+}
+
+/* @p init_cd (never NULL) is what the compose dialog gave: the headers and
+ * the attachments; @p out_arg may be NULL. */
+static int cmd_compose_interactive(Config *cfg, const CDResult *init_cd, const char *reply_to_msg_id,
+                                   const char *prefill_body, ComposeOutcome *out_arg) {
     ensure_smtp_configured(cfg);
-    g_compose_entered = 1;
+    ComposeOutcome none, *out = compose_outcome(out_arg, &none);
 
     /* Mutable header state */
     char from_buf[512]  = "";
@@ -1300,17 +1308,17 @@ static int cmd_compose_interactive(Config *cfg,
 
     const char *from = from_address(cfg);
     if (from) strncpy(from_buf, from, sizeof(from_buf) - 1);
-    if (prefill_to)      strncpy(to_buf,    prefill_to,      sizeof(to_buf)    - 1);
-    if (prefill_cc)      strncpy(cc_buf,    prefill_cc,      sizeof(cc_buf)    - 1);
-    if (prefill_bcc)     strncpy(bcc_buf,   prefill_bcc,     sizeof(bcc_buf)   - 1);
-    if (prefill_subject) strncpy(subj_buf,  prefill_subject, sizeof(subj_buf)  - 1);
+    snprintf(to_buf,   sizeof(to_buf),   "%s", init_cd->to);
+    snprintf(cc_buf,   sizeof(cc_buf),   "%s", init_cd->cc);
+    snprintf(bcc_buf,  sizeof(bcc_buf),  "%s", init_cd->bcc);
+    snprintf(subj_buf, sizeof(subj_buf), "%s", init_cd->subj);
     if (reply_to_msg_id) strncpy(msgid_buf, reply_to_msg_id, sizeof(msgid_buf) - 1);
 
     /* Attachment list from initial compose dialog */
     char attach_paths[CD_MAX_ATTACH][CD_ATTACH_PATH_SZ];
     memset(attach_paths, 0, sizeof(attach_paths));
     int attach_count = 0;
-    if (init_cd && init_cd->attach_count > 0 && init_cd->attach_count <= CD_MAX_ATTACH) {
+    if (init_cd->attach_count > 0 && init_cd->attach_count <= CD_MAX_ATTACH) {
         memcpy(attach_paths, init_cd->attach_paths, sizeof(attach_paths));
         attach_count = init_cd->attach_count;
     }
@@ -1433,10 +1441,10 @@ static int cmd_compose_interactive(Config *cfg,
             logger_set_stderr(1);
             if (send_rc == 0) {
                 char *sid = mime_get_header(msg, "Message-ID");
-                snprintf(g_compose_sent_id, sizeof(g_compose_sent_id), "%s", sid ? sid : "");
+                snprintf(out->sent_id, sizeof(out->sent_id), "%s", sid ? sid : "");
                 free(sid);
             } else {
-                g_compose_send_failed = 1;
+                out->send_failed = 1;
             }
             free(msg);
             break;
@@ -1486,59 +1494,9 @@ static int cmd_compose_interactive(Config *cfg,
     return send_rc;
 }
 
-/** Returned by cmd_reply, cmd_forward and cmd_reply_all when the compose dialog
+/** Returned by cmd_reply and cmd_forward when the compose dialog
  *  was cancelled: nothing was sent and there is nothing to read (EMAIL-222). */
 #define CMD_DIALOG_CANCELLED 2
-
-/**
- * @brief Reply to a message identified by UID in the given folder.
- * Loads the message, extracts reply metadata, opens compose form.
- */
-static int cmd_reply(Config *cfg, const char *uid, const char *folder) {
-    ensure_smtp_configured(cfg);
-
-    /* Load raw message from the actual current folder */
-    char *raw = NULL;
-    if (local_msg_exists(folder, uid))
-        raw = local_msg_load(folder, uid);
-    else {
-        /* Temporarily override cfg->folder so fetch uses the right mailbox */
-        char *saved_folder = cfg->folder;
-        cfg->folder = (char *)folder;
-        raw = email_service_fetch_raw(cfg, uid);
-        cfg->folder = saved_folder;
-    }
-
-    if (!raw) {
-        fprintf(stderr, "Error: Could not load message UID %s.\n", uid);
-        return -1;
-    }
-
-    char *reply_to = NULL, *subject = NULL, *msg_id = NULL;
-    int rc = emc_reply_meta(raw, &reply_to, &subject, &msg_id) == EMC_OK ? 0 : -1;
-    if (rc != 0) {
-        free(raw);
-        fprintf(stderr, "Error: Could not parse message headers.\n");
-        return -1;
-    }
-
-    char *quoted = email_service_reply_quote(raw);
-    free(raw);
-
-    CDResult dlg = {0};
-    if (!compose_dialog(cfg, "Reply", reply_to, NULL, subject, &dlg)) {
-        rc = CMD_DIALOG_CANCELLED;
-    } else {
-        rc = cmd_compose_interactive(cfg, dlg.to, dlg.cc, dlg.bcc, dlg.subj, msg_id, quoted, &dlg);
-        if (rc == 0)
-            email_service_mark_answered(cfg, folder, uid);
-    }
-    free(quoted);
-    free(reply_to);
-    free(subject);
-    free(msg_id);
-    return rc;
-}
 
 /**
  * @brief Forward a message identified by UID in the given folder.
@@ -1581,7 +1539,7 @@ static int cmd_forward(Config *cfg, const char *uid, const char *folder) {
         free(quoted);
         return CMD_DIALOG_CANCELLED;
     }
-    int rc = cmd_compose_interactive(cfg, dlg.to, dlg.cc, dlg.bcc, dlg.subj, NULL, quoted, &dlg);
+    int rc = cmd_compose_interactive(cfg, &dlg, NULL, quoted, NULL);
     if (rc == 0) {
         /* Mark original message as Forwarded */
         Manifest *mf = manifest_load(folder);
@@ -1598,11 +1556,16 @@ static int cmd_forward(Config *cfg, const char *uid, const char *folder) {
     return rc;
 }
 
+/* The mail a reply answers: its UID and folder, and whether to all. */
+typedef struct { const char *uid; const char *folder; int all; } ReplyTarget;
+
 /**
- * @brief Reply-all to a message identified by UID in the given folder.
- * Extracts From → To, original To+Cc (minus own addr) → Cc.
+ * @brief Reply to a message identified by UID in the given folder: loads it,
+ * extracts the reply metadata, opens the compose form.  Reply-all (@p t->all)
+ * puts the original To+Cc (minus own addr) into Cc.
  */
-static int cmd_reply_all(Config *cfg, const char *uid, const char *folder) {
+static int cmd_reply(Config *cfg, const ReplyTarget *t, ComposeOutcome *out) {
+    const char *uid = t->uid, *folder = t->folder;
     ensure_smtp_configured(cfg);
 
     /* Load raw message */
@@ -1631,18 +1594,20 @@ static int cmd_reply_all(Config *cfg, const char *uid, const char *folder) {
     }
 
     /* Original To + Cc minus own address, joined with "; " */
-    char *cc_all = email_service_reply_all_cc(raw, from_address(cfg));
     char cc_buf[1024] = "";
-    if (cc_all) snprintf(cc_buf, sizeof(cc_buf), "%s", cc_all);
-    free(cc_all);
+    if (t->all) {
+        char *cc_all = email_service_reply_all_cc(raw, from_address(cfg));
+        if (cc_all) snprintf(cc_buf, sizeof(cc_buf), "%s", cc_all);
+        free(cc_all);
+    }
     char *quoted = email_service_reply_quote(raw);
     free(raw);
 
     CDResult dlg = {0};
-    if (!compose_dialog(cfg, "Reply All", reply_to, cc_buf[0] ? cc_buf : NULL, subject, &dlg)) {
+    if (!compose_dialog(cfg, t->all ? "Reply All" : "Reply", reply_to, cc_buf[0] ? cc_buf : NULL, subject, &dlg)) {
         rc = CMD_DIALOG_CANCELLED;
     } else {
-        rc = cmd_compose_interactive(cfg, dlg.to, dlg.cc, dlg.bcc, dlg.subj, msg_id, quoted, &dlg);
+        rc = cmd_compose_interactive(cfg, &dlg, msg_id, quoted, out);
         if (rc == 0)
             email_service_mark_answered(cfg, folder, uid);
     }
@@ -1845,28 +1810,26 @@ static int run_embed(int argc, char **argv, int sub_i) {
         return EXIT_FAILURE;
     }
     if (is_compose) {
-        g_compose_entered = g_compose_send_failed = 0;
-        g_compose_sent_id[0] = '\0';
+        ComposeOutcome co = {0};
         TermRawState *rs = terminal_raw_enter();
         CDResult dlg;
         memset(&dlg, 0, sizeof(dlg));
         int cr = CMD_DIALOG_CANCELLED;
         if (compose_dialog(cfg, "New Message", to, NULL, subject, &dlg))
-            cr = cmd_compose_interactive(cfg, dlg.to, dlg.cc, dlg.bcc, dlg.subj,
-                                         NULL, file_body, &dlg);
+            cr = cmd_compose_interactive(cfg, &dlg, NULL, file_body, &co);
         terminal_raw_exit(&rs);
         if (isatty(STDOUT_FILENO)) {
             printf("\033[?25h\033[2J\033[H");
             fflush(stdout);
         }
         int cancelled = cr == CMD_DIALOG_CANCELLED ||
-                        (cr != 0 && g_compose_entered && !g_compose_send_failed);
+                        (cr != 0 && co.entered && !co.send_failed);
         int rcode = cr == 0 ? EXIT_SUCCESS : (cancelled ? 2 : EXIT_FAILURE);
         if (cr != 0 && !cancelled)
             fprintf(stderr, "Error: the new message was not sent.\n");
         if (json && (cr == 0 || cancelled)) {
             printf("{\"sent\":%s,\"id\":", cr == 0 ? "true" : "false");
-            email_service_print_json_string(cr == 0 ? g_compose_sent_id : "");
+            email_service_print_json_string(cr == 0 ? co.sent_id : "");
             printf(",\"cancelled\":%s}\n", cancelled ? "true" : "false");
             fflush(stdout);
         }
@@ -1876,10 +1839,9 @@ static int run_embed(int argc, char **argv, int sub_i) {
     }
     if (is_reply) {
         const char *rf = folder ? folder : (cfg->folder ? cfg->folder : "INBOX");
-        g_compose_entered = g_compose_send_failed = 0;
-        g_compose_sent_id[0] = '\0';
+        ComposeOutcome co = {0};
         TermRawState *rs = terminal_raw_enter();
-        int rr = all ? cmd_reply_all(cfg, uid, rf) : cmd_reply(cfg, uid, rf);
+        int rr = cmd_reply(cfg, &(ReplyTarget){ uid, rf, all }, &co);
         terminal_raw_exit(&rs);
         if (isatty(STDOUT_FILENO)) {
             printf("\033[?25h\033[2J\033[H");
@@ -1888,7 +1850,7 @@ static int run_embed(int argc, char **argv, int sub_i) {
         /* 0 sent; the dialog or the editor left without a send: cancelled;
          * a message that could not be loaded or a failed send: error. */
         int cancelled = rr == CMD_DIALOG_CANCELLED ||
-                        (rr != 0 && g_compose_entered && !g_compose_send_failed);
+                        (rr != 0 && co.entered && !co.send_failed);
         int rcode = rr == 0 ? EXIT_SUCCESS : (cancelled ? 2 : EXIT_FAILURE);
         if (rr != 0 && !cancelled)
             fprintf(stderr, "Error: the reply to UID %s in folder %s was not sent.\n",
@@ -1899,7 +1861,7 @@ static int run_embed(int argc, char **argv, int sub_i) {
             printf(",\"folder\":");
             email_service_print_json_string(rf);
             printf(",\"id\":");
-            email_service_print_json_string(rr == 0 ? g_compose_sent_id : "");
+            email_service_print_json_string(rr == 0 ? co.sent_id : "");
             printf(",\"cancelled\":%s}\n", cancelled ? "true" : "false");
             fflush(stdout);
         }
@@ -2059,8 +2021,7 @@ static char *run_browser(Config *sel_cfg, const char *init, int *go_up) {
         free(sel);
         CDResult dlg = {0};
         if (compose_dialog(sel_cfg, "New Message", NULL, NULL, NULL, &dlg)) {
-            cmd_compose_interactive(sel_cfg, dlg.to, dlg.cc, dlg.bcc,
-                                    dlg.subj, NULL, NULL, &dlg);
+            cmd_compose_interactive(sel_cfg, &dlg, NULL, NULL, NULL);
             pause_return_to_inbox();
         }
     }
@@ -2074,6 +2035,18 @@ static void on_sigterm(int sig) {
 #else
     _exit(128 + sig);
 #endif
+}
+
+/* Opens the local store of the chosen account (EMAIL-347: checked, so the
+ * account is never shown on another's store): NULL, or the flash that says
+ * it could not, the cause on the error line, the account released. */
+static const char *account_store_refused(Config **cfg) {
+    if (local_store_init((*cfg)->host, (*cfg)->user) == 0) return NULL;
+    logger_error("cannot open the local store of %s: %s",
+                 (*cfg)->user ? (*cfg)->user : "?", local_store_last_error());
+    config_free(*cfg);
+    *cfg = NULL;
+    return "  Cannot open the local store of the account; the error line says why.";
 }
 
 int main(int argc, char *argv[]) {
@@ -2196,10 +2169,10 @@ int main(int argc, char *argv[]) {
     if (!cfg) {
         cfg = setup_wizard_run();
         if (cfg) {
-            if (config_save_to_store(cfg) != 0) {
-                logger_error("Failed to save configuration: %s", config_last_error());
-                fprintf(stderr, "Error: Failed to save configuration to disk: %s\n",
-                        config_last_error()[0] ? config_last_error() : "unknown cause");
+            RAII_STRING char *why = NULL;
+            if (config_save_account_why(cfg, &why) != 0) {
+                logger_error("Failed to save configuration: %s", config_why(why));
+                fprintf(stderr, "Error: Failed to save configuration to disk: %s\n", config_why(why));
             } else {
                 printf("Configuration saved. Run 'email-sync' to download your mail.\n");
                 /* Test the credential now rather than letting the first sync
@@ -2229,8 +2202,7 @@ int main(int argc, char *argv[]) {
             memset(&dlg, 0, sizeof(dlg));
             int cr = -1;
             if (compose_dialog(cfg, "New Message", NULL, NULL, NULL, &dlg))
-                cr = cmd_compose_interactive(cfg, dlg.to, dlg.cc, dlg.bcc,
-                                             dlg.subj, NULL, NULL, &dlg);
+                cr = cmd_compose_interactive(cfg, &dlg, NULL, NULL, NULL);
             rc = (cr == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 
         } else if (strcmp(subcmd, "send") == 0) {
@@ -2293,7 +2265,7 @@ int main(int argc, char *argv[]) {
                                 "Run 'email-tui reply --help' for usage.\n");
             } else {
                 const char *folder = cfg->folder ? cfg->folder : "INBOX";
-                int rr = cmd_reply(cfg, uid, folder);
+                int rr = cmd_reply(cfg, &(ReplyTarget){ uid, folder, 0 }, NULL);
                 rc = (rr == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
             }
         }
@@ -2388,7 +2360,7 @@ int main(int argc, char *argv[]) {
             /* acc == 1: Enter → open account */
         }
 
-        local_store_init(sel_cfg->host, sel_cfg->user);
+        if ((acc_flash = account_store_refused(&sel_cfg)) != NULL) continue;
 
         /* Remember this as the last-used account for next startup */
         if (sel_cfg->user)
@@ -2506,8 +2478,7 @@ int main(int argc, char *argv[]) {
                 /* 'c' → compose new message via pre-compose dialog */
                 CDResult dlg = {0};
                 if (compose_dialog(sel_cfg, "New Message", NULL, NULL, NULL, &dlg)) {
-                    cmd_compose_interactive(sel_cfg, dlg.to, dlg.cc, dlg.bcc,
-                                            dlg.subj, NULL, NULL, &dlg);
+                    cmd_compose_interactive(sel_cfg, &dlg, NULL, NULL, NULL);
                     /* Pause so the user can read the send result before the
                      * list re-renders and clears the screen.  A cancelled
                      * dialog has nothing to read (EMAIL-222). */
@@ -2516,7 +2487,7 @@ int main(int argc, char *argv[]) {
             } else if (ret == 3) {
                 /* 'r' → reply to current message */
                 const char *af = opts.action_folder[0] ? opts.action_folder : tui_folder;
-                if (cmd_reply(sel_cfg, opts.action_uid, af) != CMD_DIALOG_CANCELLED)
+                if (cmd_reply(sel_cfg, &(ReplyTarget){ opts.action_uid, af, 0 }, NULL) != CMD_DIALOG_CANCELLED)
                     pause_return_to_inbox();
             } else if (ret == 4) {
                 /* background sync finished → re-list to show new messages */
@@ -2536,7 +2507,7 @@ int main(int argc, char *argv[]) {
                 /* 'A' → reply-all */
                 {
                     const char *af = opts.action_folder[0] ? opts.action_folder : tui_folder;
-                    if (cmd_reply_all(sel_cfg, opts.action_uid, af) != CMD_DIALOG_CANCELLED)
+                    if (cmd_reply(sel_cfg, &(ReplyTarget){ opts.action_uid, af, 1 }, NULL) != CMD_DIALOG_CANCELLED)
                         pause_return_to_inbox();
                 }
             } else if (ret < 0) {

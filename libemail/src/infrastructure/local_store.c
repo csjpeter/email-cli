@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <time.h>
 
+/* The words of the last failure, of the selected store (EMAIL-347: kept with it). */
 static char g_last_error[1200];
 
 const char *local_store_last_error(void) { return g_last_error; }
@@ -35,6 +36,8 @@ void store_set_text(const char *text) {
 
 /* ── Account base path (set by local_store_init) ─────────────────────── */
 
+/* The selected store (EMAIL-347 keeps it, with a reason: the store functions
+ * act on it until they take a LocalStore, local_store_handle.c). */
 static char g_account_base[8192];
 static char g_account_name[520];
 /** The account directory of the store; "" before local_store_init(). */
@@ -85,6 +88,11 @@ int local_store_init(const char *host_url, const char *username) {
 }
 
 const char *local_store_account_name(void) { return g_account_name; }
+
+void store_select(const char *base, const char *name) {
+    snprintf(g_account_base, sizeof(g_account_base), "%s", base);
+    snprintf(g_account_name, sizeof(g_account_name), "%s", name);
+}
 
 /* ── Reverse digit bucketing helpers ─────────────────────────────────── */
 
@@ -623,34 +631,10 @@ int ui_pref_get_int(const char *key, int default_val) {
 }
 
 int ui_pref_set_int(const char *key, int value) {
-    const char *data_base = platform_data_dir();
-    if (!data_base) return -1;
-    RAII_STRING char *dir = NULL;
-    if (asprintf(&dir, "%s/email-cli", data_base) == -1) return -1;
-    if (fs_mkdir_p(dir, 0700) != 0) return -1;
-    RAII_STRING char *path = ui_pref_path();
-    if (!path) return -1;
-
-    char *existing = load_file(path);
-
-    RAII_STRING char *tmp = NULL;
-    RAII_FILE FILE *fp = store_replace_open(path, &tmp);
-    if (!fp) { free(existing); return -1; }
-
-    size_t klen = strlen(key);
-    if (existing) {
-        char *line = existing;
-        while (*line) {
-            char *nl = strchr(line, '\n');
-            size_t llen = nl ? (size_t)(nl - line + 1) : strlen(line);
-            if (!(strncmp(line, key, klen) == 0 && line[klen] == '='))
-                fwrite(line, 1, llen, fp);
-            line += llen;
-        }
-        free(existing);
-    }
-    fprintf(fp, "%s=%d\n", key, value);
-    return store_replace_commit(&fp, tmp, path);
+    /* The same line as a string, "%d" (EMAIL-347: one rewrite of the file). */
+    RAII_STRING char *v = NULL;
+    if (asprintf(&v, "%d", value) == -1) return -1;
+    return ui_pref_set_str(key, v);
 }
 
 char *ui_pref_get_str(const char *key) {

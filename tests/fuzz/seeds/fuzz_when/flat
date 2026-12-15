@@ -1,0 +1,1 @@
+from:a and age-gt:30 or !body:x

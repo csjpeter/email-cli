@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Peter Csaszar (Császár Péter)
+# Created: 2026-12-15
+# EMAIL-350: builds every fuzz target into OUTDIR with $CC (the security sweep: afl-cc; the replay of gate 1: cc plus $FUZZ_CFLAGS).  Usage: build OUTDIR
+set -eu
+out=${1:?output directory}
+mkdir -p "$out"
+cc=${CC:-cc}
+inc="-Ilibemail/src -Ilibemail/src/core -Ilibemail/src/infrastructure -Ilibemail/src/platform -Ilibemail-client/src -Itests/fuzz"
+core="libemail/src/core"
+for t in fuzz_json fuzz_html fuzz_mime fuzz_when; do
+    case $t in
+    fuzz_json) src="libemail-client/src/json_util.c" ;;
+    fuzz_html) src="$core/html_parser.c" ;;
+    fuzz_mime) src="$core/mime_util.c $core/html_parser.c $core/html_render.c $core/fs_util.c $core/charset.c libemail/src/platform/posix/html_medium.c libemail/src/platform/posix/path.c" ;;
+    fuzz_when) src="libemail/src/infrastructure/when_expr.c" ;;
+    esac
+    # shellcheck disable=SC2086
+    $cc -std=gnu11 -D_GNU_SOURCE -g -O1 ${FUZZ_CFLAGS:-} $inc tests/fuzz/$t.c $src -o "$out/$t"
+done

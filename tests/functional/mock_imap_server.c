@@ -464,7 +464,7 @@ static char *build_legacy_content(int is_header, const char **section_out) {
                  "<img alt=\"Test image\" width=100>"
                  /* Line N<br> entries removed — total rendered output ≤23 rows
                   * so headers stay visible in a 24-row PTY (24th '\n' scrolls). */
-                 "<a href=\"https://click.example.com/test\">Click here</a>"
+                 "<a href=\"https://click.example.com/test?a=1&amp;b=2\">Click here</a>"
                  "</body>"
                  "</html>\r\n"
                  "%s"

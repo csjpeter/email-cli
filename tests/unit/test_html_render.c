@@ -1336,7 +1336,22 @@ void test_html_render_url_isolation(void)
 #undef URL2
 }
 
+static void check_attr_entities(void) {
+    /* Entities in attribute values: the shown URL and alt (EMAIL-348) */
+    {
+        char *r = html_render("<a href=\"https://example.org/news/?op=edit&amp;auth=abc123\">"
+                              "edit</a><img alt=\"Q&amp;A\">", 0, 0);
+        ASSERT(r != NULL, "a href entity: not NULL");
+        ASSERT(strstr(r, "https://example.org/news/?op=edit&auth=abc123") != NULL,
+               "a href entity: URL decoded");
+        ASSERT(strstr(r, "&amp;") == NULL, "a href entity: no '&amp;' left");
+        ASSERT(strstr(r, "[Q&A]") != NULL, "img alt entity: decoded");
+        free(r);
+    }
+}
+
 void test_html_render_url_color(void) {
+    check_attr_entities();
     /* Plain-text URL in ANSI mode must be wrapped in blue (ESC[34m / ESC[39m) */
     {
         char *r = html_render("https://example.com/path", 80, 1);

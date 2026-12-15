@@ -63,7 +63,10 @@ The following elements are treated as self-closing (no closing tag expected):
 
 ### Entity Decoding
 
-Performed in `html_decode_entities()` on all text content and attribute values.
+Performed in `decode_entities()` on all text content and attribute values
+(quoted and unquoted alike), so a link's `href` is shown with `&`, not `&amp;`,
+and an image's `alt` is shown decoded.  Only a reference ending in `;` is
+decoded; a bare `&` stays as it is.
 
 **Named entities:**
 
@@ -97,7 +100,8 @@ Performed in `html_decode_entities()` on all text content and attribute values.
 
 **Numeric entities:** `&#N;` (decimal) and `&#xHH;` (hex) are decoded to UTF-8.
 
-Unknown entities are passed through unchanged.
+Unknown entities are passed through unchanged.  A numeric reference to a
+control character other than tab and line feed becomes `?`.
 
 ---
 

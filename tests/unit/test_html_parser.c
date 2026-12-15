@@ -8,6 +8,46 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* The entity cases at the edges: out of range, and in attribute values. */
+static void check_entity_edges(void) {
+    /* 38. Codepoint > 0x10FFFF → cp_to_utf8 returns 0 (entity dropped) */
+    {
+        /* &#x200000; is 0x200000 > 0x10FFFF → cp_to_utf8 returns 0, entity skipped */
+        RAII_HTML_NODE HtmlNode *r = html_parse("&#x200000;");
+        ASSERT(r != NULL, "cp>0x10FFFF: root not NULL");
+        /* Entity is dropped: text node has empty text or no children */
+        HtmlNode *c = r->first_child;
+        /* Either no child (empty text) or text is empty string */
+        if (c) {
+            ASSERT(c->type == HTML_NODE_TEXT, "cp>0x10FFFF: text node type");
+            ASSERT(c->text != NULL && c->text[0] == '\0',
+                   "cp>0x10FFFF: entity dropped → empty text");
+        }
+    }
+
+    /* 39. Attribute values are entity-decoded like text (EMAIL-348) */
+    {
+        static const struct { const char *html, *want, *what; } CASES[] = {
+            {"<a href=\"u?a=1&amp;b=2\">x</a>",  "u?a=1&b=2",  "attr: named, double quoted"},
+            {"<a href='u?a=1&#38;b=2'>x</a>",    "u?a=1&b=2",  "attr: decimal, single quoted"},
+            {"<a href=\"u?a=1&#x26;b=2\">x</a>", "u?a=1&b=2",  "attr: hex"},
+            {"<a href=u?a=1&amp;b=2>x</a>",      "u?a=1&b=2",  "attr: unquoted, ends at '>'"},
+            {"<a href=u?a=1&amp;b=2 id=i>x</a>", "u?a=1&b=2",  "attr: unquoted, ends at space"},
+            {"<a href=\"u?a=1&b=2&foo;&\">x</a>", "u?a=1&b=2&foo;&",
+                                                 "attr: bare '&' and unknown entity stay"},
+            {"<a href=\"&#27;[2J\">x</a>",       "?[2J",       "attr: no control character"},
+        };
+        for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+            RAII_HTML_NODE HtmlNode *r = html_parse(CASES[i].html);
+            const char *v = r ? html_attr_get(r->first_child, "href") : NULL;
+            ASSERT(v && strcmp(v, CASES[i].want) == 0, CASES[i].what);
+        }
+        RAII_HTML_NODE HtmlNode *r = html_parse("<img alt=\"Q&amp;A &eacute;\" title=\"\">");
+        const char *alt = r ? html_attr_get(r->first_child, "alt") : NULL;
+        ASSERT(alt && strcmp(alt, "Q&A \xc3\xa9") == 0, "attr: img alt decoded");
+    }
+}
+
 void test_html_parser(void) {
 
     /* 1. NULL input → NULL */
@@ -439,18 +479,5 @@ void test_html_parser(void) {
                "latin1 multi: entities decoded in sentence");
     }
 
-    /* 38. Codepoint > 0x10FFFF → cp_to_utf8 returns 0 (entity dropped) */
-    {
-        /* &#x200000; is 0x200000 > 0x10FFFF → cp_to_utf8 returns 0, entity skipped */
-        RAII_HTML_NODE HtmlNode *r = html_parse("&#x200000;");
-        ASSERT(r != NULL, "cp>0x10FFFF: root not NULL");
-        /* Entity is dropped: text node has empty text or no children */
-        HtmlNode *c = r->first_child;
-        /* Either no child (empty text) or text is empty string */
-        if (c) {
-            ASSERT(c->type == HTML_NODE_TEXT, "cp>0x10FFFF: text node type");
-            ASSERT(c->text != NULL && c->text[0] == '\0',
-                   "cp>0x10FFFF: entity dropped → empty text");
-        }
-    }
+    check_entity_edges();
 }

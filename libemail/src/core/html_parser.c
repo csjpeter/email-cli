@@ -91,12 +91,6 @@ static void node_add_child(HtmlNode *parent, HtmlNode *child) {
     else parent->last_child->next_sibling = child;
     parent->last_child = child;
 }
-static void attr_prepend(HtmlNode *elem, char *name, char *value) {
-    HtmlAttr *a = calloc(1, sizeof(*a));
-    if (!a) { free(name); free(value); return; }
-    a->name = name; a->value = value; a->next = elem->attrs; elem->attrs = a;
-}
-
 /* ── Entity decoder ─────────────────────────────────────────────────── */
 
 static const struct { const char *name; unsigned cp; } ENTITIES[] = {
@@ -187,6 +181,17 @@ static char *decode_entities(const char *in) {
     }
     out[n] = '\0';
     return out;
+}
+
+/* Add an attribute to elem (takes ownership of name and value). The value is
+ * entity-decoded like text (EMAIL-348); if that fails for lack of memory, the
+ * raw value is kept, as flush_text() does. */
+static void attr_prepend(HtmlNode *elem, char *name, char *value) {
+    HtmlAttr *a = calloc(1, sizeof(*a));
+    if (!a) { free(name); free(value); return; }
+    char *decoded = decode_entities(value);
+    if (decoded) { free(value); value = decoded; }
+    a->name = name; a->value = value; a->next = elem->attrs; elem->attrs = a;
 }
 
 /* ── Open-element stack ─────────────────────────────────────────────── */

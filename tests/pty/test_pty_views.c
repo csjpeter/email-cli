@@ -1054,7 +1054,7 @@ static void test_interactive_show_search_then_unread_keys(void) {
  * Acceptance criteria:
  *   - URLs (https://…) appear on their own line.
  *   - The URL text is rendered with ANSI foreground color 34 (blue).
- *   - Non-URL text is NOT blue.
+ *   - Non-URL text is NOT blue; "&amp;" of the href shows as "&" (EMAIL-348).
  * ══════════════════════════════════════════════════════════════════════
  */
 static void test_interactive_show_url_rendered(void) {
@@ -1071,7 +1071,7 @@ static void test_interactive_show_url_rendered(void) {
     pty_send_key(s, PTY_KEY_END);
     PTY_AWAIT(s, (pty_screen_contains(s, "https://click.example.com/test")) &&
                  (find_row(s, "https://click.example.com/test") >= 0));
-    ASSERT_SCREEN_CONTAINS(s, "https://click.example.com/test");
+    ASSERT_SCREEN_CONTAINS(s, "https://click.example.com/test?a=1&b=2");
     /* Verify URL is rendered in blue (ANSI color 34) */
     int url_row = find_row(s, "https://click.example.com/test");
     ASSERT(url_row >= 0, "show URL: row found");

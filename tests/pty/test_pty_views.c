@@ -1054,8 +1054,7 @@ static void test_interactive_show_search_then_unread_keys(void) {
  * Acceptance criteria:
  *   - URLs (https://…) appear on their own line.
  *   - The URL text is rendered with ANSI foreground color 34 (blue).
- *   - Non-URL text is NOT blue.
- *   - "&amp;" of the href is shown as "&" (EMAIL-348).
+ *   - Non-URL text is NOT blue; "&amp;" of the href shows as "&" (EMAIL-348).
  * ══════════════════════════════════════════════════════════════════════
  */
 static void test_interactive_show_url_rendered(void) {

@@ -84,8 +84,8 @@ old=$(find "$PKG" -maxdepth 1 \( -name 'libemail-client0_*' -o -name 'libemail-c
 [ -f "$rt" ] && ok "1.17 libemail-client$series is built" || bad "1.17 no runtime package: $rt"
 [ -f "$dev" ] && ok "1.18 libemail-client$series-dev is built" || bad "1.18 no dev package: $dev"
 if [ -f "$rt" ] && [ -f "$dev" ]; then
-    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client$series (= $(dpkg-deb -f "$rt" Version)), libssl-dev" ] \
-        && ok "1.19 -dev depends exactly on the runtime package of the same build, and on libssl-dev" \
+    [ "$(dpkg-deb -f "$dev" Depends)" = "libemail-client$series (= $(dpkg-deb -f "$rt" Version)), libssl-dev, zlib1g-dev, libzstd-dev" ] \
+        && ok "1.19 -dev depends exactly on the runtime package of the same build, and on libssl-dev, zlib1g-dev, libzstd-dev" \
         || bad "1.19 -dev Depends: $(dpkg-deb -f "$dev" Depends)"
     rtdeps=$(dpkg-deb -f "$rt" Depends)
     case "$rtdeps" in *"(="*|*"(<<"*|*"(<="*) bad "1.20 runtime exact or upper-bound: $rtdeps" ;; *) ok "1.20 runtime dependencies only look upward" ;; esac
@@ -136,6 +136,24 @@ if [ -f "$rt" ] && [ -f "$dev" ]; then
     done
     [ -z "$missing" ] && ok "1.35 every pkg-config module the .pc requires is a dependency of -dev" \
         || bad "1.35 -dev lacks the packages of:$missing (Depends: $devdeps)"
+    # Every library of the static link line (`pkg-config --libs --static`, what
+    # a consumer on a host with only -dev installed gets) comes with a
+    # dependency of -dev (EMAIL-349).
+    libs=$(PKG_CONFIG_PATH="$arch/pkgconfig" pkg-config --libs-only-l --static "email-client-$series") \
+        || libs="-lpkg-config-failed"
+    missing=""
+    for flag in $libs; do
+        case "$flag" in
+            -lemail-client|-ldl|-lpthread|-pthread) continue ;;
+            -lssl|-lcrypto) want=libssl-dev ;;
+            -lz) want=zlib1g-dev ;;
+            -lzstd) want=libzstd-dev ;;
+            *) want="(no package known for $flag)" ;;
+        esac
+        case ", $devdeps," in *", $want,"*|*", $want ("*) ;; *) missing="$missing $flag->$want" ;; esac
+    done
+    [ -z "$missing" ] && ok "1.36 every library of the static link line is a dependency of -dev" \
+        || bad "1.36 -dev lacks the packages of:$missing (Depends: $devdeps)"
     mkdir -p "$lib/consumer"
     cp "$lib/use.c" "$lib/consumer/use.c"
     printf 'cmake_minimum_required(VERSION 3.20)\nproject(c C)\nfind_package(email-client %s REQUIRED)\nadd_executable(use use.c)\ntarget_link_libraries(use PRIVATE email-client::email-client)\nadd_executable(use_static use.c)\ntarget_link_libraries(use_static PRIVATE email-client::email-client_static)\n' "$series" > "$lib/consumer/CMakeLists.txt"

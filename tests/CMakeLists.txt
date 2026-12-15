@@ -92,6 +92,7 @@ project_test(functional run_static_binaries SCRIPT functional/run_static_binarie
 project_test(functional run_term SCRIPT functional/run_term.sh)
 project_test(functional run_private_names SCRIPT functional/run_private_names.sh)
 project_test(functional run_source_header SCRIPT functional/run_source_header.sh)
+project_test(functional run_fuzz_replay SCRIPT functional/run_fuzz_replay.sh)
 project_test(functional run_timing SCRIPT functional/run_timing.sh)
 project_test(functional run_queue SCRIPT functional/run_queue.sh)
 project_test(functional run_test_names SCRIPT functional/run_test_names.sh)

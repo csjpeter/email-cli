@@ -267,6 +267,17 @@ after.  The unit runner (ASan in `./manage.sh test`) compiles them as suites:
 ids in the Gmail modify and create bodies, the bounded error text) runs as
 `./manage.sh test test_security_gmail_request_bounds`.
 
+## Attack surface and fuzz targets (EMAIL-350)
+
+`tests/security/surface.conf` declares the attack surface (`man 5 surface.conf`):
+the programs open no listener, so it holds `fuzz-seconds` alone.  Every parser
+of outside input has a fuzz target in `tests/fuzz/`: `fuzz_json` (Gmail JSON),
+`fuzz_html`, `fuzz_mime` (received messages), `fuzz_when` (rule conditions).
+`tests/fuzz/build OUTDIR` builds them with `$CC`; seeds live in
+`tests/fuzz/seeds/<target>/`, a crash input found by a sweep is stored in
+`tests/fuzz/crashes/<target>/`.  The functional test `run_fuzz_replay` builds
+the targets under ASan+UBSan and replays both directories in gate 1.
+
 ## `email_service.c` against in-process mocks (EMAIL-335)
 
 `tests/unit/test_email_service_net.inc` drives the mail service the way a user does,

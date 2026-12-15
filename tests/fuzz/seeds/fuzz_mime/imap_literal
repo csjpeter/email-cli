@@ -1,0 +1,4 @@
+* 1 FETCH (BODY[] {5}
+hello
+)
+mx.example.org; dmarc=pass header.from=example.org; spf=fail

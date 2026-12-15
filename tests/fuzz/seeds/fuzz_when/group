@@ -1,0 +1,1 @@
+from:*@example.org* or (subject:*news* and not label:INBOX)

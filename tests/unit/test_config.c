@@ -514,6 +514,8 @@ static void put_file(const char *p, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 
+static void test_config_folder_view_mode(void);
+
 void test_config_settings_dropin(void) {
     char *old_home = getenv("HOME");
     char *old_xdg  = getenv("XDG_CONFIG_HOME");
@@ -585,11 +587,12 @@ void test_config_settings_dropin(void) {
     if (old_home) setenv("HOME", old_home, 1); else unsetenv("HOME");
     if (old_xdg)  setenv("XDG_CONFIG_HOME", old_xdg, 1); else unsetenv("XDG_CONFIG_HOME");
     app_settings_reload();
+    test_config_folder_view_mode();   /* the second key of the same drop-in (EMAIL-351) */
 }
 
 /* ── folder_view_mode: one home, the operator drop-in (EMAIL-351) ───── */
 
-void test_config_folder_view_mode(void) {
+static void test_config_folder_view_mode(void) {
     char *old_home = getenv("HOME");
     char *old_xdg  = getenv("XDG_CONFIG_HOME");
     char *old_data = getenv("XDG_DATA_HOME");
@@ -608,13 +611,11 @@ void test_config_folder_view_mode(void) {
     app_settings_reload();
 
     ASSERT(app_settings_get_folder_view_mode() == 1, "fvm: shipped default is tree");
-    ASSERT(strcmp(app_settings_folder_view_mode_source(), "shipped") == 0, "fvm: source shipped");
 
     ASSERT(app_settings_set_folder_view_mode(0) == 0, "fvm: flat saved");
     ASSERT(strcmp(slurp(op, buf, sizeof(buf)), "folder_view_mode=0\n") == 0,
            "fvm: the operator drop-in holds only the key that differs");
     ASSERT(!file_exists(ui), "fvm: nothing is written to ui.ini");
-    ASSERT(strncmp(app_settings_folder_view_mode_source(), "operator", 8) == 0, "fvm: source operator");
     app_settings_reload();
     ASSERT(app_settings_get_folder_view_mode() == 0, "fvm: a new process reads the drop-in");
 

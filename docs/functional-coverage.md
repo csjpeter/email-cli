@@ -112,7 +112,7 @@ recorded weakness, not coverage of the promise.
 | `email-sync --rebuild-contacts` | F:55.2 | |
 | `email-sync --rebuild-index` | F:27.3 F:27.6 | |
 | `email-sync --reconcile` | F:30.9 | |
-| `email-sync --scheduled` | U:test_main_tools:test_sync_scheduled | the cron beat; the crontab line is checked by F:116.51 |
+| `email-sync --scheduled` | F:116.51 | the cron beat; unit test `test_sync_scheduled` |
 | `email-sync --verbose` | F:35.3 F:35.4 | |
 
 ## email-import-rules

@@ -65,13 +65,9 @@ static const SettingDef SETTING_DEFS[SET_COUNT] = {
     { "folder_view_mode",       1, 0 },   /* 1 = tree, 0 = flat (EMAIL-351) */
 };
 
-#define SOURCE_LEN 4400
-/* The cached settings of this process. */
-static struct {
-    int  loaded;
-    int  values[SET_COUNT];
-    char sources[SET_COUNT][SOURCE_LEN];
-} g_settings;
+static int  g_obfuscation_loaded = 0;
+static int  g_credential_obfuscation = 1; /* shipped default: ON */
+static char g_obfuscation_source[4400] = "shipped";
 
 /** Integer value of @p text (0 when it is not a number). */
 static int setting_int(const char *text) {
@@ -154,11 +150,11 @@ static char **settings_list(const char *dir, int skip_operator, size_t *n) {
  * file when @p skip_operator.  @p sources (may be NULL) receives where each
  * effective value comes from.
  */
-static void settings_effective(int skip_operator, int *vals, char (*sources)[SOURCE_LEN]) {
+static void settings_effective(int skip_operator, int *vals, char *source, size_t ssize) {
     for (int i = 0; i < SET_COUNT; i++) {
         vals[i] = SETTING_DEFS[i].dflt;
-        if (sources) snprintf(sources[i], SOURCE_LEN, "shipped");
     }
+    if (source) snprintf(source, ssize, "shipped");
     RAII_STRING char *dir = get_settings_dir();
     size_t n = 0;
     char **names = dir ? settings_list(dir, skip_operator, &n) : NULL;
@@ -167,10 +163,12 @@ static void settings_effective(int skip_operator, int *vals, char (*sources)[SOU
         snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
         int found[SET_COUNT] = { 0 };
         settings_read_file(path, vals, found);
-        int op = strcmp(names[i], SETTINGS_OPERATOR_FILE) == 0;
-        for (int k = 0; k < SET_COUNT && sources; k++)
-            if (found[k])
-                snprintf(sources[k], SOURCE_LEN, op ? "operator (%s)" : "drop-in %s", path);
+        if (found[SET_OBFUSCATION] && source) {
+            if (strcmp(names[i], SETTINGS_OPERATOR_FILE) == 0)
+                snprintf(source, ssize, "operator (%s)", path);
+            else
+                snprintf(source, ssize, "drop-in %s", path);
+        }
         free(names[i]);
     }
     free(names);
@@ -221,8 +219,8 @@ static void settings_migrate_legacy(void) {
      * after the last drop-in: its value wins and is moved into the drop-in. */
     if (found[SET_OBFUSCATION]) {
         int base[SET_COUNT], cur[SET_COUNT];
-        settings_effective(1, base, NULL);
-        settings_effective(0, cur, NULL);
+        settings_effective(1, base, NULL, 0);
+        settings_effective(0, cur, NULL, 0);
         cur[SET_OBFUSCATION] = legacy[SET_OBFUSCATION];
         if (settings_write_operator(cur, base) != 0)
             return; /* keep the old file; try again next run */
@@ -241,8 +239,8 @@ static void settings_migrate_ui_ini(void) {
     RAII_STRING char *old = ui_pref_get_str("folder_view_mode");
     if (!old) return;
     int base[SET_COUNT], cur[SET_COUNT];
-    settings_effective(1, base, NULL);
-    settings_effective(0, cur, NULL);
+    settings_effective(1, base, NULL, 0);
+    settings_effective(0, cur, NULL, 0);
     cur[SET_FOLDER_VIEW] = setting_int(old) ? 1 : 0;
     if (settings_write_operator(cur, base) != 0) return; /* try again next run */
     if (ui_pref_set_str("folder_view_mode", NULL) != 0)
@@ -250,59 +248,55 @@ static void settings_migrate_ui_ini(void) {
 }
 
 static void load_settings_once(void) {
-    if (g_settings.loaded) return;
-    g_settings.loaded = 1;
+    if (g_obfuscation_loaded) return;
+    g_obfuscation_loaded = 1;
     settings_migrate_legacy();
-    settings_migrate_ui_ini();
-    settings_effective(0, g_settings.values, g_settings.sources);
+    int vals[SET_COUNT];
+    settings_effective(0, vals, g_obfuscation_source, sizeof(g_obfuscation_source));
+    g_credential_obfuscation = vals[SET_OBFUSCATION];
 }
 
 int app_settings_get_obfuscation(void) {
     load_settings_once();
-    return g_settings.values[SET_OBFUSCATION];
+    return g_credential_obfuscation;
 }
 
 void app_settings_reload(void) {
-    g_settings.loaded = 0;
+    g_obfuscation_loaded = 0;
 }
 
 const char *app_settings_obfuscation_source(void) {
     load_settings_once();
-    return g_settings.sources[SET_OBFUSCATION];
+    return g_obfuscation_source;
 }
 
 /** Sets setting @p which to @p value: operator drop-in written in the same step. */
 static int settings_set(int which, int value) {
-    load_settings_once();
     int cur[SET_COUNT], base[SET_COUNT];
-    settings_effective(0, cur, NULL);
-    settings_effective(1, base, NULL);
+    settings_effective(0, cur, NULL, 0);
+    settings_effective(1, base, NULL, 0);
     cur[which] = value;
     if (settings_write_operator(cur, base) != 0) return -1;
-    g_settings.loaded = 0; /* re-read the values and their sources */
-    load_settings_once();
+    g_obfuscation_loaded = 0; /* re-read the value and its source */
     return 0;
 }
 
 int app_settings_set_obfuscation(int enabled) {
     load_settings_once();
-    int was = g_settings.values[SET_OBFUSCATION];
+    int was = app_settings_get_obfuscation();
     if (settings_set(SET_OBFUSCATION, enabled ? 1 : 0) != 0) return -1;
     OpRecord rec = { "", "setting", "settings", "credential_obfuscation",
-                     was ? "true" : "false", g_settings.values[SET_OBFUSCATION] ? "true" : "false",
+                     was ? "true" : "false", app_settings_get_obfuscation() ? "true" : "false",
                      "", OPH_REVERTABLE, 0 };
     op_history_record(&rec);
     return 0;
 }
 
 int app_settings_get_folder_view_mode(void) {
-    load_settings_once();
-    return g_settings.values[SET_FOLDER_VIEW];
-}
-
-const char *app_settings_folder_view_mode_source(void) {
-    load_settings_once();
-    return g_settings.sources[SET_FOLDER_VIEW];
+    int vals[SET_COUNT];
+    settings_migrate_ui_ini();
+    settings_effective(0, vals, NULL, 0);
+    return vals[SET_FOLDER_VIEW];
 }
 
 int app_settings_set_folder_view_mode(int tree) {

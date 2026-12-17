@@ -683,7 +683,7 @@ int ui_pref_set_str(const char *key, const char *value) {
         }
         free(existing);
     }
-    fprintf(fp, "%s=%s\n", key, value);
+    if (value) fprintf(fp, "%s=%s\n", key, value);   /* NULL: the key is removed */
     return store_replace_commit(&fp, tmp, path);
 }
 

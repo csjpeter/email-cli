@@ -123,7 +123,6 @@ branches	libemail/src/domain/history_service.c	revert_gmail	32	past the check wh
 branches	libemail/src/domain/history_view.c	history_view_run	16	past the check when the list was made
 branches	libemail/src/infrastructure/config_store.c	config_list_accounts	23	past the check when the list was made
 branches	libemail/src/infrastructure/config_store.c	load_config_from_path	64	past the check when the list was made
-branches	libemail/src/infrastructure/config_store.c	settings_effective	16	past the check when the list was made
 branches	libemail/src/infrastructure/config_store.c	write_config_to_fp	27	past the check when the list was made
 branches	libemail/src/infrastructure/local_store.c	local_contacts_rebuild	16	past the check when the list was made
 branches	libemail/src/infrastructure/local_store.c	local_flag_search	23	past the check when the list was made

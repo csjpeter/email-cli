@@ -16,6 +16,8 @@
 #include "raii.h"
 #include "local_store.h"
 #include "mail_rules.h"
+#include "fs_util.h"
+#include <time.h>
 #include "platform/path.h"
 #include "test_helpers.h"
 
@@ -358,17 +360,58 @@ static void test_sync_help_and_options(void) {
     home_end();
 }
 
+/** The cron beat decides from the configuration whether the interval has passed (EMAIL-351). */
+static void test_sync_scheduled(void) {
+    home_begin("sync-scheduled");
+    add_imap(ALICE);   /* SYNC_INTERVAL=5 */
+    char text[256];
+
+    /* a run 1 minute ago: the 5-minute interval has not passed, nothing is synced */
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL) - 60);
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
+    OK(SYNC("--scheduled"), "");
+    ASSERT(!HAS(g_out, "Sync") && g_err[0] == '\0', "scheduled: before the interval nothing runs");
+
+    /* the configuration changed to 1 minute: the next beat runs, with no crontab edit */
+    {
+        Config c = {0};
+        char host[64];
+        snprintf(host, sizeof(host), "imaps://127.0.0.1:%d", test_unused_port());
+        c.host = host; c.user = (char *)ALICE; c.pass = (char *)"secret-pw";
+        c.folder = (char *)"INBOX"; c.sync_interval = 1;
+        ASSERT(config_save_account(&c) == 0, "scheduled: interval changed in the config");
+    }
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL) - 120);
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
+    int rc = SYNC("--scheduled");
+    ASSERT(rc == 1, "scheduled: a due beat runs the sync (the server is unreachable here)");
+    RAII_STRING char *rec = ui_pref_get_str("last_scheduled_sync");
+    ASSERT(rec && atoll(rec) >= (long long)time(NULL) - 10, "scheduled: the time of the run is recorded");
+
+    /* a plain run is never skipped */
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL));
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
+    ASSERT(SYNC0() == 1, "scheduled: without --scheduled the sync always runs");
+    home_end();
+}
+
 static void test_sync_cron(void) {
     home_begin("sync-cron");
     fake_crontab_begin();
     OK(SYNC("cron", "status"), "No email-sync cron entry found.");
     OK(SYNC("cron", "remove"), "No email-sync cron entry found.");
     add_imap(ALICE);
-    OK(SYNC("cron", "setup"), "Cron job installed: */5 * * * *");
+    OK(SYNC("cron", "setup"), "Cron job installed: * * * * *");
     char text[4096];
     slurp(TP("tools-crontab"), text, sizeof(text));
-    ASSERT(HAS(text, "email-sync >> ~/.cache/email-cli/sync.log"), "the crontab holds the entry");
-    OK(SYNC("cron", "setup"), "Cron job already installed.");
+    ASSERT(HAS(text, "email-sync --scheduled >> ~/.cache/email-cli/sync.log"), "the crontab holds the entry");
+    ASSERT(!HAS(text, "*/"), "the interval is not baked into the crontab line (EMAIL-351)");
+    OK(SYNC("cron", "setup"), "Cron job already installed");
+    /* a line of an older version (a baked-in interval) is replaced, never doubled */
+    write_file(TP("tools-crontab"), "*/5 * * * * /usr/bin/email-sync >> ~/.cache/email-cli/sync.log 2>&1\n");
+    OK(SYNC("cron", "setup"), "Cron job updated: * * * * *");
+    slurp(TP("tools-crontab"), text, sizeof(text));
+    ASSERT(HAS(text, "--scheduled") && !HAS(text, "*/5"), "the old line is replaced");
     OK(SYNC("cron", "status"), "Cron entry found:");
     OK(SYNC("cron", "remove"), "Cron job removed.");
     slurp(TP("tools-crontab"), text, sizeof(text));
@@ -608,6 +651,7 @@ void test_main_tools(void) {
     RUN_TEST(test_ro_list_options);
     RUN_TEST(test_ro_read_commands);
     RUN_TEST(test_sync_help_and_options);
+    RUN_TEST(test_sync_scheduled);
     RUN_TEST(test_sync_cron);
     RUN_TEST(test_sync_runs);
     RUN_TEST(test_import_options);

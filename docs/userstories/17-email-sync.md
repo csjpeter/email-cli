@@ -36,7 +36,7 @@ and exits with code 1.
 `email-sync cron setup` installs `email-sync` (not `email-cli sync`) in the user's
 crontab:
 ```
-*/15 * * * * /path/to/email-sync >> ~/.cache/email-cli/sync.log 2>&1
+* * * * * /path/to/email-sync --scheduled >> ~/.cache/email-cli/sync.log 2>&1
 ```
 `email-sync cron remove` and `email-sync cron status` detect both `email-sync` and
 the legacy `email-cli sync` format.

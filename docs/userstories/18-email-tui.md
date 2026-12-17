@@ -40,6 +40,9 @@ email-tui [--batch] [command] [options]
 15. Pressing Backspace returns to the folder browser.
 
 ### Cursor Persistence
+`folder_view_mode` (the `t` key) is a setting, not state: it lives in
+`~/.config/email-cli/settings.d/99-operator.conf`, moved once out of `ui.ini` (EMAIL-351).
+
 The following cursor positions are persisted to `~/.local/share/email-cli/ui.ini`:
 
 | Key | Value |

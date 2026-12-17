@@ -19,7 +19,7 @@ email-sync cron status
 ## Example Output (entry installed)
 ```
 Cron entry found:
-  */5 * * * * /usr/local/bin/email-sync >> ~/.cache/email-cli/sync.log 2>&1
+  * * * * * /usr/local/bin/email-sync --scheduled >> ~/.cache/email-cli/sync.log 2>&1
 ```
 
 ## Example Output (not installed)

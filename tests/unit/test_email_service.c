@@ -2312,8 +2312,8 @@ void test_email_service(void) {
         SUPPRESS_OUT(sout, serr);
         int csr = email_service_cron_setup(&cscfg, &fk_port);
         RESTORE_OUT(sout, serr);
-        ASSERT(csr == 0 && fk.written && strncmp(fk.written, "*/30 * * * * ", 13) == 0,
-               "email_service_cron_setup: returns 0 or -1");
+        ASSERT(csr == 0 && fk.written && strncmp(fk.written, "* * * * * ", 10) == 0,
+               "email_service_cron_setup: a fixed beat, no interval baked in");
         fk_end();
     }
 
@@ -2577,7 +2577,7 @@ void test_email_service(void) {
         ficfg3.folder = "INBOX";
 
         /* Ensure tree_mode=1 by resetting pref */
-        ui_pref_set_int("folder_view_mode", 1);
+        app_settings_set_folder_view_mode(1);
 
         int go_up2 = 0;
         int saved_stdin;
@@ -2603,7 +2603,7 @@ void test_email_service(void) {
         ficfg4.user   = "foldercache@example.com";
         ficfg4.folder = "INBOX";
 
-        ui_pref_set_int("folder_view_mode", 1);  /* tree mode */
+        app_settings_set_folder_view_mode(1);  /* tree mode */
 
         int go_up3 = 0;
         int saved_stdin;
@@ -2629,7 +2629,7 @@ void test_email_service(void) {
         ficfg5.user   = "foldercache@example.com";
         ficfg5.folder = "INBOX";
 
-        ui_pref_set_int("folder_view_mode", 1);  /* tree mode */
+        app_settings_set_folder_view_mode(1);  /* tree mode */
 
         int go_up4 = 0;
         int saved_stdin;
@@ -3998,7 +3998,7 @@ void test_email_service(void) {
         fif_cfg.folder = "INBOX";
 
         /* Force flat mode */
-        ui_pref_set_int("folder_view_mode", 0);
+        app_settings_set_folder_view_mode(0);
 
         int go_up_fif = 0;
         int saved_stdin;
@@ -4020,7 +4020,7 @@ void test_email_service(void) {
         free(fif_sel);
 
         /* Restore */
-        ui_pref_set_int("folder_view_mode", 1);
+        app_settings_set_folder_view_mode(1);
         local_store_init("imaps://test.example.com", "testuser");
     }
 
@@ -4312,7 +4312,7 @@ void test_email_service(void) {
         fhe_cfg.user   = "foldercache@example.com";
         fhe_cfg.folder = "INBOX";
 
-        ui_pref_set_int("folder_view_mode", 1);
+        app_settings_set_folder_view_mode(1);
 
         int go_up_fhe = 0;
         int saved_stdin;
@@ -4377,7 +4377,7 @@ void test_email_service(void) {
                "folders_interactive: 'c' returns __compose__ and the row it was on");
         free(fhe_r5);
 
-        ui_pref_set_int("folder_view_mode", 1);
+        app_settings_set_folder_view_mode(1);
         local_store_init("imaps://test.example.com", "testuser");
     }
 

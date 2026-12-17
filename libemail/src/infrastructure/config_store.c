@@ -5,6 +5,7 @@
 #include "config_store.h"
 #include "op_history.h"
 #include "config.h"
+#include "local_store.h"
 #include "fs_util.h"
 #include "platform/path.h"
 #include "platform/credential_key.h"
@@ -55,9 +56,24 @@ static char *get_accounts_dir(void) {
 
 #define SETTINGS_OPERATOR_FILE "99-operator.conf"
 
-static int g_obfuscation_loaded = 0;
-static int g_credential_obfuscation = 1; /* shipped default: ON */
+/** One run-time setting: its key, shipped value and kind. */
+typedef struct { const char *name; int dflt; int is_bool; } SettingDef;
+
+enum { SET_OBFUSCATION = 0, SET_FOLDER_VIEW, SET_COUNT };
+static const SettingDef SETTING_DEFS[SET_COUNT] = {
+    { "credential_obfuscation", 1, 1 },   /* shipped: ON */
+    { "folder_view_mode",       1, 0 },   /* 1 = tree, 0 = flat (EMAIL-351) */
+};
+
+static int  g_obfuscation_loaded = 0;
+static int  g_credential_obfuscation = 1; /* shipped default: ON */
 static char g_obfuscation_source[4400] = "shipped";
+
+/** Integer value of @p text (0 when it is not a number). */
+static int setting_int(const char *text) {
+    long v = strtol(text, NULL, 10);
+    return v < 0 || v > 1000000 ? 0 : (int)v;
+}
 
 static char *get_settings_dir(void) {
     const char *config_base = platform_config_dir();
@@ -77,11 +93,10 @@ static char *get_legacy_settings_path(void) {
     return path;
 }
 
-/** Parses the credential_obfuscation line of @p path; 1 when it sets the key. */
-static int settings_read_file(const char *path, int *value) {
+/** Parses the known keys of @p path into @p vals; found[i] is set for each key it sets. */
+static void settings_read_file(const char *path, int *vals, int *found) {
     FILE *fp = fopen(path, "r");
-    if (!fp) return 0;
-    int found = 0;
+    if (!fp) return;
     char line[256];
     while (fgets(line, sizeof(line), fp)) {
         char *key = strtok(line, "=");
@@ -89,53 +104,66 @@ static int settings_read_file(const char *path, int *value) {
         if (!key || !val) continue;
         key = trim(key); val = trim(val);
         if (key[0] == '#') continue;
-        if (strcmp(key, "credential_obfuscation") == 0) {
-            *value = (strcmp(val, "true") == 0 || strcmp(val, "1") == 0) ? 1 : 0;
-            found = 1;
-        } else {
-            fprintf(stderr, "Error: unknown key '%s' in %s\n", key, path);
+        int known = 0;
+        for (int i = 0; i < SET_COUNT; i++) {
+            if (strcmp(key, SETTING_DEFS[i].name) != 0) continue;
+            known = 1;
+            vals[i] = SETTING_DEFS[i].is_bool
+                ? ((strcmp(val, "true") == 0 || strcmp(val, "1") == 0) ? 1 : 0)
+                : setting_int(val);
+            if (found) found[i] = 1;
         }
+        if (!known)
+            fprintf(stderr, "Error: unknown key '%s' in %s\n", key, path);
     }
     fclose(fp);
-    return found;
 }
 
 static int name_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-/**
- * Value of the setting after the shipped default and every drop-in, except
- * the operator's file when @p skip_operator.  @p source (may be NULL) receives
- * where the effective value comes from.
- */
-static int settings_effective(int skip_operator, char *source, size_t ssize) {
-    int value = 1;
-    if (source) snprintf(source, ssize, "shipped");
-    RAII_STRING char *dir = get_settings_dir();
-    if (!dir) return value;
+/** Sorted names of the *.conf drop-ins of @p dir (skipping the operator's when asked); *n counts them. */
+static char **settings_list(const char *dir, int skip_operator, size_t *n) {
+    *n = 0;
     DIR *d = opendir(dir);
-    if (!d) return value;
+    if (!d) return NULL;
     char **names = NULL;
-    size_t n = 0;
     struct dirent *e;
     while ((e = readdir(d))) {
         size_t l = strlen(e->d_name);
-        if (e->d_name[0] == '.' || l < 6 || strcmp(e->d_name + l - 5, ".conf") != 0)
-            continue;
-        if (skip_operator && strcmp(e->d_name, SETTINGS_OPERATOR_FILE) == 0) continue;
-        char **nn = realloc(names, (n + 1) * sizeof(*names));
+        int conf = e->d_name[0] != '.' && l >= 6 && strcmp(e->d_name + l - 5, ".conf") == 0;
+        if (!conf || (skip_operator && strcmp(e->d_name, SETTINGS_OPERATOR_FILE) == 0)) continue;
+        char **nn = realloc(names, (*n + 1) * sizeof(*names));
         if (!nn) break;
         names = nn;
-        names[n] = strdup(e->d_name);
-        if (names[n]) n++;
+        names[*n] = strdup(e->d_name);
+        if (names[*n]) (*n)++;
     }
     closedir(d);
-    if (n > 1) qsort(names, n, sizeof(*names), name_cmp);
+    if (*n > 1) qsort(names, *n, sizeof(*names), name_cmp);
+    return names;
+}
+
+/**
+ * Values after the shipped defaults and every drop-in, except the operator's
+ * file when @p skip_operator.  @p sources (may be NULL) receives where each
+ * effective value comes from.
+ */
+static void settings_effective(int skip_operator, int *vals, char *source, size_t ssize) {
+    for (int i = 0; i < SET_COUNT; i++) {
+        vals[i] = SETTING_DEFS[i].dflt;
+    }
+    if (source) snprintf(source, ssize, "shipped");
+    RAII_STRING char *dir = get_settings_dir();
+    size_t n = 0;
+    char **names = dir ? settings_list(dir, skip_operator, &n) : NULL;
     for (size_t i = 0; i < n; i++) {
         char path[4096];
         snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
-        if (settings_read_file(path, &value) && source) {
+        int found[SET_COUNT] = { 0 };
+        settings_read_file(path, vals, found);
+        if (found[SET_OBFUSCATION] && source) {
             if (strcmp(names[i], SETTINGS_OPERATOR_FILE) == 0)
                 snprintf(source, ssize, "operator (%s)", path);
             else
@@ -144,20 +172,21 @@ static int settings_effective(int skip_operator, char *source, size_t ssize) {
         free(names[i]);
     }
     free(names);
-    return value;
 }
 
 /**
- * Makes 99-operator.conf hold @p value when it differs from @p base, and
- * removes the file when it does not.  Written atomically (temp file, rename).
+ * Makes 99-operator.conf hold the keys of @p vals that differ from @p base,
+ * and removes the file when none does.  Written atomically (temp file, rename).
  * @return 0 on success, -1 on error.
  */
-static int settings_write_operator(int value, int base) {
+static int settings_write_operator(const int *vals, const int *base) {
     RAII_STRING char *dir = get_settings_dir();
     if (!dir) return -1;
     char path[4096];
     snprintf(path, sizeof(path), "%s/%s", dir, SETTINGS_OPERATOR_FILE);
-    if (value == base) {
+    int differs = 0;
+    for (int i = 0; i < SET_COUNT; i++) if (vals[i] != base[i]) differs = 1;
+    if (!differs) {
         if (unlink(path) != 0 && errno != ENOENT) return -1;
         return 0;
     }
@@ -166,7 +195,13 @@ static int settings_write_operator(int value, int base) {
     snprintf(tmp, sizeof(tmp), "%s/.%s.%d.tmp", dir, SETTINGS_OPERATOR_FILE, (int)getpid());
     FILE *fp = fopen(tmp, "w");
     if (!fp) return -1;
-    fprintf(fp, "credential_obfuscation=%s\n", value ? "true" : "false");
+    for (int i = 0; i < SET_COUNT; i++) {
+        if (vals[i] == base[i]) continue;
+        if (SETTING_DEFS[i].is_bool)
+            fprintf(fp, "%s=%s\n", SETTING_DEFS[i].name, vals[i] ? "true" : "false");
+        else
+            fprintf(fp, "%s=%d\n", SETTING_DEFS[i].name, vals[i]);
+    }
     if (fclose(fp) != 0) { unlink(tmp); return -1; }
     fs_ensure_permissions(tmp, 0600);
     if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
@@ -177,22 +212,48 @@ static int settings_write_operator(int value, int base) {
 static void settings_migrate_legacy(void) {
     RAII_STRING char *old = get_legacy_settings_path();
     if (!old || access(old, F_OK) != 0) return;
-    int v = 1;
-    int has = settings_read_file(old, &v);
+    int legacy[SET_COUNT], found[SET_COUNT] = { 0 };
+    for (int i = 0; i < SET_COUNT; i++) legacy[i] = SETTING_DEFS[i].dflt;
+    settings_read_file(old, legacy, found);
     /* This program never writes settings.ini, so one that exists was written
      * after the last drop-in: its value wins and is moved into the drop-in. */
-    if (has && settings_write_operator(v, settings_effective(1, NULL, 0)) != 0)
-        return; /* keep the old file; try again next run */
+    if (found[SET_OBFUSCATION]) {
+        int base[SET_COUNT], cur[SET_COUNT];
+        settings_effective(1, base, NULL, 0);
+        settings_effective(0, cur, NULL, 0);
+        cur[SET_OBFUSCATION] = legacy[SET_OBFUSCATION];
+        if (settings_write_operator(cur, base) != 0)
+            return; /* keep the old file; try again next run */
+    }
     if (unlink(old) != 0)
         fprintf(stderr, "Warning: cannot remove the migrated %s: %s\n", old, strerror(errno));
+}
+
+/**
+ * Moves folder_view_mode out of ui.ini (a state file in the data directory)
+ * into the operator drop-in, once (EMAIL-351).  The line is removed from
+ * ui.ini only after the drop-in was written; last_account and the folder
+ * cursors stay there as state.
+ */
+static void settings_migrate_ui_ini(void) {
+    RAII_STRING char *old = ui_pref_get_str("folder_view_mode");
+    if (!old) return;
+    int base[SET_COUNT], cur[SET_COUNT];
+    settings_effective(1, base, NULL, 0);
+    settings_effective(0, cur, NULL, 0);
+    cur[SET_FOLDER_VIEW] = setting_int(old) ? 1 : 0;
+    if (settings_write_operator(cur, base) != 0) return; /* try again next run */
+    if (ui_pref_set_str("folder_view_mode", NULL) != 0)
+        fprintf(stderr, "Warning: cannot remove the migrated folder_view_mode from ui.ini\n");
 }
 
 static void load_settings_once(void) {
     if (g_obfuscation_loaded) return;
     g_obfuscation_loaded = 1;
     settings_migrate_legacy();
-    g_credential_obfuscation = settings_effective(0, g_obfuscation_source,
-                                                  sizeof(g_obfuscation_source));
+    int vals[SET_COUNT];
+    settings_effective(0, vals, g_obfuscation_source, sizeof(g_obfuscation_source));
+    g_credential_obfuscation = vals[SET_OBFUSCATION];
 }
 
 int app_settings_get_obfuscation(void) {
@@ -209,19 +270,41 @@ const char *app_settings_obfuscation_source(void) {
     return g_obfuscation_source;
 }
 
+/** Sets setting @p which to @p value: operator drop-in written in the same step. */
+static int settings_set(int which, int value) {
+    int cur[SET_COUNT], base[SET_COUNT];
+    settings_effective(0, cur, NULL, 0);
+    settings_effective(1, base, NULL, 0);
+    cur[which] = value;
+    if (settings_write_operator(cur, base) != 0) return -1;
+    g_obfuscation_loaded = 0; /* re-read the value and its source */
+    return 0;
+}
+
 int app_settings_set_obfuscation(int enabled) {
     load_settings_once();
-    int was = g_credential_obfuscation;
-    enabled = enabled ? 1 : 0;
-    int base = settings_effective(1, NULL, 0);
-    if (settings_write_operator(enabled, base) != 0) return -1;
-    g_obfuscation_loaded = 0; /* re-read the value and its source */
-    load_settings_once();
+    int was = app_settings_get_obfuscation();
+    if (settings_set(SET_OBFUSCATION, enabled ? 1 : 0) != 0) return -1;
     OpRecord rec = { "", "setting", "settings", "credential_obfuscation",
-                     was ? "true" : "false", g_credential_obfuscation ? "true" : "false",
+                     was ? "true" : "false", app_settings_get_obfuscation() ? "true" : "false",
                      "", OPH_REVERTABLE, 0 };
     op_history_record(&rec);
     return 0;
+}
+
+int app_settings_get_folder_view_mode(void) {
+    int vals[SET_COUNT];
+    settings_migrate_ui_ini();
+    settings_effective(0, vals, NULL, 0);
+    return vals[SET_FOLDER_VIEW];
+}
+
+int app_settings_set_folder_view_mode(int tree) {
+    int rc = settings_set(SET_FOLDER_VIEW, tree ? 1 : 0);
+    if (rc != 0)
+        fprintf(stderr, "Warning: could not save folder_view_mode to settings.d/99-operator.conf: %s\n",
+                strerror(errno));
+    return rc;
 }
 
 /* ── Base64 encode / decode ──────────────────────────────────────────────── */
@@ -572,8 +655,8 @@ static Config *load_config_from_path(const char *path, int *out_needs_resave, in
         }
     }
     if (out_needs_resave)
-        *out_needs_resave = (plaintext_cred_found &&  g_credential_obfuscation)  /* plaintext → encrypt */
-                         || (encrypted_cred_found && !g_credential_obfuscation); /* enc: → plaintext  */
+        *out_needs_resave = (plaintext_cred_found &&  app_settings_get_obfuscation())  /* plaintext → encrypt */
+                         || (encrypted_cred_found && !app_settings_get_obfuscation()); /* enc: → plaintext  */
     return cfg;
 }
 

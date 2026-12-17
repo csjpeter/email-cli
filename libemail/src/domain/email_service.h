@@ -423,7 +423,9 @@ char *email_service_sync_bin(void);
 /**
  * @brief Installs a user crontab entry to run 'email-cli sync' periodically.
  *
- * Uses cfg->sync_interval (minutes) to set the cron frequency.
+ * The line runs email-sync --scheduled every minute; the interval is read from
+ * the configuration at each beat (email_service_sync_due), never baked in.  An
+ * older line with a baked-in interval is replaced in the same step.
  * Does nothing if an entry already exists; prints guidance to remove it first.
  *
  * @param cfg  Connection configuration.  cfg->sync_interval must be > 0;
@@ -440,6 +442,13 @@ int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc)
  * @return 0 on success or not-found, -1 on error.
  */
 int email_service_cron_remove(const PlatformProcessPort *proc);
+
+/**
+ * @brief Whether a scheduled run (email-sync --scheduled) is due: the shortest
+ *        positive SYNC_INTERVAL of the accounts has passed since the last
+ *        one.  Records the time of a due run.  1 = run, 0 = skip.
+ */
+int email_service_sync_due(void);
 
 /**
  * @brief Prints the current status of the 'email-cli sync' crontab entry.

@@ -5,6 +5,9 @@
 #include "email_service.h"
 #include "cron_table.h"
 #include "raii.h"
+#include "config_store.h"
+#include "local_store.h"
+#include "platform/clock.h"
 #include "platform/path.h"
 #include "platform/process.h"
 #include <errno.h>
@@ -55,7 +58,13 @@ static int crontab_store(const PlatformProcessPort *proc, const char *table) {
     return rc;
 }
 
+/* The one beat of the crontab line.  The interval is not in it: email-sync
+ * --scheduled reads SYNC_INTERVAL from the configuration at each beat
+ * (EMAIL-351: one home for the setting). */
+#define CRON_BEAT "* * * * *"
+
 int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc) {
+    (void)cfg;   /* the interval is read by email-sync at each beat, not baked in */
 
     /* email-sync stands beside the running binary */
     RAII_STRING char *sync_bin = email_service_sync_bin();
@@ -64,8 +73,8 @@ int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc)
         return -1;
     }
     RAII_STRING char *cron_line = NULL;
-    if (asprintf(&cron_line, "*/%d * * * * %s >> ~/.cache/email-cli/sync.log 2>&1",
-                 cfg->sync_interval, sync_bin) == -1) {
+    if (asprintf(&cron_line, CRON_BEAT " %s --scheduled >> ~/.cache/email-cli/sync.log 2>&1",
+                 sync_bin) == -1) {
         fprintf(stderr, "Out of memory.\n");
         return -1;
     }
@@ -73,8 +82,19 @@ int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc)
     RAII_STRING char *table = crontab_load(proc);
     if (!table) return -1;
     if (cron_has_sync_line(table)) {
-        printf("Cron job already installed. "
-               "Run 'email-sync cron remove' first to change the interval.\n");
+        RAII_STRING char *lines = cron_sync_lines(table);
+        size_t have = lines ? strcspn(lines, "\n") : 0;   /* the first line, without its newline */
+        if (lines && strncmp(lines, cron_line, have) == 0 && cron_line[have] == '\0' &&
+            lines[have + (lines[have] == '\n')] == '\0') {
+            printf("Cron job already installed (it runs every minute and email-sync "
+                   "applies SYNC_INTERVAL from the configuration).\n");
+            return 0;
+        }
+        /* an older line (a baked-in interval): replaced in the same step */
+        RAII_STRING char *stripped = cron_remove_sync_lines(table);
+        RAII_STRING char *replaced = stripped ? cron_add_line(stripped, cron_line) : NULL;
+        if (crontab_store(proc, replaced) != 0) return -1;
+        printf("Cron job updated: %s\n", cron_line);
         return 0;
     }
     RAII_STRING char *changed = cron_add_line(table, cron_line);
@@ -119,4 +139,33 @@ int email_service_cron_status(const PlatformProcessPort *proc) {
         printf("No email-sync cron entry found.\n");
     }
     return 0;
+}
+
+/* ── Is a scheduled run due? ─────────────────────────────────────────── */
+
+/* Slack that absorbs the seconds a run takes, so a beat is not missed. */
+#define SYNC_DUE_SLACK_S 30
+
+int email_service_sync_due(void) {
+    int count = 0;
+    AccountEntry *accounts = config_list_accounts(&count);
+    int interval = 0;
+    for (int i = 0; i < count; i++)
+        if (accounts[i].cfg && accounts[i].cfg->sync_interval > 0 &&
+            (interval == 0 || accounts[i].cfg->sync_interval < interval))
+            interval = accounts[i].cfg->sync_interval;
+    config_free_account_list(accounts, count);
+    if (interval == 0) return 1;   /* nothing configured: a beat runs the sync */
+
+    /* the time of the last scheduled run is state: a key of ui.ini */
+    time_t now = clock_now();
+    RAII_STRING char *text = ui_pref_get_str("last_scheduled_sync");
+    long long last = text ? strtoll(text, NULL, 10) : 0;
+    if (last > 0 && now >= (time_t)last && (long long)now - last < (long long)interval * 60 - SYNC_DUE_SLACK_S)
+        return 0;
+
+    RAII_STRING char *stamp = NULL;
+    if (asprintf(&stamp, "%lld", (long long)now) != -1 && ui_pref_set_str("last_scheduled_sync", stamp) != 0)
+        fprintf(stderr, "Warning: cannot record the time of the sync: %s\n", strerror(errno));
+    return 1;
 }

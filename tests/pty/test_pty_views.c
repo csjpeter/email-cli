@@ -2095,6 +2095,7 @@ static void test_nonttty_shows_help(void) {
     ASSERT(fp != NULL, "non-tty: popen");
     char out[4096] = {0}, rest[1024];
     size_t n = fread(out, 1, sizeof(out) - 1, fp);
+    out[n] = '\0';
     while (fread(rest, 1, sizeof(rest), fp) > 0) { }  /* no SIGPIPE: help > buffer */
     int status = pclose(fp);
     ASSERT(strstr(out, "Reading:") != NULL, "non-tty: shows general help (Reading:)");

@@ -291,7 +291,7 @@ file-lines	tests/functional/run_functional.sh	-	8193	past the check when the lis
 file-lines	tests/pty/screens_expected.h	-	7910	past the check when the list was made
 file-lines	tests/pty/test_pty_compose_dialog.c	-	2602	past the check when the list was made
 file-lines	tests/pty/test_pty_gmail_tui.c	-	4445	past the check when the list was made
-file-lines	tests/pty/test_pty_views.c	-	8343	past the check when the list was made
+file-lines	tests/pty/test_pty_views.c	-	8338	past the check when the list was made
 file-lines	tests/unit/test_email_service.c	-	4509	past the check when the list was made
 file-lines	tests/unit/test_gmail_client.c	-	1511	past the check when the list was made
 file-lines	tests/unit/test_gmail_sync.c	-	1704	past the check when the list was made

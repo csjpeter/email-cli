@@ -18,9 +18,9 @@ Each IMAP server gets its own account directory, derived from the host URL:
       headers/<folder>/<d1>/<d2>/<uid>.hdr   ← header-only copies
       index/from/<domain>/<localpart>        ← sender index
       index/date/<year>/<month>/<day>        ← date index
-  ui.ini                                     ← UI state (last account, folder cursors); the view mode
-                                               is settings.d/99-operator.conf (EMAIL-351)
-  sync-last                                  ← epoch time of the last scheduled sync (state)
+  ui.ini                                     ← UI state (last account, folder cursors, time of the
+                                               last scheduled sync); the view mode is not here but a
+                                               key of settings.d/99-operator.conf (EMAIL-351)
 ```
 
 `<hostname>` is the lowercased hostname extracted from the IMAP URL

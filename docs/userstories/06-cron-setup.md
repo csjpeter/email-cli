@@ -22,7 +22,7 @@ email-sync cron setup
    (EMAIL-351: a fixed one-minute beat; the interval is not in the line.  At each beat
    `email-sync --scheduled` reads `SYNC_INTERVAL` from the configuration (the shortest
    positive one of the accounts) and syncs only when that many minutes have passed since
-   the time recorded in `~/.local/share/email-cli/sync-last`; so a change of the
+   the time recorded in `last_scheduled_sync` of `~/.local/share/email-cli/ui.ini`; so a change of the
    configuration takes effect at the next beat, with no `cron remove` and `cron setup`.
    A line of an older version with a baked-in `*/N` is replaced by `cron setup`.)
    where `/path/to/email-sync` is resolved from `/proc/self/exe` (Linux) or `argv[0]`.

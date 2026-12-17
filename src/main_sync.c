@@ -95,10 +95,25 @@ static void help_cron(void) {
 #define EMAIL_CLI_VERSION "unknown"
 #endif
 
+/* --scheduled (the cron beat): removed from argv; exits 0 at once when the
+ * configured SYNC_INTERVAL has not passed since the last run (EMAIL-351). */
+static void scheduled_gate(int *argc, char **argv) {
+    int scheduled = 0;
+    for (int i = 1; i < *argc; i++) {
+        if (strcmp(argv[i], "--scheduled") != 0) continue;
+        for (int j = i; j < *argc; j++) argv[j] = argv[j + 1];
+        (*argc)--;
+        scheduled = 1;
+        i--;
+    }
+    if (scheduled && !email_service_sync_due()) exit(EXIT_SUCCESS);
+}
+
 int main(int argc, char *argv[]) {
     /* --debug: the traffic log is written only on request (EMAIL-284). */
     int debug_trace = logger_debug_requested(&argc, argv);
     setlocale(LC_ALL, "");
+    scheduled_gate(&argc, argv);
 
     /* TERM unset or dumb: no colour or erase codes in the output (EMAIL-108). */
     terminal_plain_output_if_needed();
@@ -181,7 +196,6 @@ int main(int argc, char *argv[]) {
         return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
-
     /* Parse remaining options (sync mode) */
     const char *account_filter    = NULL;
     int do_rebuild_index    = 0;
@@ -189,7 +203,6 @@ int main(int argc, char *argv[]) {
     int do_rebuild_contacts = 0;
     int do_force_reconcile  = 0;
     int do_verbose          = 0;
-    int do_scheduled        = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--account") == 0) {
             if (i + 1 >= argc) {
@@ -216,10 +229,6 @@ int main(int argc, char *argv[]) {
             do_force_reconcile = 1;
             continue;
         }
-        if (strcmp(argv[i], "--scheduled") == 0) {
-            do_scheduled = 1;
-            continue;
-        }
         if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             do_verbose = 1;
             continue;
@@ -228,12 +237,6 @@ int main(int argc, char *argv[]) {
                 argv[i]);
         logger_close();
         return EXIT_FAILURE;
-    }
-
-    /* The cron beat: sync only when SYNC_INTERVAL has passed (EMAIL-351) */
-    if (do_scheduled && !email_service_sync_due()) {
-        logger_close();
-        return EXIT_SUCCESS;
     }
 
     /* Run requested operation */

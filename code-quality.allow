@@ -575,9 +575,7 @@ global	libemail/src/domain/email_service.c	scope_names	1	past the check when the
 global	libemail/src/domain/email_service.c	seq	1	past the check when the list was made
 global	libemail/src/domain/email_service.c	snames	3	past the check when the list was made
 global	libemail/src/domain/email_service.c	sys_pick	1	past the check when the list was made
-global	libemail/src/infrastructure/config_store.c	g_credential_obfuscation	1	past the check when the list was made
-global	libemail/src/infrastructure/config_store.c	g_obfuscation_loaded	1	past the check when the list was made
-global	libemail/src/infrastructure/config_store.c	g_obfuscation_source	1	past the check when the list was made
+global	libemail/src/infrastructure/config_store.c	g_settings	1	past the check when the list was made
 global	libemail/src/infrastructure/local_store.c	g_account_base	1	past the check when the list was made
 global	libemail/src/infrastructure/local_store.c	g_account_name	1	past the check when the list was made
 global	libemail/src/infrastructure/local_store.c	g_last_error	1	past the check when the list was made

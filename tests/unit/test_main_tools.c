@@ -364,16 +364,11 @@ static void test_sync_help_and_options(void) {
 static void test_sync_scheduled(void) {
     home_begin("sync-scheduled");
     add_imap(ALICE);   /* SYNC_INTERVAL=5 */
-    const char *home = getenv("HOME");
-    char stamp[4200], text[256];
-    snprintf(stamp, sizeof(stamp), "%s/.local/share/email-cli/sync-last", home);
+    char text[256];
 
     /* a run 1 minute ago: the 5-minute interval has not passed, nothing is synced */
-    char dir[4200];
-    snprintf(dir, sizeof(dir), "%s/.local/share/email-cli", home);
-    fs_mkdir_p(dir, 0700);
-    snprintf(text, sizeof(text), "%lld\n", (long long)time(NULL) - 60);
-    write_file(stamp, text);
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL) - 60);
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
     OK(SYNC("--scheduled"), "");
     ASSERT(!HAS(g_out, "Sync") && g_err[0] == '\0', "scheduled: before the interval nothing runs");
 
@@ -386,16 +381,16 @@ static void test_sync_scheduled(void) {
         c.folder = (char *)"INBOX"; c.sync_interval = 1;
         ASSERT(config_save_account(&c) == 0, "scheduled: interval changed in the config");
     }
-    snprintf(text, sizeof(text), "%lld\n", (long long)time(NULL) - 120);
-    write_file(stamp, text);
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL) - 120);
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
     int rc = SYNC("--scheduled");
     ASSERT(rc == 1, "scheduled: a due beat runs the sync (the server is unreachable here)");
-    slurp(stamp, text, sizeof(text));
-    ASSERT(atoll(text) >= (long long)time(NULL) - 10, "scheduled: the time of the run is recorded");
+    RAII_STRING char *rec = ui_pref_get_str("last_scheduled_sync");
+    ASSERT(rec && atoll(rec) >= (long long)time(NULL) - 10, "scheduled: the time of the run is recorded");
 
     /* a plain run is never skipped */
-    snprintf(text, sizeof(text), "%lld\n", (long long)time(NULL));
-    write_file(stamp, text);
+    snprintf(text, sizeof(text), "%lld", (long long)time(NULL));
+    ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
     ASSERT(SYNC0() == 1, "scheduled: without --scheduled the sync always runs");
     home_end();
 }

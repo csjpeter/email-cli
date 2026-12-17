@@ -5320,8 +5320,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
             }
             if (do_toggle) {
                 tree_mode = !tree_mode;
-                if (app_settings_set_folder_view_mode(tree_mode) != 0)
-                    fprintf(stderr, "Warning: could not save folder_view_mode to settings.d/99-operator.conf\n");
+                app_settings_set_folder_view_mode(tree_mode);
                 cursor = VPREFIX; wstart = 0;
                 if (!tree_mode) current_prefix[0] = '\0';
             }

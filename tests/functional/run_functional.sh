@@ -6950,7 +6950,7 @@ check "116.48 fails"                             "exit-code=1"                  
 OUT=$(s116 cron setup)
 check "116.49 cron setup uses the default interval" "using default of 5 minutes"      "$OUT"
 check "116.50 and succeeds"                      "exit-code=0"                        "$OUT"
-check "116.51 the entry reaches the crontab"     "--scheduled"                              "$(cat "$H116C/bin/crontab.store")"
+check "116.51 the entry reaches the crontab"     "email-sync --scheduled"                   "$(cat "$H116C/bin/crontab.store")"
 check "116.52 and runs email-sync"               "email-sync"                         "$(cat "$H116C/bin/crontab.store")"
 OUT=$(s116 cron status)
 check "116.53 cron status finds it"              "email-sync"                         "$OUT"

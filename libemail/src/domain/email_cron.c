@@ -6,7 +6,7 @@
 #include "cron_table.h"
 #include "raii.h"
 #include "config_store.h"
-#include "fs_util.h"
+#include "local_store.h"
 #include "platform/clock.h"
 #include "platform/path.h"
 #include "platform/process.h"
@@ -83,9 +83,9 @@ int email_service_cron_setup(const Config *cfg, const PlatformProcessPort *proc)
     if (!table) return -1;
     if (cron_has_sync_line(table)) {
         RAII_STRING char *lines = cron_sync_lines(table);
-        size_t want = strlen(cron_line);
-        if (lines && strncmp(lines, cron_line, want) == 0 &&
-            (lines[want] == '\0' || (lines[want] == '\n' && lines[want + 1] == '\0'))) {
+        size_t have = lines ? strcspn(lines, "\n") : 0;   /* the first line, without its newline */
+        if (lines && strncmp(lines, cron_line, have) == 0 && cron_line[have] == '\0' &&
+            lines[have + (lines[have] == '\n')] == '\0') {
             printf("Cron job already installed (it runs every minute and email-sync "
                    "applies SYNC_INTERVAL from the configuration).\n");
             return 0;
@@ -146,13 +146,6 @@ int email_service_cron_status(const PlatformProcessPort *proc) {
 /* Slack that absorbs the seconds a run takes, so a beat is not missed. */
 #define SYNC_DUE_SLACK_S 30
 
-static char *sync_stamp_path(void) {
-    const char *data = platform_data_dir();
-    char *path = NULL;
-    if (!data || asprintf(&path, "%s/email-cli/sync-last", data) == -1) return NULL;
-    return path;
-}
-
 int email_service_sync_due(void) {
     int count = 0;
     AccountEntry *accounts = config_list_accounts(&count);
@@ -164,28 +157,15 @@ int email_service_sync_due(void) {
     config_free_account_list(accounts, count);
     if (interval == 0) return 1;   /* nothing configured: a beat runs the sync */
 
-    RAII_STRING char *path = sync_stamp_path();
-    if (!path) return 1;
+    /* the time of the last scheduled run is state: a key of ui.ini */
     time_t now = clock_now();
-    long long last = 0;
-    FILE *fp = fopen(path, "r");
-    if (fp) {
-        if (fscanf(fp, "%lld", &last) != 1) last = 0;
-        fclose(fp);
-    }
+    RAII_STRING char *text = ui_pref_get_str("last_scheduled_sync");
+    long long last = text ? strtoll(text, NULL, 10) : 0;
     if (last > 0 && now >= (time_t)last && (long long)now - last < (long long)interval * 60 - SYNC_DUE_SLACK_S)
         return 0;
 
-    /* due: the time of this run is state, kept beside the data */
-    RAII_STRING char *dir = NULL;
-    if (asprintf(&dir, "%s/email-cli", platform_data_dir()) != -1 && fs_mkdir_p(dir, 0700) == 0) {
-        FILE *out = fopen(path, "w");
-        if (out) {
-            fprintf(out, "%lld\n", (long long)now);
-            fclose(out);
-        } else {
-            fprintf(stderr, "Warning: cannot write %s: %s\n", path, strerror(errno));
-        }
-    }
+    RAII_STRING char *stamp = NULL;
+    if (asprintf(&stamp, "%lld", (long long)now) != -1 && ui_pref_set_str("last_scheduled_sync", stamp) != 0)
+        fprintf(stderr, "Warning: cannot record the time of the sync: %s\n", strerror(errno));
     return 1;
 }

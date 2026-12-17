@@ -1458,7 +1458,8 @@ static void test_interactive_empty_folder_cron(void) {
     /* Cron mode: navigate to INBOX.Empty — cron config triggers ⚠ no-cache view */
     write_config_with_interval(15);
     /* Reset persisted folder so tui_open_to_list() lands on INBOX (the default) */
-    { char p[512]; snprintf(p, sizeof(p), "%s/.local/share/email-cli/ui.ini", g_test_home); remove(p); }
+    { char p[512]; snprintf(p, sizeof(p), "%s/.local/share/email-cli/ui.ini", g_test_home); remove(p);
+      snprintf(p, sizeof(p), "%s/.config/email-cli/settings.d/99-operator.conf", g_test_home); remove(p); }
     restart_mock();
     PtySession *s = tui_open_to_list();
     ASSERT(s != NULL, "empty cron: opens");
@@ -4347,6 +4348,9 @@ static void test_rk_unbound_keys(void) {
 static void fk_env(int folders) {
     char p[512];
     snprintf(p, sizeof p, "%s/.local/share/email-cli/ui.ini", g_test_home);
+    remove(p);
+    /* the view mode is a setting now (EMAIL-351): the operator drop-in */
+    snprintf(p, sizeof p, "%s/.config/email-cli/settings.d/99-operator.conf", g_test_home);
     remove(p);
     test_rmtree(TP("home/.local/share/email-cli/accounts/testuser"));
     if (folders >= 0) {

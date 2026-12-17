@@ -66,9 +66,18 @@ static const SettingDef SETTING_DEFS[SET_COUNT] = {
 };
 
 #define SOURCE_LEN 4400
-static int  g_settings_loaded = 0;
-static int  g_values[SET_COUNT];
-static char g_sources[SET_COUNT][SOURCE_LEN];
+/* The cached settings of this process. */
+static struct {
+    int  loaded;
+    int  values[SET_COUNT];
+    char sources[SET_COUNT][SOURCE_LEN];
+} g_settings;
+
+/** Integer value of @p text (0 when it is not a number). */
+static int setting_int(const char *text) {
+    long v = strtol(text, NULL, 10);
+    return v < 0 || v > 1000000 ? 0 : (int)v;
+}
 
 static char *get_settings_dir(void) {
     const char *config_base = platform_config_dir();
@@ -105,7 +114,7 @@ static void settings_read_file(const char *path, int *vals, int *found) {
             known = 1;
             vals[i] = SETTING_DEFS[i].is_bool
                 ? ((strcmp(val, "true") == 0 || strcmp(val, "1") == 0) ? 1 : 0)
-                : atoi(val);
+                : setting_int(val);
             if (found) found[i] = 1;
         }
         if (!known)
@@ -116,6 +125,28 @@ static void settings_read_file(const char *path, int *vals, int *found) {
 
 static int name_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/** Sorted names of the *.conf drop-ins of @p dir (skipping the operator's when asked); *n counts them. */
+static char **settings_list(const char *dir, int skip_operator, size_t *n) {
+    *n = 0;
+    DIR *d = opendir(dir);
+    if (!d) return NULL;
+    char **names = NULL;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        int conf = e->d_name[0] != '.' && l >= 6 && strcmp(e->d_name + l - 5, ".conf") == 0;
+        if (!conf || (skip_operator && strcmp(e->d_name, SETTINGS_OPERATOR_FILE) == 0)) continue;
+        char **nn = realloc(names, (*n + 1) * sizeof(*names));
+        if (!nn) break;
+        names = nn;
+        names[*n] = strdup(e->d_name);
+        if (names[*n]) (*n)++;
+    }
+    closedir(d);
+    if (*n > 1) qsort(names, *n, sizeof(*names), name_cmp);
+    return names;
 }
 
 /**
@@ -129,37 +160,17 @@ static void settings_effective(int skip_operator, int *vals, char (*sources)[SOU
         if (sources) snprintf(sources[i], SOURCE_LEN, "shipped");
     }
     RAII_STRING char *dir = get_settings_dir();
-    if (!dir) return;
-    DIR *d = opendir(dir);
-    if (!d) return;
-    char **names = NULL;
     size_t n = 0;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        size_t l = strlen(e->d_name);
-        if (e->d_name[0] == '.' || l < 6 || strcmp(e->d_name + l - 5, ".conf") != 0)
-            continue;
-        if (skip_operator && strcmp(e->d_name, SETTINGS_OPERATOR_FILE) == 0) continue;
-        char **nn = realloc(names, (n + 1) * sizeof(*names));
-        if (!nn) break;
-        names = nn;
-        names[n] = strdup(e->d_name);
-        if (names[n]) n++;
-    }
-    closedir(d);
-    if (n > 1) qsort(names, n, sizeof(*names), name_cmp);
+    char **names = dir ? settings_list(dir, skip_operator, &n) : NULL;
     for (size_t i = 0; i < n; i++) {
         char path[4096];
         snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
         int found[SET_COUNT] = { 0 };
         settings_read_file(path, vals, found);
-        for (int k = 0; k < SET_COUNT && sources; k++) {
-            if (!found[k]) continue;
-            if (strcmp(names[i], SETTINGS_OPERATOR_FILE) == 0)
-                snprintf(sources[k], SOURCE_LEN, "operator (%s)", path);
-            else
-                snprintf(sources[k], SOURCE_LEN, "drop-in %s", path);
-        }
+        int op = strcmp(names[i], SETTINGS_OPERATOR_FILE) == 0;
+        for (int k = 0; k < SET_COUNT && sources; k++)
+            if (found[k])
+                snprintf(sources[k], SOURCE_LEN, op ? "operator (%s)" : "drop-in %s", path);
         free(names[i]);
     }
     free(names);
@@ -232,32 +243,32 @@ static void settings_migrate_ui_ini(void) {
     int base[SET_COUNT], cur[SET_COUNT];
     settings_effective(1, base, NULL);
     settings_effective(0, cur, NULL);
-    cur[SET_FOLDER_VIEW] = atoi(old) ? 1 : 0;
+    cur[SET_FOLDER_VIEW] = setting_int(old) ? 1 : 0;
     if (settings_write_operator(cur, base) != 0) return; /* try again next run */
-    if (ui_pref_unset("folder_view_mode") != 0)
+    if (ui_pref_set_str("folder_view_mode", NULL) != 0)
         fprintf(stderr, "Warning: cannot remove the migrated folder_view_mode from ui.ini\n");
 }
 
 static void load_settings_once(void) {
-    if (g_settings_loaded) return;
-    g_settings_loaded = 1;
+    if (g_settings.loaded) return;
+    g_settings.loaded = 1;
     settings_migrate_legacy();
     settings_migrate_ui_ini();
-    settings_effective(0, g_values, g_sources);
+    settings_effective(0, g_settings.values, g_settings.sources);
 }
 
 int app_settings_get_obfuscation(void) {
     load_settings_once();
-    return g_values[SET_OBFUSCATION];
+    return g_settings.values[SET_OBFUSCATION];
 }
 
 void app_settings_reload(void) {
-    g_settings_loaded = 0;
+    g_settings.loaded = 0;
 }
 
 const char *app_settings_obfuscation_source(void) {
     load_settings_once();
-    return g_sources[SET_OBFUSCATION];
+    return g_settings.sources[SET_OBFUSCATION];
 }
 
 /** Sets setting @p which to @p value: operator drop-in written in the same step. */
@@ -268,17 +279,17 @@ static int settings_set(int which, int value) {
     settings_effective(1, base, NULL);
     cur[which] = value;
     if (settings_write_operator(cur, base) != 0) return -1;
-    g_settings_loaded = 0; /* re-read the values and their sources */
+    g_settings.loaded = 0; /* re-read the values and their sources */
     load_settings_once();
     return 0;
 }
 
 int app_settings_set_obfuscation(int enabled) {
     load_settings_once();
-    int was = g_values[SET_OBFUSCATION];
+    int was = g_settings.values[SET_OBFUSCATION];
     if (settings_set(SET_OBFUSCATION, enabled ? 1 : 0) != 0) return -1;
     OpRecord rec = { "", "setting", "settings", "credential_obfuscation",
-                     was ? "true" : "false", g_values[SET_OBFUSCATION] ? "true" : "false",
+                     was ? "true" : "false", g_settings.values[SET_OBFUSCATION] ? "true" : "false",
                      "", OPH_REVERTABLE, 0 };
     op_history_record(&rec);
     return 0;
@@ -286,16 +297,20 @@ int app_settings_set_obfuscation(int enabled) {
 
 int app_settings_get_folder_view_mode(void) {
     load_settings_once();
-    return g_values[SET_FOLDER_VIEW];
+    return g_settings.values[SET_FOLDER_VIEW];
 }
 
 const char *app_settings_folder_view_mode_source(void) {
     load_settings_once();
-    return g_sources[SET_FOLDER_VIEW];
+    return g_settings.sources[SET_FOLDER_VIEW];
 }
 
 int app_settings_set_folder_view_mode(int tree) {
-    return settings_set(SET_FOLDER_VIEW, tree ? 1 : 0);
+    int rc = settings_set(SET_FOLDER_VIEW, tree ? 1 : 0);
+    if (rc != 0)
+        fprintf(stderr, "Warning: could not save folder_view_mode to settings.d/99-operator.conf: %s\n",
+                strerror(errno));
+    return rc;
 }
 
 /* ── Base64 encode / decode ──────────────────────────────────────────────── */

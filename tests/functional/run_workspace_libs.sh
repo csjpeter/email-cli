@@ -36,10 +36,10 @@ else
     echo "$out" | grep -q 'libptytest: system' && ok "2.3 libptytest comes from the system" || bad "2.3 no 'libptytest: system'"
     out=$(cmake --build "$SYS" --target email-tui email-cli tests-unit -- -j"$(nproc)" 2>&1); rc=$?
     [ "$rc" -eq 0 ] && ok "2.4 system way builds" || { bad "2.4 build rc=$rc"; echo "$out" | tail -15; }
-    if [ "$(readelf -d "$SYS/email-tui" 2>&1 | grep -c 'Shared library')" = "0" ] && [ "$(readelf -l "$SYS/email-tui" | grep -c INTERP)" = "0" ]; then
-        ok "2.5 email-tui is fully static also against the system libtuikit"
+    if ! readelf -d "$SYS/email-tui" 2>&1 | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | grep -Ev '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libresolv\.so\.2)$' | grep -q .; then
+        ok "2.5 email-tui needs only the C library also against the system libtuikit"
     else
-        bad "2.5 email-tui needs a shared library or a loader"
+        bad "2.5 email-tui needs a shared library besides the C library"
     fi
     out=$( cd "$SYS" && ./tests/unit/bin/test-runner 2>&1 ); rc=$?
     [ "$rc" -eq 0 ] && ok "2.6 unit tests pass against the system libraries" || { bad "2.6 unit tests rc=$rc"; echo "$out" | tail -15; }

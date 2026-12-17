@@ -99,18 +99,16 @@ is the bridge from `Config` to the library's account.  The protocol modules
 `libemail` holds the programs' own parts (configuration, local store, rules,
 domain service, screens).
 
-**Static programs (EMAIL-103):** the five programs are linked **fully static**
-(libemail-client's static form, OpenSSL, libtuikit, the C library): one binary
-copied to another Linux distribution runs with nothing installed beside it
-(`tests/functional/run_static_binaries.sh` runs it in an empty root).  The
-library is built in both forms from the same objects: `libemail-client.so.0.8`
-(the series, `cmake/client_series.cmake`) for other programs and `libemail-client.a` in `-dev`.  What a static binary
-needs from the system: `/etc/hosts` and `/etc/resolv.conf` (glibc 2.34+ has the
-`files` and `dns` resolvers built in), and a CA bundle, found at the usual
-distribution paths or named by `SSL_CERT_FILE`.  Character sets: the common
-single-byte ones are built in (`core/charset.c`); the rest need the system's
-iconv modules.  The Debug (ASAN) build keeps the C library dynamic, because
-AddressSanitizer cannot be linked static.
+**Link form (EMAIL-103, EMAIL-352):** the five programs carry every library of the
+workspace and of third parties inside (libemail-client's static form, OpenSSL, libtuikit; one
+binary, no package but libc6), and link **only the C library dynamically**: glibc's NSS and
+dlopen parts (`getaddrinfo`, `getpwuid`, `iconv`) need the glibc of the run time, so the binary runs
+on any system with at least the glibc of the build; the release is built on the oldest supported
+system (`docs/portability.md`).  `ldd` lists the C library and the loader only
+(`tests/functional/run_static_binaries.sh`).  The library is built in both forms from the same
+objects: `libemail-client.so.0.8` (the series, `cmake/client_series.cmake`) for other programs and
+`libemail-client.a` in `-dev`.  A CA bundle is found at the usual distribution paths or named by
+`SSL_CERT_FILE`; the common single-byte character sets are built in (`core/charset.c`).
 
 **Gmail support:** Gmail accounts use the native Gmail REST API (OAuth2, over the library's own HTTP client), not IMAP. The setup wizard offers account type selection ([1] IMAP / [2] Gmail). Gmail uses label-based navigation instead of folders. See `docs/spec/gmail-api.md` for the full specification.
 

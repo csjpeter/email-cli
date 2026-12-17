@@ -29,7 +29,8 @@ lintian "$deb"; rc=$?
 [ "$rc" -eq 0 ] && ok "1.2 lintian reports nothing" || bad "1.2 lintian exit $rc"
 
 deps=$(dpkg-deb -f "$deb" Depends)
-[ -z "$deps" ] && ok "1.3 the programs are static: the package has no Depends" || bad "1.3 Depends in a static package: $deps"
+[ "$(echo "$deps" | tr ',' '\n' | grep -vc '^ *libc6')" = "0" ] && [ -n "$deps" ] \
+    && ok "1.3 the package depends on the C library alone: $deps" || bad "1.3 Depends is not libc6 alone: '$deps'"
 case "$deps" in *"libssl3 "*|*"libcurl4 "*) bad "1.4 hand-written package names in: $deps" ;; *) ok "1.4 no hand-written libssl3/libcurl4" ;; esac
 case "$deps" in *"(="*|*"(<<"*|*"(<="*) bad "1.5 exact or upper-bound dependency: $deps" ;; *) ok "1.5 dependencies only look upward" ;; esac
 
@@ -49,16 +50,16 @@ bdate=$(dpkg-deb -f "$deb" XB-Build-Date)
 echo "$bdate" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok "1.12 XB-Build-Date is $bdate" || bad "1.12 XB-Build-Date '$bdate'"
 [ "$(dpkg-deb -f "$deb" Version)" = "$(dpkg-deb -f "$deb" Version | tr -d '+ ')" ] && ok "1.13 Version carries no build metadata" || bad "1.13 Version polluted"
 
-# 1c. The programs are fully static (EMAIL-103): the shipped binaries need no
-# shared library and no dynamic loader, so one binary copied to another Linux
-# distribution runs with nothing installed beside it.
+# 1c. The programs link only the C library dynamically (EMAIL-352): every other
+# library is inside, so the shared libraries needed are the C library family
+# and the loader, and Depends names libc6.
 tmp="$ROOT/build/package-policy-extract-$$"
 mkdir -p "$tmp" && dpkg-deb -x "$deb" "$tmp" || { bad "1.14 cannot unpack $deb"; }
 needed=$(for b in "$tmp"/usr/bin/*; do readelf -d "$b" 2>&1 | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; done | sort -u)
-[ -z "$needed" ] && ok "1.14 the binaries need no shared library" || bad "1.14 shared libraries needed: $needed"
-interp=$(for b in "$tmp"/usr/bin/*; do readelf -l "$b" | grep -c INTERP; done | sort -u | tr -d '\n')
-[ "$interp" = "0" ] && ok "1.15 no binary asks for a dynamic loader" || bad "1.15 a binary has an interpreter ($interp)"
-[ -z "$deps" ] && ok "1.16 Depends is empty (libc, OpenSSL and libtuikit are inside)" || bad "1.16 Depends: $deps"
+extra=$(echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libresolv\.so\.2|ld-linux.*)$')
+[ -z "$extra" ] && ok "1.14 the binaries need only the C library and the loader" || bad "1.14 other shared libraries needed: $extra"
+echo "$needed" | grep -q '^libc\.so\.6$' && ok "1.15 the C library is linked dynamically" || bad "1.15 no libc.so.6 among: $needed"
+case "$deps" in libc6*) ok "1.16 Depends names libc6 ($deps)" ;; *) bad "1.16 Depends: '$deps'" ;; esac
 for b in "$tmp"/usr/bin/*; do
     n=$(basename "$b")
     out=$("$b" --version 2>&1 | head -1); rcv=$?

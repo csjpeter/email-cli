@@ -4,7 +4,7 @@
 # Top-level CMake build: options, shared flags and the sub-projects of email-cli.
 
 cmake_minimum_required(VERSION 3.20)
-project(email-cli VERSION 0.8.10 LANGUAGES C)
+project(email-cli VERSION 0.8.11 LANGUAGES C)
 
 # Version: project() version plus the total commit count (EMAIL-229).  Tags take
 # no part in it; manage.sh package tags the built commit with this version.
@@ -90,17 +90,17 @@ endif()
 add_subdirectory(libemail-client)
 add_subdirectory(libemail)
 
-# The programs are fully static: one self-contained binary that runs on another
-# Linux distribution with nothing installed beside it (EMAIL-103, owner decision
-# 2026-10-16).  The libraries they use (libemail-client's static form, OpenSSL,
-# libtuikit) are linked in, and so is the C library.
+# The programs carry every library of the workspace and third parties inside
+# (libemail-client's static form, OpenSSL, libtuikit; EMAIL-103) but link the C
+# library dynamically (EMAIL-352): glibc's NSS and dlopen parts (getaddrinfo,
+# getpwuid, iconv) need the very glibc of the run time, so a binary built on the
+# oldest supported system runs on any system with at least that glibc.
 function(email_static_program name source)
     add_executable(${name} ${source} ${ARGN})
     target_link_libraries(${name} libemail)
-    # AddressSanitizer cannot be linked static: the Debug build (the unit-test
-    # run) keeps the C library dynamic; every other build is fully static.
+    # Only the C library (and the loader) stays shared; libgcc is linked in.
     if(EMAIL_STATIC AND NOT (CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT ENABLE_COVERAGE))
-        target_link_options(${name} PRIVATE -static)
+        target_link_options(${name} PRIVATE -static-libgcc)
     endif()
 endfunction()
 
@@ -253,10 +253,10 @@ set(CPACK_POST_BUILD_SCRIPTS           "${CMAKE_SOURCE_DIR}/cmake/deb_build_info
 set(CPACK_DEBIAN_CLI_PACKAGE_NAME      "email-cli")
 set(CPACK_DEBIAN_CLI_PACKAGE_SECTION   "mail")
 set(CPACK_DEBIAN_CLI_FILE_NAME         "DEB-DEFAULT")
-# The programs are fully static (EMAIL-103): they need no package at run time,
-# so there is nothing to discover and nothing to name.  The library packages
-# are for other programs.
-set(CPACK_DEBIAN_CLI_PACKAGE_SHLIBDEPS OFF)
+# The programs link only the C library dynamically (EMAIL-352): dpkg-shlibdeps
+# names it (libc6); every other library is inside.  The library packages are
+# for other programs.
+set(CPACK_DEBIAN_CLI_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS   "")
 set(CPACK_COMPONENT_CLI_DESCRIPTION
 "Terminal-based email client suite (IMAP + Gmail REST API)

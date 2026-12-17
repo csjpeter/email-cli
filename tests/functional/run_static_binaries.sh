@@ -35,20 +35,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Every program is statically linked.
+# 1. Every program links only the C library dynamically (EMAIL-352): ldd lists
+# the C library family and the loader, nothing else.
 for b in email-cli email-cli-ro email-sync email-tui email-import-rules; do
     [ -x "$BIN/$b" ] || { bad "1.0 $BIN/$b is not built"; continue; }
-    interp=$(readelf -l "$BIN/$b" | grep -c INTERP)
-    needed=$(readelf -d "$BIN/$b" 2>&1 | grep -c "Shared library")
-    [ "$interp" = "0" ] && [ "$needed" = "0" ] \
-        && ok "1.1 $b: no dynamic loader and no shared library" \
-        || bad "1.1 $b: interpreter=$interp shared libraries=$needed"
+    libs=$(ldd "$BIN/$b" 2>&1 | awk '{print $1}' | sed 's|.*/||')
+    extra=$(echo "$libs" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libresolv\.so\.2|ld-linux.*|linux-vdso\.so\.1)$')
+    echo "$libs" | grep -q '^libc\.so\.6$' && [ -z "$extra" ] \
+        && ok "1.1 $b: ldd lists only the C library and the loader" \
+        || bad "1.1 $b: ldd lists: $libs"
 done
 
 # 2. An empty root with the binary alone.
 mkdir -p "$WORK/root/etc/ssl/certs" "$WORK/root/home/u/.config/email-cli/accounts/testuser" \
          "$WORK/root/tmp" "$WORK/mocks" "$WORK/ports" || exit 1
 cp "$BIN/email-cli" "$WORK/root/email-cli" || exit 1
+# The C library and the loader come along, as the system of a run has them; the
+# NSS modules the resolver loads at run time are the same glibc's.
+ldd "$BIN/email-cli" | awk '$3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' | while read -r lib; do
+    mkdir -p "$WORK/root$(dirname "$lib")" && cp -L "$lib" "$WORK/root$lib" || exit 1
+done
+for nss in /lib/x86_64-linux-gnu/libnss_files.so.2 /lib/x86_64-linux-gnu/libnss_dns.so.2 /lib/x86_64-linux-gnu/libresolv.so.2; do
+    [ -e "$nss" ] && mkdir -p "$WORK/root$(dirname "$nss")" && cp -L "$nss" "$WORK/root$nss"
+done
 printf '127.0.0.1 localhost\n' > "$WORK/root/etc/hosts"
 printf 'nameserver 127.0.0.1\n' > "$WORK/root/etc/resolv.conf"
 cp "$ROOT/build/tests/certs/test.crt" "$WORK/root/etc/ssl/certs/ca-certificates.crt" || exit 1
@@ -68,8 +77,8 @@ inroot() {
 
 out=$(inroot /email-cli --version)
 case "$out" in email-cli\ *) ok "2.1 the binary alone runs in an empty root: $out" ;; *) bad "2.1 --version in the empty root: $out" ;; esac
-ls "$WORK/root" | tr '\n' ' ' | grep -q '^email-cli etc home tmp $' \
-    && ok "2.2 the root holds the binary, /etc, /home and /tmp, nothing else" || bad "2.2 root: $(ls "$WORK/root" | tr '\n' ' ')"
+ls "$WORK/root" | tr '\n' ' ' | grep -q '^email-cli etc home lib.* tmp ' \
+    && ok "2.2 the root holds the binary, the C library, /etc, /home and /tmp, nothing else" || bad "2.2 root: $(ls "$WORK/root" | tr '\n' ' ')"
 
 # 3. Name resolution, the CA bundle and TLS in that root, against mock servers.
 gcc "$ROOT/tests/functional/mock_imap_server.c" -o "$WORK/mocks/imap" -lssl -lcrypto || exit 1

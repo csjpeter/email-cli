@@ -2097,6 +2097,11 @@ static void test_nonttty_shows_help(void) {
     char out[4096] = {0};
     size_t n = fread(out, 1, sizeof(out) - 1, fp);
     out[n] = '\0';
+    /* Drain the rest: closing the pipe while the help page is still being
+     * written would kill the child with SIGPIPE (the help is longer than
+     * the buffer), and the exit status would depend on timing. */
+    char rest[1024];
+    while (fread(rest, 1, sizeof(rest), fp) > 0) { }
     int status = pclose(fp);
     ASSERT(strstr(out, "Reading:") != NULL, "non-tty: shows general help (Reading:)");
     ASSERT(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0,

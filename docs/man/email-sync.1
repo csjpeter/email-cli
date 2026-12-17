@@ -47,6 +47,12 @@ Rebuild the contact suggestion cache from cached headers. Offline.
 Apply the account's sorting rules to already\-cached messages, then push the
 resulting flag changes to the server.
 .TP
+.B \-\-scheduled
+The cron beat: sync only when the configured
+.I SYNC_INTERVAL
+(the shortest positive one of the accounts) has passed since the last scheduled run;
+otherwise exit 0 without output.
+.TP
 .B \-\-verbose ", " \-v
 Report each rule that fires and each message that changes.
 .TP
@@ -55,9 +61,12 @@ Show help.
 .SH CRON
 .TP
 .B cron setup
-Install a crontab entry that runs a sync every
+Install a crontab entry that runs
+.B email\-sync \-\-scheduled
+every minute; the interval is read from
 .I SYNC_INTERVAL
-minutes.
+in the configuration at each beat, so changing it needs no new setup.
+An entry of an older version with a fixed interval is replaced.
 .TP
 .B cron status
 Report whether the entry is installed.

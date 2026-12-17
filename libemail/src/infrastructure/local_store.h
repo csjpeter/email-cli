@@ -735,4 +735,7 @@ char *ui_pref_get_str(const char *key);
 /** @brief Writes a string UI preference. */
 int ui_pref_set_str(const char *key, const char *value);
 
+/** @brief Removes a UI preference line (no error when it is absent); 0 or -1. */
+int ui_pref_unset(const char *key);
+
 #endif /* LOCAL_STORE_H */

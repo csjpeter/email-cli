@@ -656,7 +656,8 @@ char *ui_pref_get_str(const char *key) {
     return NULL;
 }
 
-int ui_pref_set_str(const char *key, const char *value) {
+/* Rewrites ui.ini without @p key and, when @p value is not NULL, with it. */
+static int ui_pref_rewrite(const char *key, const char *value) {
     const char *data_base = platform_data_dir();
     if (!data_base) return -1;
     RAII_STRING char *dir = NULL;
@@ -683,8 +684,18 @@ int ui_pref_set_str(const char *key, const char *value) {
         }
         free(existing);
     }
-    fprintf(fp, "%s=%s\n", key, value);
+    if (value) fprintf(fp, "%s=%s\n", key, value);
     return store_replace_commit(&fp, tmp, path);
+}
+
+int ui_pref_set_str(const char *key, const char *value) {
+    return ui_pref_rewrite(key, value);
+}
+
+int ui_pref_unset(const char *key) {
+    RAII_STRING char *path = ui_pref_path();
+    if (!path || access(path, F_OK) != 0) return 0;   /* no file: nothing to remove */
+    return ui_pref_rewrite(key, NULL);
 }
 
 /* ── Folder manifest ─────────────────────────────────────────────────── */

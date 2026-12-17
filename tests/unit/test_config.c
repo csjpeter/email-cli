@@ -4,6 +4,7 @@
 /* Unit tests of the account configuration. */
 #include "test_helpers.h"
 #include "config_store.h"
+#include "local_store.h"
 #include "fs_util.h"
 #include "logger.h"
 #include "raii.h"
@@ -583,6 +584,67 @@ void test_config_settings_dropin(void) {
 
     if (old_home) setenv("HOME", old_home, 1); else unsetenv("HOME");
     if (old_xdg)  setenv("XDG_CONFIG_HOME", old_xdg, 1); else unsetenv("XDG_CONFIG_HOME");
+    app_settings_reload();
+}
+
+/* ── folder_view_mode: one home, the operator drop-in (EMAIL-351) ───── */
+
+void test_config_folder_view_mode(void) {
+    char *old_home = getenv("HOME");
+    char *old_xdg  = getenv("XDG_CONFIG_HOME");
+    char *old_data = getenv("XDG_DATA_HOME");
+    const char *home = TP("email-cli-fvm-home");
+    test_rmtree(home);
+    setenv("HOME", home, 1);
+    unsetenv("XDG_CONFIG_HOME");
+    unsetenv("XDG_DATA_HOME");
+    char op[1200], ui[1200], dir[1000], buf[512];
+    snprintf(dir, sizeof(dir), "%s/.config/email-cli/settings.d", home);
+    snprintf(op, sizeof(op), "%s/99-operator.conf", dir);
+    snprintf(ui, sizeof(ui), "%s/.local/share/email-cli/ui.ini", home);
+    char cmd[1000];
+    snprintf(cmd, sizeof(cmd), "%s/.local/share/email-cli", home);
+    fs_mkdir_p(cmd, 0700);
+    app_settings_reload();
+
+    ASSERT(app_settings_get_folder_view_mode() == 1, "fvm: shipped default is tree");
+    ASSERT(strcmp(app_settings_folder_view_mode_source(), "shipped") == 0, "fvm: source shipped");
+
+    ASSERT(app_settings_set_folder_view_mode(0) == 0, "fvm: flat saved");
+    ASSERT(strcmp(slurp(op, buf, sizeof(buf)), "folder_view_mode=0\n") == 0,
+           "fvm: the operator drop-in holds only the key that differs");
+    ASSERT(!file_exists(ui), "fvm: nothing is written to ui.ini");
+    ASSERT(strncmp(app_settings_folder_view_mode_source(), "operator", 8) == 0, "fvm: source operator");
+    app_settings_reload();
+    ASSERT(app_settings_get_folder_view_mode() == 0, "fvm: a new process reads the drop-in");
+
+    /* the other setting does not disturb it, and both keys live in one file */
+    ASSERT(app_settings_set_obfuscation(0) == 0, "fvm: obfuscation saved beside it");
+    slurp(op, buf, sizeof(buf));
+    ASSERT(strstr(buf, "credential_obfuscation=false\n") && strstr(buf, "folder_view_mode=0\n"),
+           "fvm: one drop-in, both keys");
+    ASSERT(app_settings_set_obfuscation(1) == 0, "fvm: obfuscation back");
+    ASSERT(strcmp(slurp(op, buf, sizeof(buf)), "folder_view_mode=0\n") == 0, "fvm: the key stays");
+
+    ASSERT(app_settings_set_folder_view_mode(1) == 0, "fvm: back to the shipped value");
+    ASSERT(!file_exists(op), "fvm: the shipped value leaves no drop-in");
+
+    /* ui.ini of an older version: moved once, the state keys stay */
+    put_file(ui, "last_account=a@example.org\nfolder_view_mode=0\nfolder_cursor_x=INBOX\n");
+    app_settings_reload();
+    ASSERT(app_settings_get_folder_view_mode() == 0, "fvm: the ui.ini value is kept");
+    ASSERT(strcmp(slurp(op, buf, sizeof(buf)), "folder_view_mode=0\n") == 0,
+           "fvm: moved into the operator drop-in");
+    slurp(ui, buf, sizeof(buf));
+    ASSERT(!strstr(buf, "folder_view_mode") && strstr(buf, "last_account=a@example.org\n") &&
+           strstr(buf, "folder_cursor_x=INBOX\n"),
+           "fvm: ui.ini loses the key and keeps the state");
+    ASSERT(ui_pref_get_str("folder_view_mode") == NULL, "fvm: ui.ini no longer answers for it");
+
+    unlink(op);
+    if (old_home) setenv("HOME", old_home, 1); else unsetenv("HOME");
+    if (old_xdg)  setenv("XDG_CONFIG_HOME", old_xdg, 1); else unsetenv("XDG_CONFIG_HOME");
+    if (old_data) setenv("XDG_DATA_HOME", old_data, 1); else unsetenv("XDG_DATA_HOME");
     app_settings_reload();
 }
 

@@ -18,18 +18,24 @@ email-sync cron setup
    command stops with its exit status and message and writes nothing.
 4. If an entry already exists, prints a message and exits without modifying the crontab.
 5. Otherwise, adds a new crontab entry:
-   `*/<interval> * * * * /path/to/email-sync >> ~/.cache/email-cli/sync.log 2>&1`
+   `* * * * * /path/to/email-sync --scheduled >> ~/.cache/email-cli/sync.log 2>&1`
+   (EMAIL-351: a fixed one-minute beat; the interval is not in the line.  At each beat
+   `email-sync --scheduled` reads `SYNC_INTERVAL` from the configuration (the shortest
+   positive one of the accounts) and syncs only when that many minutes have passed since
+   the time recorded in `~/.local/share/email-cli/sync-last`; so a change of the
+   configuration takes effect at the next beat, with no `cron remove` and `cron setup`.
+   A line of an older version with a baked-in `*/N` is replaced by `cron setup`.)
    where `/path/to/email-sync` is resolved from `/proc/self/exe` (Linux) or `argv[0]`.
 
 ## Example Output (new installation)
 ```
 sync_interval not configured; using default of 5 minutes.
-Cron job installed: */5 * * * * /usr/local/bin/email-sync >> ~/.cache/email-cli/sync.log 2>&1
+Cron job installed: * * * * * /usr/local/bin/email-sync --scheduled >> ~/.cache/email-cli/sync.log 2>&1
 ```
 
 ## Example Output (already installed)
 ```
-Cron job already installed. Run 'email-sync cron remove' first to change the interval.
+Cron job already installed (it runs every minute and email-sync applies SYNC_INTERVAL from the configuration).
 ```
 
 ## Exit Codes

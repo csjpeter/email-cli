@@ -30,7 +30,7 @@
 static void help(void) {
     printf(
         "Usage: email-sync [--account <email>] [--rebuild-index] [--apply-rules]\n"
-        "                  [--rebuild-contacts] [--reconcile] [--verbose]\n"
+        "                  [--rebuild-contacts] [--reconcile] [--scheduled] [--verbose]\n"
         "       email-sync cron <setup|remove|status>\n"
         "\n"
         "Downloads all messages from all accounts to the local store.\n"
@@ -40,7 +40,8 @@ static void help(void) {
         "\n"
         "Subcommands:\n"
         "  cron setup    Install a crontab entry to run email-sync periodically.\n"
-        "                Uses SYNC_INTERVAL from config (default: 5 minutes).\n"
+        "                Runs every minute; email-sync applies SYNC_INTERVAL\n"
+        "                from config (default: 5 minutes) at each beat.\n"
         "  cron remove   Remove the email-sync crontab entry.\n"
         "  cron status   Show whether an automatic sync entry is installed.\n"
         "\n"
@@ -55,6 +56,8 @@ static void help(void) {
         "  --reconcile         Force a full server reconcile for Gmail accounts\n"
         "                      (bypass the incremental fast path; use when the\n"
         "                      automatic sync seems stuck or out of sync)\n"
+        "  --scheduled         The cron beat: sync only when SYNC_INTERVAL minutes have\n"
+        "                      passed since the last scheduled run (else exit 0)\n"
         "  --verbose, -v       Print per-rule firing details during sync or\n"
         "                      --apply-rules\n"
         "  --debug             Write a protocol traffic log\n"
@@ -75,7 +78,8 @@ static void help_cron(void) {
         "\n"
         "Subcommands:\n"
         "  setup    Install a crontab entry to run email-sync periodically.\n"
-        "           Uses SYNC_INTERVAL from config (default: 5 minutes if not set).\n"
+        "           The entry runs email-sync --scheduled every minute; the interval\n"
+        "           is read from config SYNC_INTERVAL (default: 5 minutes if not set).\n"
         "           Saves the interval to config if a default was applied.\n"
         "  remove   Remove the email-sync crontab entry.\n"
         "  status   Show whether an automatic sync entry is currently installed.\n"
@@ -185,6 +189,7 @@ int main(int argc, char *argv[]) {
     int do_rebuild_contacts = 0;
     int do_force_reconcile  = 0;
     int do_verbose          = 0;
+    int do_scheduled        = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--account") == 0) {
             if (i + 1 >= argc) {
@@ -211,6 +216,10 @@ int main(int argc, char *argv[]) {
             do_force_reconcile = 1;
             continue;
         }
+        if (strcmp(argv[i], "--scheduled") == 0) {
+            do_scheduled = 1;
+            continue;
+        }
         if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             do_verbose = 1;
             continue;
@@ -219,6 +228,12 @@ int main(int argc, char *argv[]) {
                 argv[i]);
         logger_close();
         return EXIT_FAILURE;
+    }
+
+    /* The cron beat: sync only when SYNC_INTERVAL has passed (EMAIL-351) */
+    if (do_scheduled && !email_service_sync_due()) {
+        logger_close();
+        return EXIT_SUCCESS;
     }
 
     /* Run requested operation */

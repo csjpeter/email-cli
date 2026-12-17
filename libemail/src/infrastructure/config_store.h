@@ -149,6 +149,18 @@ int app_settings_get_obfuscation(void);
  */
 const char *app_settings_obfuscation_source(void);
 
+/**
+ * @brief The folder browser's view: 1 = tree, 0 = flat (default 1).  A key of
+ *        settings.d/99-operator.conf, moved once out of ui.ini (EMAIL-351).
+ */
+int app_settings_get_folder_view_mode(void);
+
+/** @brief Where the effective folder_view_mode comes from (as for obfuscation). */
+const char *app_settings_folder_view_mode_source(void);
+
+/** @brief Sets folder_view_mode and writes the operator drop-in in the same step; 0 or -1. */
+int app_settings_set_folder_view_mode(int tree);
+
 /** @brief Forgets the cached settings; the next call reads the files again. */
 void app_settings_reload(void);
 

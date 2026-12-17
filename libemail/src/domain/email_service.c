@@ -4917,7 +4917,7 @@ char *email_service_list_folders_interactive(const Config *cfg,
                              &vf_answered, &vf_forwarded);
 
     int cursor = VPREFIX, wstart = 0;  /* default: first real folder */
-    int tree_mode = ui_pref_get_int("folder_view_mode", 1);
+    int tree_mode = app_settings_get_folder_view_mode();
     char current_prefix[512] = "";   /* flat mode: current navigation level */
 
     /* Pre-position cursor on current_folder (offset by VPREFIX).
@@ -5320,7 +5320,8 @@ char *email_service_list_folders_interactive(const Config *cfg,
             }
             if (do_toggle) {
                 tree_mode = !tree_mode;
-                ui_pref_set_int("folder_view_mode", tree_mode);
+                if (app_settings_set_folder_view_mode(tree_mode) != 0)
+                    fprintf(stderr, "Warning: could not save folder_view_mode to settings.d/99-operator.conf\n");
                 cursor = VPREFIX; wstart = 0;
                 if (!tree_mode) current_prefix[0] = '\0';
             }

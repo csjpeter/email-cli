@@ -530,11 +530,14 @@ static void test_ec_imap_survives_signals(void)
     if (st == EMC_OK) st = emc_list_folders(c, &names, &n);
 
     setitimer(ITIMER_REAL, &none, NULL);
-    sigaction(SIGALRM, &old, NULL);
     emc_free_list(names, n);
     emc_close(c);
     char dump[64];
     ec_collect(pid, rd, dump, sizeof(dump));
+    /* The handler stays installed until every call is done: under valgrind a
+     * signal generated before the timer was cancelled can be delivered late,
+     * and with the default action it would kill the test runner. */
+    sigaction(SIGALRM, &old, NULL);
     ASSERT(st == EMC_OK && n == 2, "signal: the greeting wait survives interrupting signals");
 }
 

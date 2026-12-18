@@ -64,6 +64,11 @@ Entries are sorted by descending frequency (most-used first), then
 alphabetically.  Matching is case-insensitive substring on both the address
 and the display name.
 
+The list holds data of any sender, so the display name is stored decoded and
+without control characters, and an address holding a control character or white
+space is not stored.  A reader accepts only lines of exactly the three fields
+with a numeric frequency and skips every other line.
+
 File location: `~/.local/share/email-cli/accounts/<user>/contacts.tsv`
 
 ### Key bindings (all dialog types)

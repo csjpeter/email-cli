@@ -174,7 +174,7 @@ static int cd_files_match(const char *path_so_far,
 }
 
 /** Load contacts from accounts/<user>/contacts.tsv into pre-allocated array.
- *  Format per line: address\tdisplay_name\tfrequency
+ *  Format per line: address\tdisplay_name\tfrequency; other lines are skipped.
  *  Returns number of contacts loaded (0 on error or empty file). */
 static int cd_contacts_load(const Config *cfg, CDContact *contacts, int maxn) {
     if (!cfg || !cfg->user || !contacts || maxn <= 0) return 0;
@@ -188,38 +188,14 @@ static int cd_contacts_load(const Config *cfg, CDContact *contacts, int maxn) {
     int count = 0;
     char line[512];
     while (count < maxn && fgets(line, sizeof(line), f)) {
-        /* strip trailing newline */
-        size_t ll = strlen(line);
-        while (ll > 0 && (line[ll-1] == '\n' || line[ll-1] == '\r'))
-            line[--ll] = '\0';
-        if (!ll) continue;
-        /* parse: addr\tname\tfreq  (name and freq are optional) */
-        char *tab1 = strchr(line, '\t');
-        if (!tab1) {
-            int alen0 = (int)strlen(line);
-            if (alen0 >= (int)sizeof(contacts[count].addr))
-                alen0 = (int)sizeof(contacts[count].addr) - 1;
-            memcpy(contacts[count].addr, line, (size_t)alen0);
-            contacts[count].addr[alen0] = '\0';
-            contacts[count].name[0] = '\0';
-        } else {
-            int alen = (int)(tab1 - line);
-            if (alen >= (int)sizeof(contacts[count].addr))
-                alen = (int)sizeof(contacts[count].addr) - 1;
-            memcpy(contacts[count].addr, line, (size_t)alen);
-            contacts[count].addr[alen] = '\0';
-            char *tab2 = strchr(tab1+1, '\t');
-            int nlen;
-            if (tab2)
-                nlen = (int)(tab2 - (tab1+1));
-            else
-                nlen = (int)strlen(tab1+1);
-            if (nlen >= (int)sizeof(contacts[count].name))
-                nlen = (int)sizeof(contacts[count].name) - 1;
-            memcpy(contacts[count].name, tab1+1, (size_t)nlen);
-            contacts[count].name[nlen] = '\0';
-        }
-        if (contacts[count].addr[0]) count++;
+        const char *name;
+        int freq;
+        if (!local_contact_parse(line, &name, &freq)) continue;
+        snprintf(contacts[count].addr, sizeof(contacts[count].addr), "%.*s",
+                 (int)sizeof(contacts[count].addr) - 1, line);
+        snprintf(contacts[count].name, sizeof(contacts[count].name), "%.*s",
+                 (int)sizeof(contacts[count].name) - 1, name);
+        count++;
     }
     fclose(f);
     return count;

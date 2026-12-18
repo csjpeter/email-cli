@@ -298,14 +298,6 @@ void manifest_count_all_flags(int *unread_out, int *flagged_out,
 Manifest *manifest_load_all_with_flag(int flag_mask);
 
 /**
- * Reads one contacts.tsv line: exactly "address TAB name TAB number", no other
- * control character, no space in the address (EMAIL-356).  Splits @p line in
- * place: on success it holds the address, *name points into it.
- * Returns 1 when accepted, 0 when the line is not to be trusted.
- */
-int local_contact_parse(char *line, const char **name, int *freq);
-
-/**
  * @brief Update the per-account contacts suggestion cache from message headers.
  *
  * Parses From / To / Cc RFC 2822 header values, extracts addresses, and

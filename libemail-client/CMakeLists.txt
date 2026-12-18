@@ -38,6 +38,7 @@ add_library(email-client-objects OBJECT
     ${EMC_SRC}/core/imap_util.c
     ${EMC_SRC}/infrastructure/config_store.c
     ${EMC_SRC}/infrastructure/local_store.c
+    ${EMC_SRC}/infrastructure/contacts_line.c
     ${EMC_SRC}/infrastructure/local_store_handle.c
     ${EMC_SRC}/infrastructure/local_store_io.c
     ${EMC_SRC}/infrastructure/local_queue.c

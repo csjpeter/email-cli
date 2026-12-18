@@ -33,6 +33,7 @@
 #include "raii.h"
 #include "logger.h"
 #include "local_store.h"
+#include "contacts_line.h"
 #include "fs_util.h"
 #include "mime_util.h"
 #include "html_render.h"

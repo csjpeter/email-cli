@@ -153,7 +153,6 @@ int main(int argc, char **argv) {
     printf("--- email-cli Unit Test Suite ---\n\n");
 
     logger_set_stderr(0);   /* no mirror of ERROR logs to stderr during testing */
-
     RUN_TEST(test_fs_util);
     RUN_TEST(test_run_test);
     RUN_TEST(test_config_store);

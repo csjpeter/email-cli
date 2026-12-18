@@ -1045,6 +1045,12 @@ typedef struct {
     const PlatformProcessPort *proc;   /* the processes it starts; NULL: the real ones */
 } ReaderState;
 
+/** How the message reader ended. */
+enum {
+    READER_ERROR = -1, READER_BACK, READER_QUIT, READER_REPLY, READER_FORWARD,
+    READER_REPLY_ALL, READER_REMOVED
+};
+
 static int show_uid_interactive(const Config *cfg, emc_client *mc,
                                 const char *folder,
                                 const char *uid, int page_size,
@@ -1189,7 +1195,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
     char info_msg[2048] = "";
     EmailAction deferred_act = EA_NONE;   /* a menu action that prompts runs after a redraw */
 
-    int result = 0;
+    int result = READER_BACK;
     for (int cur_line = 0;;) {
         /* A resize (EMAIL-97): take the new size and lay the message out
          * again; the position in the text is kept, within the new length. */
@@ -1289,10 +1295,10 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
         case TERM_KEY_BACK:
         case TERM_KEY_ESC:
             state->left_by_esc = (key == TERM_KEY_ESC);
-            result = 0;          /* back to list (Esc, q and Backspace alike) */
+            result = READER_BACK;          /* back to list (Esc, q and Backspace alike) */
             goto show_int_done;
         case TERM_KEY_QUIT:
-            result = 1;          /* ctrl-c: leave the program at once */
+            result = READER_QUIT;          /* ctrl-c: leave the program at once */
             goto show_int_done;
         case TERM_KEY_NEXT_PAGE:
         {
@@ -1358,7 +1364,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 }
             }
             if (ch == 'q' || ch == 'h' || key == TERM_KEY_LEFT) {
-                result = 0;      /* back to list: Left and h as in the lists (EMAIL-146) */
+                result = READER_BACK;      /* back to list: Left and h as in the lists (EMAIL-146) */
                 goto show_int_done;
             } else if (ch == 'g' && key == TERM_KEY_IGNORE) {
                 cur_line = 0;    /* as Home (EMAIL-146) */
@@ -1385,7 +1391,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 for (;;) {
                     TermKey sk = terminal_read_key();
                     if (sk == TERM_KEY_QUIT) {        /* ctrl-c quits at once (EMAIL-146) */
-                        result = 1;
+                        result = READER_QUIT;
                         goto show_int_done;
                     }
                     if (sk == TERM_KEY_ESC) { srch_cancel = 1; break; }
@@ -1426,7 +1432,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 char hobj[256];
                 history_mail_object(cfg, folder, uid, hobj, sizeof(hobj));
                 if (history_view_run(cfg, hobj) < 0) {
-                    result = 1;
+                    result = READER_QUIT;
                     goto show_int_done;
                 }
                 break;
@@ -1473,7 +1479,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                     }
                     label_idx_remove("_trash", uid);
                     history_note_delete(cfg, folder, uid, NULL);
-                    result = 6;   /* signal list loop to mark entry removed */
+                    result = READER_REMOVED;   /* signal list loop to mark entry removed */
                     goto show_int_done;
                 }
                 /* Trash: Gmail compound trash operation (queued offline) */
@@ -1495,7 +1501,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                 free(all_labels);
                 label_idx_add("_trash", uid);
                 history_note_gmail_trash(cfg, uid, hist_held);
-                result = 6;   /* go back to list; entry will be marked removed */
+                result = READER_REMOVED;   /* go back to list; entry will be marked removed */
                 goto show_int_done;
             } else if (act == EA_ARCHIVE) {
                 /* Archive: remove all labels from this message */
@@ -1666,27 +1672,27 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                         history_note_move(cfg, "trash", folder, uid, trf, hist_msgid);
                 }
                 free(hist_msgid);
-                result = 6;   /* signal list loop to mark entry removed */
+                result = READER_REMOVED;   /* signal list loop to mark entry removed */
                 goto show_int_done;
             } else if (ch == 'r') {
                 /* Ensure the raw message is in the local cache so cmd_reply
                  * can reload it without requiring a live IMAP connection. */
                 if (!local_msg_exists(folder, uid))
                     local_msg_save(folder, uid, raw, strlen(raw));
-                result = 2;      /* reply to this message */
+                result = READER_REPLY;      /* reply to this message */
                 goto show_int_done;
             } else if (ch == 'F') {
                 /* Forward: cache the raw message so cmd_forward can read it
                  * without a live connection, then signal the list loop. */
                 if (!local_msg_exists(folder, uid))
                     local_msg_save(folder, uid, raw, strlen(raw));
-                result = 5;      /* forward this message */
+                result = READER_FORWARD;      /* forward this message */
                 goto show_int_done;
             } else if (ch == 'A') {
                 /* Reply-all: same key as in the list (EMAIL-155). */
                 if (!local_msg_exists(folder, uid))
                     local_msg_save(folder, uid, raw, strlen(raw));
-                result = 7;      /* reply to all of this message */
+                result = READER_REPLY_ALL;      /* reply to all of this message */
                 goto show_int_done;
             } else if (att_count > 0 && ch == 'a') {
                 int sel = 0;
@@ -1694,7 +1700,7 @@ static int show_uid_interactive(const Config *cfg, emc_client *mc,
                     sel = show_attachment_picker(atts, att_count,
                                                  term_cols, term_rows);
                     if (sel == -3) {
-                        result = 1;  /* ctrl-c: leave the program at once */
+                        result = READER_QUIT;  /* ctrl-c: leave the program at once */
                         goto show_int_done;
                     }
                     if (sel == -2) {
@@ -2552,7 +2558,7 @@ typedef struct {
     const PlatformProcessPort *proc;
 } EmptyListView;
 
-static int list_empty_screen(const Config *cfg, const EmptyListView *v) {
+static EmailListOutcome list_empty_screen(const Config *cfg, const EmptyListView *v) {
     const char *folder = v->folder, *folder_display = v->folder_display, *note = v->note;
     RAII_TERM_RAW TermRawState *tui_raw = terminal_raw_enter();
     int in_trash = cfg->gmail_mode && strcmp(folder, "_trash") == 0;
@@ -2590,19 +2596,18 @@ static int list_empty_screen(const Config *cfg, const EmptyListView *v) {
         if (key == TERM_KEY_BACK || key == TERM_KEY_ESC || key == TERM_KEY_LEFT ||
             (key == TERM_KEY_IGNORE && (terminal_last_printable() == 'q' ||
                                         terminal_last_printable() == 'h')))
-            return 1;     /* back (Esc, q, Backspace, Left, h) */
-        if (key == TERM_KEY_QUIT) return 0;   /* ctrl-c: quit at once */
+            return LIST_BACK;     /* back (Esc, q, Backspace, Left, h) */
+        if (key == TERM_KEY_QUIT) return LIST_QUIT;   /* ctrl-c: quit at once */
         if (key != TERM_KEY_IGNORE) continue;
         int ch = terminal_last_printable();
-        if (ch == 'c') return 2; /* compose */
+        EmailListOutcome out = email_list_outcome_for_key(ch);
+        if (out != LIST_STAY && !email_list_outcome_needs_message(out)) return out;
         if (ch == '-') sync_menu(cfg, folder, folder_display, v->proc);
         if (ch == '?')
             ekeys_help(list_view_for(cfg, folder),
                        cfg->gmail_mode ? "Message list shortcuts (Gmail)"
                                        : "Message list shortcuts");
-        if (ch == 'U') return 4; /* refresh */
-        if (ch == 'l') return 7; /* rules editor */
-        if (ch == 'H' && history_view_run(cfg, NULL) < 0) return 0;   /* recent changes */
+        if (ch == 'H' && history_view_run(cfg, NULL) < 0) return LIST_QUIT;   /* recent changes */
         if (ch == 'L') notice_log_view_run();                         /* the log */
     }
 }
@@ -2613,7 +2618,7 @@ static int list_empty_screen(const Config *cfg, const EmptyListView *v) {
  * can legitimately find an empty cache, and the advice (run email-sync) is the
  * same either way; only the artifact they looked in differs.  Returns the same
  * codes as email_service_list(): 0 quit, 1 back, 4 refresh, 7 rules editor. */
-static int list_empty_cache_view(const Config *cfg, const EmailListOpts *opts,
+static EmailListOutcome list_empty_cache_view(const Config *cfg, const EmailListOpts *opts,
                                  const char *folder, const char *folder_display) {
     if (!opts->pager) {
         if (opts->json) {
@@ -3321,10 +3326,10 @@ static int list_begin(const Config *cfg, const EmailListOpts *opts,
     return cli_out_resolve(list_out_cols, LIST_OUT_NCOLS, out_sel, out_sort);
 }
 
-int email_service_list(const Config *cfg, EmailListOpts *opts) {
+EmailListOutcome email_service_list(const Config *cfg, EmailListOpts *opts) {
     CliColumns out_sel;
     CliSort out_sort;
-    if (list_begin(cfg, opts, &out_sel, &out_sort) != 0) return -1;
+    if (list_begin(cfg, opts, &out_sel, &out_sort) != 0) return LIST_ERROR;
     const int out_spec = !opts->pager && cli_out_requested();
 
     const char *raw_folder = opts->folder ? opts->folder : cfg->folder;
@@ -3358,7 +3363,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         else if (strcmp(folder, "_spam")    == 0) folder_display = "Spam";
     }
 
-    int list_result = 0;
+    EmailListOutcome list_result = LIST_QUIT;
 
     /* Virtual cross-folder views for IMAP (aggregate all manifests by flag) */
     int is_virtual_flags = 0;
@@ -3396,15 +3401,15 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
     Manifest *manifest = NULL;
     if (is_virtual_flags) {
         manifest = manifest_load_all_with_flag(virtual_flag_mask);
-        if (!manifest) return -1;
+        if (!manifest) return LIST_ERROR;
     } else if (is_virtual_search) {
         manifest = calloc(1, sizeof(Manifest));
-        if (!manifest) return -1;
+        if (!manifest) return LIST_ERROR;
     } else {
         manifest = manifest_load(folder);
         if (!manifest) {
             manifest = calloc(1, sizeof(Manifest));
-            if (!manifest) return -1;
+            if (!manifest) return LIST_ERROR;
         }
     }
 
@@ -3425,7 +3430,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         local_flag_search(virtual_flag_mask, &fr, &fr_count);
         show_count = fr_count;
         entries = calloc((size_t)(fr_count > 0 ? fr_count : 1), sizeof(MsgEntry));
-        if (!entries) { if (fr) free(fr); manifest_free(manifest); return -1; }
+        if (!entries) { if (fr) free(fr); manifest_free(manifest); return LIST_ERROR; }
         for (int i = 0; i < fr_count; i++) {
             memcpy(entries[i].uid, fr[i].uid, 17);
             snprintf(entries[i].folder, sizeof(entries[i].folder), "%s", fr[i].folder);
@@ -3444,7 +3449,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         local_search(search_query, search_scope, cfg->gmail_mode, &sr, &sr_count);
         show_count = sr_count;
         entries = calloc((size_t)(sr_count > 0 ? sr_count : 1), sizeof(MsgEntry));
-        if (!entries) { local_search_free(sr, sr_count); manifest_free(manifest); return -1; }
+        if (!entries) { local_search_free(sr, sr_count); manifest_free(manifest); return LIST_ERROR; }
         for (int i = 0; i < sr_count; i++) {
             memcpy(entries[i].uid, sr[i].uid, 17);
             snprintf(entries[i].folder, sizeof(entries[i].folder), "%s", sr[i].folder);
@@ -3473,7 +3478,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         }
         show_count = manifest->count;
         entries = malloc((size_t)show_count * sizeof(MsgEntry));
-        if (!entries) { manifest_free(manifest); return -1; }
+        if (!entries) { manifest_free(manifest); return LIST_ERROR; }
         for (int i = 0; i < show_count; i++) {
             memcpy(entries[i].uid, manifest->entries[i].uid, 17);
             entries[i].folder[0] = '\0';
@@ -3504,7 +3509,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
                         "'%s' is an IMAP-only view. On Gmail use the label "
                         "itself, e.g. --folder UNREAD or --folder STARRED "
                         "('list-labels' shows them all).\n", folder);
-            return 1;
+            return LIST_BACK;
         }
 
         /* A missing or empty label index means the label was never synced —
@@ -3527,7 +3532,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
          * interrupted, or they are stale data from a previous format).
          * Skip them silently; a run of email-sync will fetch them. */
         entries = malloc((size_t)(idx_count > 0 ? idx_count : 1) * sizeof(MsgEntry));
-        if (!entries) { free(idx_uids); manifest_free(manifest); return -1; }
+        if (!entries) { free(idx_uids); manifest_free(manifest); return LIST_ERROR; }
         show_count = 0;
 
         for (int i = 0; i < idx_count; i++) {
@@ -3572,12 +3577,12 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         if (!list_mc) {
             manifest_free(manifest);
             fprintf(stderr, "Failed to connect.\n");
-            return -1;
+            return LIST_ERROR;
         }
         if (emc_select(list_mc, folder) != 0) {
             manifest_free(manifest);
             fprintf(stderr, "Failed to select folder %s.\n", folder);
-            return -1;
+            return LIST_ERROR;
         }
 
         /* The flags by three searches; a refused flagged or done search
@@ -3588,7 +3593,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
             sync_flags_free(&lf);
             manifest_free(manifest);
             fprintf(stderr, "Failed to search mailbox.\n");
-            return -1;
+            return LIST_ERROR;
         }
 
         char (*all_uids)[17] = NULL;
@@ -3597,7 +3602,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
             sync_flags_free(&lf);
             manifest_free(manifest);
             fprintf(stderr, "Failed to search mailbox.\n");
-            return -1;
+            return LIST_ERROR;
         }
         /* Evict headers for messages deleted from the server */
         if (all_count > 0)
@@ -3615,14 +3620,14 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
             free(all_uids);
             if (!opts->pager) {
                 printf("No messages in %s.\n", folder_display);
-                return 0;
+                return LIST_QUIT;
             }
             return list_empty_screen(cfg, &(EmptyListView){ folder, folder_display, NULL, opts->proc });
         }
 
         /* Build tagged entry array */
         entries = malloc((size_t)show_count * sizeof(MsgEntry));
-        if (!entries) { sync_flags_free(&lf); free(all_uids); manifest_free(manifest); return -1; }
+        if (!entries) { sync_flags_free(&lf); free(all_uids); manifest_free(manifest); return LIST_ERROR; }
 
         for (int i = 0; i < show_count; i++) {
             memcpy(entries[i].uid, all_uids[i], 17);
@@ -3644,7 +3649,7 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
         free(entries);
         if (!opts->pager) {
             printf("No messages in %s.\n", folder_display);
-            return 0;
+            return LIST_QUIT;
         }
         return list_empty_screen(cfg, &(EmptyListView){ folder, folder_display, NULL, opts->proc });
     }
@@ -3969,10 +3974,10 @@ int email_service_list(const Config *cfg, EmailListOpts *opts) {
                         if (key == TERM_KEY_BACK || key == TERM_KEY_ESC ||
                             (key == TERM_KEY_IGNORE &&
                              terminal_last_printable() == 'q')) {
-                            list_result = 1; load_interrupted = 1; break;
+                            list_result = LIST_BACK; load_interrupted = 1; break;
                         }
                         if (key == TERM_KEY_QUIT) {
-                            list_result = 0; load_interrupted = 1; break;
+                            list_result = LIST_QUIT; load_interrupted = 1; break;
                         }
                     }
                 }
@@ -4321,10 +4326,10 @@ read_key_again: ;
                 cursor = 0;
                 break;
             }
-            list_result = 1;
+            list_result = LIST_BACK;
             goto list_done;
         case TERM_KEY_QUIT:
-            goto list_done;          /* ctrl-c: list_result 0 = quit at once */
+            goto list_done;          /* ctrl-c: LIST_QUIT, quit at once */
         case TERM_KEY_ESC:
             if (tui_table_marked_count(&ltbl) > 0) {
                 /* First Esc drops the marks; the next goes on */
@@ -4348,7 +4353,7 @@ read_key_again: ;
                 cursor = 0;
                 break;
             }
-            list_result = 1;         /* back to the folder / label browser */
+            list_result = LIST_BACK; /* back to the folder / label browser */
             goto list_done;
         case TERM_KEY_ENTER:
             if (filter_input) {
@@ -4382,37 +4387,24 @@ read_key_again: ;
                         manifest_save(folder, manifest);
                     }
                 }
-                if (ret == 1) { goto list_done; } /* ESC=exit → list_result=0 → quit */
+                if (ret == READER_QUIT) { goto list_done; } /* list_result is LIST_QUIT */
                 opts->cursor_out = ei_cur + 1;
-                if (ret == 2) {
-                    /* 'r' pressed in reader → reply to this message */
+                if (ret == READER_REPLY || ret == READER_FORWARD ||
+                    ret == READER_REPLY_ALL) {
                     memcpy(opts->action_uid, entries[ei_cur].uid, 17);
                     snprintf(opts->action_folder, sizeof(opts->action_folder), "%s", efolder);
-                    list_result = 3;
+                    list_result = ret == READER_REPLY ? LIST_REPLY
+                                : ret == READER_FORWARD ? LIST_FORWARD : LIST_REPLY_ALL;
                     goto list_done;
                 }
-                if (ret == 7) {
-                    /* 'A' pressed in reader -> reply to all */
-                    memcpy(opts->action_uid, entries[ei_cur].uid, 17);
-                    snprintf(opts->action_folder, sizeof(opts->action_folder), "%s", efolder);
-                    list_result = 6;
-                    goto list_done;
-                }
-                if (ret == 5) {
-                    /* 'F' pressed in reader → forward this message */
-                    memcpy(opts->action_uid, entries[ei_cur].uid, 17);
-                    snprintf(opts->action_folder, sizeof(opts->action_folder), "%s", efolder);
-                    list_result = 5;
-                    goto list_done;
-                }
-                if (ret == 6) {
+                if (ret == READER_REMOVED) {
                     /* 'D' in reader → trash or permanent delete; mark entry removed */
                     const char *del_uid = entries[ei_cur].uid;
                     manifest_remove(manifest, del_uid);
                     if (pending_remove) pending_remove[ei_cur] = 1;
                     if (!is_virtual_flags && !is_virtual_search) manifest_save(efolder, manifest);
                 }
-                /* ret == 0: Backspace → back to list; ret == -1: error → stay */
+                /* READER_BACK: back to the list; READER_ERROR: stay */
             }
             break;
         case TERM_KEY_HOME:
@@ -4558,30 +4550,21 @@ read_key_again: ;
                          ? fentries[cursor] : cursor;
             const char *efolder = entries[ei_cur].folder[0] ? entries[ei_cur].folder : folder;
             opts->cursor_out = ei_cur + 1;
-            if (ch == 'c') {
-                list_result = 2;
-                goto list_done;
-            }
-            if ((ch == 'r' || ch == 'F' || ch == 'A') && disp_count > 0) {
-                memcpy(opts->action_uid, entries[ei_cur].uid, 17);
-                snprintf(opts->action_folder, sizeof(opts->action_folder), "%s", efolder);
-                list_result = ch == 'r' ? 3 : ch == 'F' ? 5 : 6;
-                goto list_done;
-            }
-            if (ch == 'U') {
+            EmailListOutcome out = email_list_outcome_for_key(ch);
+            int on_message = email_list_outcome_needs_message(out);
+            if (out != LIST_STAY && (!on_message || disp_count > 0)) {
+                if (on_message) {
+                    memcpy(opts->action_uid, entries[ei_cur].uid, 17);
+                    snprintf(opts->action_folder, sizeof(opts->action_folder), "%s", efolder);
+                }
                 /* Explicit refresh after sync notification */
-                bg_sync_done = 0;
-                list_result = 4;
-                goto list_done;
-            }
-            if (ch == 'l') {
-                /* Rules editor */
-                list_result = 7;
+                if (out == LIST_REFRESH) bg_sync_done = 0;
+                list_result = out;
                 goto list_done;
             }
             if (ch == 'H') {
                 /* Recent changes, with Revert (EMAIL-226) */
-                if (history_view_run(cfg, NULL) < 0) { list_result = 0; goto list_done; }
+                if (history_view_run(cfg, NULL) < 0) { list_result = LIST_QUIT; goto list_done; }
                 break;
             }
             if (ch == 'L') {
@@ -6259,7 +6242,7 @@ static void accounts_cell(void *ctx, int i, int col, tui_table_cell *cell) {
     tui_table_cell_put(cell, buf, TUI_STYLE_DEFAULT);
 }
 
-int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
+AccountsOutcome email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                                       const char *flash_msg) {
     *cfg_out = NULL;
     RAII_TERM_RAW TermRawState *tui_raw = terminal_raw_enter();
@@ -6336,7 +6319,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
         /* The top-level view: Esc and q quit, Backspace never (EMAIL-285). */
         if (key == TERM_KEY_QUIT || key == TERM_KEY_ESC || ch == 'q') {
             if (cursor_inout) *cursor_inout = cursor;
-            ACC_FREE(); return 0;
+            ACC_FREE(); return ACCOUNTS_QUIT;
         }
         if (key == TERM_KEY_BACK) {
             /* Backspace has no meaning at the top-level accounts screen; ignore. */
@@ -6375,7 +6358,7 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
             if (cursor_inout) *cursor_inout = cursor;
             *cfg_out = accounts[cursor].cfg;
             accounts[cursor].cfg = NULL; /* transfer ownership */
-            ACC_FREE(); return 1;
+            ACC_FREE(); return ACCOUNTS_OPEN;
         }
 
         /* Printable keys */
@@ -6403,17 +6386,15 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
             notice_log_view_run();                 /* the log (EMAIL-325) */
             ACC_FREE(); continue;
         }
-        if (ch == 'i' && count > 0) {
-            if (cursor_inout) *cursor_inout = cursor;
-            *cfg_out = accounts[cursor].cfg;
-            accounts[cursor].cfg = NULL;
-            ACC_FREE(); return 4;
+        AccountsOutcome out = email_accounts_outcome_for_key(ch, count > 0);
+        if (out == ACCOUNTS_ADD) {
+            ACC_FREE(); return out;  /* caller runs setup wizard */
         }
-        if (ch == 'e' && count > 0) {
+        if (out != ACCOUNTS_STAY) {
             if (cursor_inout) *cursor_inout = cursor;
             *cfg_out = accounts[cursor].cfg;
             accounts[cursor].cfg = NULL;
-            ACC_FREE(); return 2;
+            ACC_FREE(); return out;
         }
         if (ch == '-' && count > 0) {
             if (!accounts[cursor].cfg->gmail_mode) {
@@ -6429,12 +6410,9 @@ int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                 if (cursor_inout) *cursor_inout = cursor;
                 *cfg_out = accounts[cursor].cfg;
                 accounts[cursor].cfg = NULL;
-                ACC_FREE(); return 5;  /* caller renews the authorization */
+                ACC_FREE(); return ACCOUNTS_REAUTH;  /* caller renews the authorization */
             }
             ACC_FREE(); continue;
-        }
-        if (ch == 'n') {
-            ACC_FREE(); return 3;  /* caller runs setup wizard */
         }
         if (ch == 'd' && count > 0) {
             const char *name = accounts[cursor].name;

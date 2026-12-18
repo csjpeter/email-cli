@@ -46,6 +46,7 @@ add_library(libemail STATIC
     src/infrastructure/mail_rules.c
     src/infrastructure/op_history.c
     src/domain/email_service.c
+    src/domain/screen_outcome.c
     src/domain/email_cron.c
     src/domain/sync_lock.c
     src/domain/sync_flags.c

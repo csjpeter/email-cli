@@ -75,6 +75,8 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sync_ports.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_queue.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_server_push.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_screen_outcome.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_outcome.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tuikit_link.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_cli.c
     ${CMAKE_SOURCE_DIR}/src/main.c

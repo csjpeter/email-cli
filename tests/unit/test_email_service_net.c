@@ -333,11 +333,11 @@ static void net_http(int fd, int code, const char *body) {
 /** The ids of the Gmail mock's messages. */
 static const char *const g_gids[3] = { "00000000000000a1", "00000000000000a2", "00000000000000a3" };
 
-static void net_gmail_serve(int cfd, int mode) {
-    char buf[8192];
+/* The whole request of the client: the head and the body it announces. */
+static void net_gmail_request(int cfd, char *buf, size_t size) {
     int total = 0;
-    while (total < (int)sizeof(buf) - 1) {
-        ssize_t n = read(cfd, buf + total, sizeof(buf) - 1 - (size_t)total);
+    while (total < (int)size - 1) {
+        ssize_t n = read(cfd, buf + total, size - 1 - (size_t)total);
         if (n <= 0) break;
         total += (int)n;
         buf[total] = '\0';
@@ -349,30 +349,32 @@ static void net_gmail_serve(int cfd, int mode) {
         }
     }
     buf[total] = '\0';
-    char method[16] = "", path[1024] = "";
-    sscanf(buf, "%15s %1023s", method, path);
-    int get = strcmp(method, "GET") == 0;
-    if (mode & NM_REFUSE_WRITE && !get) {
-        net_http(cfd, 403, "{\"error\":{\"code\":403,\"message\":\"Mock refuses\",\"status\":\"PERMISSION_DENIED\"}}");
-    } else if (strstr(path, "/messages/") && get) {
-        int k = 0;
-        for (int i = 0; i < 3; i++) if (strstr(path, g_gids[i])) k = i;
-        char hdr[1024], body[12288], full[16384];
-        net_hdr(k + 1, hdr, sizeof(hdr));
-        net_body(k + 1, body, sizeof(body));
-        snprintf(full, sizeof(full), "%s%s", hdr, body);
-        char *b = net_b64url(full, strlen(full));
-        char *out = malloc(strlen(b) + 256);
-        snprintf(out, strlen(b) + 256, "{\"id\":\"%s\",\"labelIds\":[\"INBOX\"%s%s],\"raw\":\"%s\"}", g_gids[k],
-                 k == 0 ? ",\"UNREAD\"" : "", k == 2 ? ",\"STARRED\",\"Label_7\"" : "", b);
-        net_http(cfd, 200, out);
-        free(b);
-        free(out);
-    } else if (strstr(path, "/messages") && get) {
+}
+
+/* One message, raw, with the labels of its place. */
+static void net_gmail_message(int cfd, const char *path) {
+    int k = 0;
+    for (int i = 0; i < 3; i++) if (strstr(path, g_gids[i])) k = i;
+    char hdr[1024], body[12288], full[16384];
+    net_hdr(k + 1, hdr, sizeof(hdr));
+    net_body(k + 1, body, sizeof(body));
+    snprintf(full, sizeof(full), "%s%s", hdr, body);
+    char *b = net_b64url(full, strlen(full));
+    char *out = malloc(strlen(b) + 256);
+    snprintf(out, strlen(b) + 256, "{\"id\":\"%s\",\"labelIds\":[\"INBOX\"%s%s],\"raw\":\"%s\"}", g_gids[k],
+             k == 0 ? ",\"UNREAD\"" : "", k == 2 ? ",\"STARRED\",\"Label_7\"" : "", b);
+    net_http(cfd, 200, out);
+    free(b);
+    free(out);
+}
+
+/* What the mock answers to a GET other than one message. */
+static void net_gmail_get(int cfd, const char *path) {
+    if (strstr(path, "/messages")) {
         net_http(cfd, 200, "{\"messages\":[{\"id\":\"00000000000000a1\",\"threadId\":\"t1\"},"
                  "{\"id\":\"00000000000000a2\",\"threadId\":\"t2\"},{\"id\":\"00000000000000a3\",\"threadId\":\"t3\"}],"
                  "\"resultSizeEstimate\":3}");
-    } else if (strstr(path, "/labels") && get) {
+    } else if (strstr(path, "/labels")) {
         net_http(cfd, 200, "{\"labels\":[{\"id\":\"INBOX\",\"name\":\"INBOX\",\"type\":\"system\"},"
                  "{\"id\":\"UNREAD\",\"name\":\"UNREAD\",\"type\":\"system\"},{\"id\":\"STARRED\",\"name\":\"STARRED\",\"type\":\"system\"},"
                  "{\"id\":\"SENT\",\"name\":\"SENT\",\"type\":\"system\"},{\"id\":\"TRASH\",\"name\":\"TRASH\",\"type\":\"system\"},"
@@ -382,6 +384,23 @@ static void net_gmail_serve(int cfd, int mode) {
         net_http(cfd, 200, "{\"historyId\":\"99001\",\"emailAddress\":\"gm@example.org\"}");
     } else if (strstr(path, "/history")) {
         net_http(cfd, 200, "{\"historyId\":\"99002\"}");
+    } else {
+        net_http(cfd, 200, "{}");
+    }
+}
+
+static void net_gmail_serve(int cfd, int mode) {
+    char buf[8192] = "";
+    net_gmail_request(cfd, buf, sizeof(buf));
+    char method[16] = "", path[1024] = "";
+    sscanf(buf, "%15s %1023s", method, path);
+    int get = strcmp(method, "GET") == 0;
+    if (mode & NM_REFUSE_WRITE && !get) {
+        net_http(cfd, 403, "{\"error\":{\"code\":403,\"message\":\"Mock refuses\",\"status\":\"PERMISSION_DENIED\"}}");
+    } else if (get && strstr(path, "/messages/")) {
+        net_gmail_message(cfd, path);
+    } else if (get) {
+        net_gmail_get(cfd, path);
     } else if (strstr(path, "/labels") && strcmp(method, "POST") == 0) {
         net_http(cfd, 200, "{\"id\":\"Label_9\",\"name\":\"Created\"}");
     } else if (strcmp(method, "DELETE") == 0) {
@@ -807,7 +826,8 @@ static void bk_entries(MsgEntry e[3], Manifest **m, const char *const uids[3], c
     }
 }
 
-static void bk_run(const Config *cfg, emc_client *mc, int gmail, const char *folder, const char *const uids[3]) {
+static void bk_run(const Config *cfg, emc_client *mc, const char *folder, const char *const uids[3]) {
+    const int gmail = cfg->gmail_mode;
     MsgEntry e[3];
     Manifest *m = NULL;
     bk_entries(e, &m, uids, folder);
@@ -849,8 +869,8 @@ static void test_es_net_bulk(void) {
         const char *uids[3] = { UID1, UID2, "0000000000000003" };
         emc_client *mc = k < 2 ? make_mail(&cfg) : NULL;
         quiet();
-        bk_run(&cfg, mc, 0, "INBOX", uids);
-        bk_run(&cfg, mc, 0, "Trash", uids);
+        bk_run(&cfg, mc, "INBOX", uids);
+        bk_run(&cfg, mc, "Trash", uids);
         loud();
         if (mc) emc_close(mc);
         net_stop(pid);
@@ -879,7 +899,7 @@ static void test_es_net_bulk(void) {
         emc_client *mc = k < 2 ? make_mail(&cfg) : NULL;
         quiet();
         static const char *const views[] = { "INBOX", "Label_7", "_trash", "_nolabel" };
-        for (size_t v = 0; v < 4; v++) bk_run(&cfg, mc, 1, views[v], g_gids);
+        for (size_t v = 0; v < 4; v++) bk_run(&cfg, mc, views[v], g_gids);
         loud();
         if (mc) emc_close(mc);
         net_stop(pid);

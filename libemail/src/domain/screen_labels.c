@@ -352,6 +352,26 @@ int is_system_or_special_label(const char *name) {
     return 0;
 }
 
+/* The labels of the local .idx files: the user's and the inbox categories.
+ * Without memory none is listed. */
+static void collect_labels(char ***user, int *user_count, char ***cat, int *cat_count) {
+    char **all = NULL;
+    int count = 0;
+    label_idx_list(&all, &count);
+    *user = calloc(count > 0 ? (size_t)count : 1, sizeof(char *));
+    *cat  = calloc(count > 0 ? (size_t)count : 1, sizeof(char *));
+    for (int i = 0; i < count; i++) {
+        if (*user && *cat) {
+            if (strncmp(all[i], "CATEGORY_", 9) == 0)
+                (*cat)[(*cat_count)++] = strdup(all[i]);
+            else if (!is_system_or_special_label(all[i]))
+                (*user)[(*user_count)++] = strdup(all[i]);
+        }
+        free(all[i]);
+    }
+    free(all);
+}
+
 /** Asks for a label name and creates the label.  Returns 1 when it was
  *  created; a failure is put in @p flash for the status line (EMAIL-162). */
 static int label_create_prompt(const Config *cfg, int prompt_row,
@@ -389,25 +409,7 @@ char *email_service_list_labels_interactive(const Config *cfg,
     int user_count = 0;
     char **cat_labels = NULL;
     int cat_count = 0;
-    {
-        char **all_labels = NULL;
-        int all_count = 0;
-        label_idx_list(&all_labels, &all_count);
-        user_labels = calloc(all_count > 0 ? (size_t)all_count : 1, sizeof(char *));
-        cat_labels  = calloc(all_count > 0 ? (size_t)all_count : 1, sizeof(char *));
-        for (int i = 0; i < all_count; i++) {
-            if (!user_labels || !cat_labels) {      /* no memory: none listed */
-                free(all_labels[i]);
-                continue;
-            }
-            if (strncmp(all_labels[i], "CATEGORY_", 9) == 0)
-                cat_labels[cat_count++] = strdup(all_labels[i]);
-            else if (!is_system_or_special_label(all_labels[i]))
-                user_labels[user_count++] = strdup(all_labels[i]);
-            free(all_labels[i]);
-        }
-        free(all_labels);
-    }
+    collect_labels(&user_labels, &user_count, &cat_labels, &cat_count);
 
     /* Sort user labels alphabetically */
     if (user_count > 1)

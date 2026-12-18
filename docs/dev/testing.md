@@ -171,9 +171,10 @@ Each source module has a corresponding test file:
 | `test_email_client.c` | `libemail-client/src/email_client.c` (the public `emc_*` interface) |
 | `test_mime.c` | `libemail/src/core/mime_util.c` |
 | `test_imap_util.c` | `libemail/src/core/imap_util.c` |
-| `test_email_service.c` | `libemail/src/domain/email_service.c`; it includes the source, so the statics are reachable, and at its end `test_email_service_net.inc` (EMAIL-335) |
+| `test_email_service.c`, `_commands.c`, `_screens.c`, `_pagers.c`, `_rules.c`, `_ports.c`, `_ui.c`, `_net.c` | the mail service and its screens (`libemail/src/domain/email_service.c`, `email_text.c`, `screen_*.c`); `es_test.h` is what they share, `fake_process_port.c` the fake processes (EMAIL-357) |
+| `test_screen_outcome.c` | `screen_outcome.c`: the outcome of every key of the list and account screens |
 | `test_html_parser.c` | `libemail/src/core/html_parser.c` |
-| `test_html_render.c` | `libemail/src/core/html_render.c` |
+| `test_html_render.c`, `test_html_render_balance.c` | `libemail/src/core/html_render.c` |
 | `test_input_line.c` | `libemail/src/core/input_line.c` |
 | `test_path_complete.c` | `libemail/src/core/path_complete.c` |
 | `test_platform.c` | `libemail/src/platform/` |
@@ -278,9 +279,9 @@ of outside input has a fuzz target in `tests/fuzz/`: `fuzz_json` (Gmail JSON),
 `tests/fuzz/crashes/<target>/`.  The functional test `run_fuzz_replay` builds
 the targets under ASan+UBSan and replays both directories in gate 1.
 
-## `email_service.c` against in-process mocks (EMAIL-335)
+## The mail service against in-process mocks (EMAIL-335)
 
-`tests/unit/test_email_service_net.inc` drives the mail service the way a user does,
+`tests/unit/test_email_service_net.c` drives the mail service the way a user does,
 inside the unit runner (`HOME` and the store under the scratch directory, no outside server):
 
 - **A TLS IMAP mock** (a forked child, one process per connection, six messages: a long text, one
@@ -621,8 +622,8 @@ instrumented tree (they run in `functional`).
 
 **Unit scope (EMAIL-331, EMAIL-336).**  The target is 80% unit line coverage per
 product file and in total (90.2% in total at EMAIL-336).  The unit tests reach
-the interactive screens of `email_service.c` three ways: keys on a pipe
-(`tests/unit/test_email_service_ui.h`, the list and its bulk actions called
+the interactive screens (`screen_*.c`) three ways: keys on a pipe
+(`tests/unit/test_email_service_ui.c`, the list and its bulk actions called
 in-process), email-tui in a child on a pseudo-terminal against the mock IMAP and
 Gmail servers (`tests/unit/test_main_tui_mail.h`), and the service functions
 called against the same mocks.  The one exception is

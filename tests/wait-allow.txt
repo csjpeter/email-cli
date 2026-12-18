@@ -14,13 +14,15 @@ tests/integration/smtp_server_setup.sh - 1 poll step of a bounded wait for the S
 tests/unit/pty_stdio.h pty_stdio_begin 1 stand: the ceiling after which a stuck unit is freed with Ctrl-C; a unit that is done never reaches it
 tests/unit/pty_stdio.h pty_stdio_drain 1 the reader thread: returns on the first output; the limit is how often it looks at the stop flag
 tests/unit/test_email_client.c ec_imap_child 1 stand: a server that greets late
-tests/unit/test_email_service_net.inc net_lead:steps 1 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc net_list_session:steps 1 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc test_es_net_folders_keys:steps 16 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc test_es_net_gmail:steps 42 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc test_es_net_list_keys:steps 24 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc test_es_net_reader_keys:steps 28 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_email_service_net.inc test_es_net_small:steps 10 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c net_gmail_label_browser:steps 15 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c net_gmail_lists:steps 27 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c net_lead:steps 1 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c net_list_session:steps 1 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c net_small_reader_keys:steps 6 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c test_es_net_folders_keys:steps 16 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c test_es_net_list_keys:steps 24 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c test_es_net_reader_keys:steps 28 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
+tests/unit/test_email_service_net.c test_es_net_small_label_picker:steps 4 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_fault_injection.c fi_sleep_ms 1 stand: the delay the injected fault asks for
 tests/unit/test_fault_injection.c http_loop_start 1 mock server: bounded read of the rest of a request body, ends when no more bytes come from the client
 tests/unit/test_history.c test_view_help_and_navigation:steps 4 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration

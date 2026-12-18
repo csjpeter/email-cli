@@ -100,6 +100,14 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/main.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_tools.c
     ${CMAKE_SOURCE_DIR}/src/main_ro.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_app.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_opts.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_write.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_account.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_history.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_rules.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_rules_edit.c
     ${CMAKE_SOURCE_DIR}/src/main_sync.c
     ${CMAKE_SOURCE_DIR}/src/main_import_rules.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_tui.c

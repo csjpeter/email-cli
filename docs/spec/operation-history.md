@@ -5,7 +5,7 @@ them, in `email-cli` and `email-tui`.  It implements the workspace policy
 `undo-model.md`.  Code: `libemail/src/infrastructure/op_history.c` (the store),
 `libemail/src/domain/history_service.c` (recording and reverting mail
 operations), `libemail/src/domain/history_view.c` (the TUI page, libtuikit's
-`tui_histview`), and the `history` / `revert` commands in `src/main.c`.
+`tui_histview`), and the `history` / `revert` commands in `src/cli/cli_history.c`.
 Tests: `tests/unit/test_history.c`, phase 140 of
 `tests/functional/run_functional.sh`, `tests/pty/test_pty_history.c`.
 

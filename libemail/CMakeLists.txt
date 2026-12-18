@@ -38,6 +38,7 @@ add_library(libemail STATIC
     src/infrastructure/gmail_login.c
     src/infrastructure/setup_wizard.c
     src/infrastructure/local_store.c
+    src/infrastructure/contacts_line.c
     src/infrastructure/local_store_handle.c
     src/infrastructure/local_store_io.c
     src/infrastructure/local_queue.c

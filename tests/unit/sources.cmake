@@ -56,6 +56,7 @@ set(UNIT_TEST_SOURCES
     # tests/security/: regression tests of security findings (policies/security-testing-model.md)
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_request_bounds.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_hdr_forging.c
+    ${CMAKE_SOURCE_DIR}/tests/security/test_contacts_forging.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_label_idx.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mail_client.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_gmail_sync.c
@@ -112,6 +113,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/gmail_login.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/setup_wizard.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/contacts_line.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_handle.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_io.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_queue.c

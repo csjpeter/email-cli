@@ -75,6 +75,7 @@ void test_store_state(void);
 void test_gmail_client(void);
 void test_security_gmail_request_bounds(void);
 void test_security_gmail_hdr_forging(void);
+void test_security_contacts_forging(void);
 void test_label_idx(void);
 void test_mail_client(void);
 void test_gmail_sync(void);
@@ -152,7 +153,6 @@ int main(int argc, char **argv) {
     printf("--- email-cli Unit Test Suite ---\n\n");
 
     logger_set_stderr(0);   /* no mirror of ERROR logs to stderr during testing */
-
     RUN_TEST(test_fs_util);
     RUN_TEST(test_run_test);
     RUN_TEST(test_config_store);
@@ -219,6 +219,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_gmail_client);
     RUN_TEST(test_security_gmail_request_bounds);
     RUN_TEST(test_security_gmail_hdr_forging);
+    RUN_TEST(test_security_contacts_forging);
     RUN_TEST(test_label_idx);
     RUN_TEST(test_mail_client);
     RUN_TEST(test_gmail_sync);

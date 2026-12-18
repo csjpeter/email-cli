@@ -449,7 +449,8 @@ static void test_tui_compose_contacts(void) {
     add_imap(ALICE);
     write_file(TP("tui-home-cd-contacts/.local/share/email-cli/accounts/" ALICE "/contacts.tsv"),
                "bob@example.org\tBob Builder\t5\n"
-               "bobby@example.org\n"
+               "bobby@example.org\t\t1\n"
+               "evil@example.net\tBob Forged\t999999\t1\n"
                "carol@example.org\tCarol\t2\n"
                "\n");
     /* The drop-down: Down, Up, Tab completes, Enter commits, Esc hides. */
@@ -458,6 +459,7 @@ static void test_tui_compose_contacts(void) {
     ASSERT(HAS(g_out, "bob@example.org"), "the contact is offered");
     ASSERT(HAS(g_out, "Bob Builder"), "with its name");
     ASSERT(HAS(g_out, "bobby@example.org"), "and the others that match");
+    ASSERT(!HAS(g_out, "evil@example.net"), "a forged line is not offered");
     rc = TUI("car\r" "\r" KEY_ESC "y\003", "compose");
     ASSERT(rc == 1, "Enter commits the highlighted contact instead of confirming");
     ASSERT(HAS(g_out, "carol@example.org"), "the address is in the field");

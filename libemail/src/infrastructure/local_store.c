@@ -1282,9 +1282,9 @@ void local_search_free(SearchResult *results, int count)
 
 #define IDX_RECORD_SIZE 17  /* 16 char UID + '\n' */
 
-/** @brief Returns heap-allocated path to labels/<label>.idx. */
+/** @brief Path of labels/<label>.idx (heap); NULL for a label that is no plain name. */
 static char *label_idx_path(const char *label) {
-    if (!g_account_base[0] || !label) return NULL;
+    if (!g_account_base[0] || !fs_path_is_plain(label)) return NULL;
     char *path = NULL;
     if (asprintf(&path, "%s/labels/%s.idx", g_account_base, label) == -1)
         return NULL;

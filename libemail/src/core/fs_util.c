@@ -98,3 +98,20 @@ int fs_commit(FILE **fp, const char *tmp, const char *path) {
     errno = err;
     return -1;
 }
+
+/** @brief True for a part of a path that is empty, "." or "..". */
+static int path_part_is_special(const char *p, size_t len) {
+    return len == 0 || (len <= 2 && strncmp(p, "..", len) == 0);
+}
+
+int fs_path_is_plain(const char *name) {
+    if (!name) return 0;
+    for (const unsigned char *q = (const unsigned char *)name; *q; q++)
+        if (*q < 0x20 || *q == 0x7f) return 0;
+    for (;;) {
+        size_t len = strcspn(name, "/");
+        if (path_part_is_special(name, len)) return 0;
+        if (name[len] == '\0') return 1;
+        name += len + 1;
+    }
+}

@@ -25,7 +25,7 @@ branches	libemail-client/src/email_client.c	smtp_submit	23	past the check when t
 branches	libemail-client/src/gmail_auth.c	auth_code_from	23	past the check when the list was made
 branches	libemail-client/src/gmail_auth.c	gmail_auth_authorize	39	past the check when the list was made
 branches	libemail-client/src/gmail_client.c	json_find_text	17	past the check when the list was made
-branches	libemail-client/src/gmail_sync.c	gmail_sync_build_hdr	22	past the check when the list was made
+branches	libemail-client/src/gmail_sync.c	gmail_sync_build_hdr	21	past the check when the list was made
 branches	libemail-client/src/gmail_sync.c	gmail_sync_flush_pending_labels	25	past the check when the list was made
 branches	libemail-client/src/gmail_sync.c	rebuild_label_indexes	36	past the check when the list was made
 branches	libemail-client/src/gmail_sync.c	resolve_label_id	17	past the check when the list was made

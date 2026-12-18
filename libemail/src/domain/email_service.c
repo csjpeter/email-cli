@@ -68,7 +68,7 @@ void email_service_set_verbose(int v) { g_verbose = v; }
 static void print_padded_col(const char *s, int width) {
     if (!s) s = "";
     /* width == 0: non-TTY batch mode — print full string, no truncation, no padding */
-    if (width <= 0) { fputs(s, stdout); return; }
+    if (width <= 0) { cli_print_clean(stdout, "%s", &s); return; }
     const unsigned char *p = (const unsigned char *)s;
     int used = 0;
 
@@ -8399,8 +8399,8 @@ int email_service_rules_test(FILE *out, const char *account, const char *key) {
         free(fc.from); free(fc.subject); free(fc.labels); free(fc.uid); free(fc.folder);
         return -1;
     }
-    fprintf(out, "Message %s\n  From:    %s\n  Subject: %s\n  Labels:  %s\n\n",
-            fc.uid, fc.from, fc.subject, fc.labels && fc.labels[0] ? fc.labels : "(none)");
+    const char *const head[] = { fc.uid, fc.from, fc.subject, fc.labels && fc.labels[0] ? fc.labels : "(none)" };
+    cli_print_clean(out, "Message %s\n  From:    %s\n  Subject: %s\n  Labels:  %s\n\n", head);
     MailRules *rules = mail_rules_load(account);
     int n = rules ? rules->count : 0;
     int fired_idx[64];

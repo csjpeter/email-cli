@@ -1092,6 +1092,24 @@ static void test_es_net_rules(void) {
             fclose(mem);
             free(out);
         }
+        /* a sender's escape sequences never reach the terminal (EMAIL-355); only the
+         * Gmail cache keeps the raw bytes, the manifest is cleaned when it is saved */
+        if (gm) {
+            char hdr[256];
+            snprintf(hdr, sizeof(hdr), "%s\t%s\t2026-01-01 10:00\tINBOX\t0", "ev\033[2Jil@example.org",
+                     "Urgent\033]52;c;eA==\a\xc2\x9b" "2J");
+            local_hdr_save("", g_gids[0], hdr, strlen(hdr));
+            out = NULL;
+            mem = open_memstream(&out, &outn);
+            ASSERT(mem != NULL, "a memory stream");
+            if (!mem) continue;
+            int found = email_service_rules_test(mem, acc, g_gids[0]);
+            fclose(mem);
+            ASSERT(found == 0 && out && strstr(out, "ev?[2Jil@example.org") &&
+                   strstr(out, "Urgent?]52;c;eA==??2J") && !strchr(out, '\033') && !strchr(out, '\a') &&
+                   !strstr(out, "\xc2\x9b"), "rules_test: From and Subject are filtered");
+            free(out);
+        }
         out = NULL;
         mem = open_memstream(&out, &outn);
         (void)email_service_rules_revert(mem, acc);

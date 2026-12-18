@@ -3,6 +3,7 @@
 /* Created: 2026-10-23 */
 /* The shared --columns / --sort implementation of the CLI tables. */
 #include "cli_table.h"
+#include "html_render.h"
 #include "sort_ctx.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -285,6 +286,25 @@ static int vis_width(const char *s) {
     return w;
 }
 
+/* Every control character of @p s becomes '?', in place (TAB stays). */
+static void text_clean(char *s) {
+    html_sanitize_display(s);
+    for (; s && *s; s++)
+        if (*s == '\n') *s = '?';   /* one line */
+}
+
+void cli_print_clean(FILE *out, const char *fmt, const char *const *vals) {
+    for (const char *at; (at = strstr(fmt, "%s")) != NULL; fmt = at + 2) {
+        fwrite(fmt, 1, (size_t)(at - fmt), out);
+        char *copy = strdup(*vals ? *vals : "");
+        vals++;
+        text_clean(copy);
+        if (copy) fputs(copy, out);   /* nothing of it without memory */
+        free(copy);
+    }
+    fputs(fmt, out);
+}
+
 void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order,
                      int from, int to, CliCellFn get, void *ctx) {
     int w[CLI_MAX_COLS];
@@ -295,6 +315,7 @@ void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order
             char buf[CLI_CELL_MAX];
             buf[0] = '\0';
             get(ctx, row, sel->idx[c], buf, sizeof buf);
+            text_clean(buf);
             int vw = vis_width(buf);
             if (vw > w[c]) w[c] = vw;
         }
@@ -325,6 +346,7 @@ void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order
             char buf[CLI_CELL_MAX];
             buf[0] = '\0';
             get(ctx, row, sel->idx[c], buf, sizeof buf);
+            text_clean(buf);
             int pad = w[c] - vis_width(buf);
             if (c) fputs("  ", stdout);
             if (col->kind == CLI_COL_NUM) printf("%*s%s", pad, "", buf);

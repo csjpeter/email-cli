@@ -172,6 +172,38 @@ static void test_list_columns_and_sort(void) {
     cli_out_set_raw(NULL, NULL);
 }
 
+/* A sender's escape sequences never reach the terminal (EMAIL-355). */
+static void test_list_escapes(void) {
+    co_setup();
+    co_folder("co_evil");
+    /* written by hand: saving a manifest would already turn the controls into spaces */
+    const char *path = TP("cli-output/home/.local/share/email-cli/accounts/" CO_USER "/manifests/co_evil.tsv");
+    FILE *f = fopen(path, "w");
+    ASSERT(f != NULL, "escapes: the manifest is writable");
+    if (!f) return;
+    fprintf(f, "0000000000009001\tEv\033[2Jil\xc2\x9b\tUrgent\033]0;pwned\a\033]52;c;eA==\a\t2026-03-01 10:00\t%d\n",
+            MSG_FLAG_DMARC_CHECKED | MSG_FLAG_ATTACH_CHECKED);
+    fclose(f);
+    ListCall c;
+    co_list_call(&c, "co_evil");
+    int rc = -9;
+    cli_out_set_raw("from,subject", NULL);
+    char *out = co_capture(co_do_list, &c, &rc);
+    ASSERT(rc == 0 && strstr(out, "Ev?[2Jil?") && strstr(out, "Urgent?]0;pwned??]52;c;eA==?"),
+           "escapes, --columns: each control is a visible marker");
+    ASSERT(!strchr(out, '\033') && !strchr(out, '\a') && !strstr(out, "\xc2\x9b"),
+           "escapes, --columns: no control byte");
+    free(out);
+    cli_out_set_raw(NULL, NULL);
+    out = co_capture(co_do_list, &c, &rc);
+    ASSERT(rc == 0 && strstr(out, "Ev?[2Jil?") && strstr(out, "Urgent"),
+           "escapes, default list: the sender is shown with markers");
+    ASSERT(!strchr(out, '\033') && !strchr(out, '\a') && !strstr(out, "\xc2\x9b"),
+           "escapes, default list: no control byte");
+    free(out);
+    unlink(path);   /* the virtual views count every cached folder */
+}
+
 static void test_list_filters(void) {
     co_setup();
     co_folder("co_filter");
@@ -431,6 +463,7 @@ void test_cli_output(void) {
     RUN_TEST(test_list_batch_table);
     RUN_TEST(test_list_batch_json);
     RUN_TEST(test_list_columns_and_sort);
+    RUN_TEST(test_list_escapes);
     RUN_TEST(test_list_filters);
     RUN_TEST(test_list_virtual_views);
     RUN_TEST(test_list_empty_cache);

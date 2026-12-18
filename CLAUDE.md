@@ -71,8 +71,12 @@ The project follows a strict layered CLEAN architecture with zero circular depen
 
 ```
 Application    →  src/main.c, main_ro.c, main_sync.c, main_tui.c, main_import_rules.c
-Domain         →  libemail/src/domain/{email_service,history_service,history_view,
+                  src/cli/   the command tables of email-cli and email-cli-ro
+Domain         →  libemail/src/domain/{email_service,email_text,history_service,
                                         sync_lock,cron_table,sync_flags,server_push}.c
+Screens        →  libemail/src/domain/{screen_list,screen_list_rows,screen_list_act,screen_reader,
+                                        screen_folders,screen_labels,screen_accounts,
+                                        screen_outcome,history_view}.c
 Infrastructure →  libemail/src/infrastructure/{config_store,local_store,local_store_io,local_queue,setup_wizard,
                                                   mail_rules,when_expr,op_history}.c + mail_account.h
 Core           →  libemail/src/core/{logger,fs_util,config,mime_util,html_parser,html_render,
@@ -89,7 +93,16 @@ alongside `core/` and is depended upon by `domain/` and `infrastructure/`.
 No layer may contain `#ifdef` guards for platform selection — that is the
 build system's (CMake's) responsibility.
 
-**Data flow:** `main.c` initializes logger, paths, and local store → loads config (or runs `setup_wizard` on first run) → calls `email_service` → which uses `libemail-client` (`emc_*`) to talk to the IMAP server or Gmail REST API → results go to stdout, messages stored in `~/.local/share/email-cli/accounts/`, diagnostics to `~/.cache/email-cli/logs/`.
+**Command line (EMAIL-357):** a command of `email-cli` is a row of a table (name, handler,
+flags) in `src/cli/`; `cli_app.c` finds it, loads the account and runs it.  The rows that only
+read are in `cli_read.c`, the one table `email-cli-ro` links; a new command is a new row, its
+help page in `main.c` and, when it writes, its name in `main_ro.c`'s refused list.
+
+**Screens:** `email_service.c` draws no screen (no tuikit include); the interactive views are
+the `screen_*.c` modules (`screen_internal.h`), and what a list or account screen ends with is an
+enum of `screen_outcome.h`.
+
+**Data flow:** `cli_app.c` initializes logger, paths, and local store → loads config (or runs `setup_wizard` on first run) → calls `email_service` → which uses `libemail-client` (`emc_*`) to talk to the IMAP server or Gmail REST API → results go to stdout, messages stored in `~/.local/share/email-cli/accounts/`, diagnostics to `~/.cache/email-cli/logs/`.
 
 **Mail access (EMAIL-99, EMAIL-100):** the programs reach a mail server only
 through **libemail-client** (`libemail-client/`, a shared library with its own

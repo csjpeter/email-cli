@@ -47,7 +47,12 @@ void test_imap_util(void);
 void test_platform(void);
 void test_platform_identity(void);
 void test_email_service(void);
+void test_email_service_rules(void);
+void test_email_service_pagers(void);
+void test_email_service_screens(void);
+void test_email_service_commands(void);
 void test_sync_ports(void);
+void test_screen_outcome(void);
 void test_email_service_net(void);
 void test_email_service_ui(void);
 void test_forward_compose(void);
@@ -139,6 +144,16 @@ static int parse_args(int argc, char **argv) {
     return -1;
 }
 
+/* The suites of the mail service and its screens. */
+static void run_mail_service_suites(void) {
+    RUN_TEST(test_email_service);
+    RUN_TEST(test_email_service_commands);
+    RUN_TEST(test_email_service_screens);
+    RUN_TEST(test_email_service_pagers);
+    RUN_TEST(test_email_service_rules);
+    RUN_TEST(test_screen_outcome);
+}
+
 int main(int argc, char **argv) {
     int rc = parse_args(argc, argv);
     if (rc >= 0) return rc;
@@ -192,7 +207,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_imap_util);
     RUN_TEST(test_platform);
     RUN_TEST(test_platform_identity);
-    RUN_TEST(test_email_service);
+    run_mail_service_suites();
     RUN_TEST(test_email_service_ui);
     RUN_TEST(test_forward_compose);
     RUN_TEST(test_html_parser);

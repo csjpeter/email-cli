@@ -41,8 +41,17 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_store.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_util.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_commands.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_screens.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_pagers.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_rules.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_ports.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/fake_process_port.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_net.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_ui.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_html_parser.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_html_render.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_html_render_balance.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_input_line.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tui_frame.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_key_table.c
@@ -75,11 +84,30 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sync_ports.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_queue.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_server_push.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_screen_outcome.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_outcome.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/email_service.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/email_text.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_reader.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_list.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_list_rows.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_list_act.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_folders.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_labels.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/domain/screen_accounts.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_tuikit_link.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_cli.c
     ${CMAKE_SOURCE_DIR}/src/main.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_tools.c
     ${CMAKE_SOURCE_DIR}/src/main_ro.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_app.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_opts.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_write.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_account.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_history.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_rules.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_rules_edit.c
     ${CMAKE_SOURCE_DIR}/src/main_sync.c
     ${CMAKE_SOURCE_DIR}/src/main_import_rules.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_main_tui.c

@@ -1,22 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
-/* Created: 2026-12-12 */
-/* The fake process port of the mail service tests; included by test_email_service.c (EMAIL-340, EMAIL-343). */
+/* Created: 2026-12-18 */
+/* The fake process port of the mail service tests (EMAIL-340, EMAIL-343). */
+#include "es_test.h"
 
-/* ── the fake processes (EMAIL-340) ──────────────────────────────────── */
-
-static struct {
-    int         fail;             /* every spawn fails with EAGAIN */
-    int         works, programs;  /* background requests seen */
-    char        program[1024];
-    void      (*done)(void);
-    int         read_status;      /* what "crontab -l" answers */
-    const char *read_out, *read_err;
-    int         writes;
-    char       *written;          /* the last table handed to "crontab -" */
-    int         limits_given;     /* run() calls that named their own limits */
-    int         run_work;         /* spawn_work() runs the work at once (EMAIL-343) */
-} fk;
+FakeProcesses fk;
 
 static int fk_run(char *const argv[], const char *input, const PlatformRunLimits *limits,
                   PlatformRunResult *r) {
@@ -49,16 +37,16 @@ static int fk_spawn_program(char *const argv[], void (*done)(void)) {
     return 0;
 }
 
-static const PlatformProcessPort fk_port = { fk_run, fk_spawn_work, fk_spawn_program };
+const PlatformProcessPort fk_port = { fk_run, fk_spawn_work, fk_spawn_program };
 
-static void fk_begin(void) {
+void fk_begin(void) {
     free(fk.written);
     memset(&fk, 0, sizeof(fk));
     fk.read_status = 1;
     fk.read_err = "no crontab for tester\n";
 }
 
-static void fk_end(void) {
+void fk_end(void) {
     free(fk.written);
     fk.written = NULL;
     ASSERT(fk.limits_given == 0, "process port: the product runs within the default limits");

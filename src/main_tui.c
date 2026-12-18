@@ -2013,6 +2013,32 @@ static void on_sigterm(int sig) {
 #endif
 }
 
+/* What the list asks for on a message or the account, then back to the list.
+ * LIST_REFRESH (a background sync finished) needs nothing but the next list. */
+static void run_list_action(Config *cfg, EmailListOutcome action,
+                            const EmailListOpts *opts, const char *folder) {
+    const char *af = opts->action_folder[0] ? opts->action_folder : folder;
+    int pause = 0;
+    if (action == LIST_COMPOSE) {
+        CDResult dlg = {0};
+        /* Pause so the user can read the send result before the list
+         * re-renders and clears the screen.  A cancelled dialog has
+         * nothing to read (EMAIL-222). */
+        if (compose_dialog(cfg, "New Message", NULL, NULL, NULL, &dlg)) {
+            cmd_compose_interactive(cfg, &dlg, NULL, NULL, NULL);
+            pause = 1;
+        }
+    } else if (action == LIST_REPLY || action == LIST_REPLY_ALL) {
+        ReplyTarget target = { opts->action_uid, af, action == LIST_REPLY_ALL };
+        pause = cmd_reply(cfg, &target, NULL) != CMD_DIALOG_CANCELLED;
+    } else if (action == LIST_FORWARD) {
+        pause = cmd_forward(cfg, opts->action_uid, af) != CMD_DIALOG_CANCELLED;
+    } else if (action == LIST_RULES) {
+        rules_tui_editor(cfg);
+    }
+    if (pause) pause_return_to_inbox();
+}
+
 /* Opens the local store of the chosen account (EMAIL-347: checked, so the
  * account is never shown on another's store): NULL, or the flash that says
  * it could not, the cause on the error line, the account released. */
@@ -2288,11 +2314,11 @@ int main(int argc, char *argv[]) {
         Config *sel_cfg = NULL;
 
         {
-            int acc = email_service_account_interactive(&sel_cfg, &account_cursor,
+            AccountsOutcome acc = email_service_account_interactive(&sel_cfg, &account_cursor,
                                                         acc_flash);
             acc_flash = NULL;
-            if (acc == 0) break;  /* ESC/quit */
-            if (acc == 3) {
+            if (acc == ACCOUNTS_QUIT) break;  /* ESC/quit */
+            if (acc == ACCOUNTS_ADD) {
                 /* 'n' → add new account via wizard */
                 Config *new_cfg = setup_wizard_run();
                 if (new_cfg) {
@@ -2305,13 +2331,13 @@ int main(int argc, char *argv[]) {
                 continue;  /* re-display accounts screen */
             }
             if (!sel_cfg) continue;
-            if (acc == 5) {
+            if (acc == ACCOUNTS_REAUTH) {
                 /* '-' menu → renew the Gmail authorization of the account */
                 acc_flash = tui_reauth_gmail(sel_cfg);
                 config_free(sel_cfg);
                 continue;
             }
-            if (acc == 4) {
+            if (acc == ACCOUNTS_EDIT_IMAP) {
                 /* 'i' → edit IMAP settings for selected account */
                 if (setup_wizard_imap(sel_cfg) == 0) {
                     config_save_account(sel_cfg);
@@ -2322,7 +2348,7 @@ int main(int argc, char *argv[]) {
                 config_free(sel_cfg);
                 continue;  /* re-display accounts screen with updated info */
             }
-            if (acc == 2) {
+            if (acc == ACCOUNTS_EDIT_SMTP) {
                 /* 'e' → edit SMTP settings for selected account */
                 if (setup_wizard_smtp(sel_cfg) == 0) {
                     config_save_account(sel_cfg);
@@ -2333,7 +2359,7 @@ int main(int argc, char *argv[]) {
                 config_free(sel_cfg);
                 continue;  /* re-display accounts screen with updated info */
             }
-            /* acc == 1: Enter → open account */
+            /* ACCOUNTS_OPEN */
         }
 
         if ((acc_flash = account_store_refused(&sel_cfg)) != NULL) continue;
@@ -2432,12 +2458,12 @@ int main(int argc, char *argv[]) {
             opts.pager  = 1;
             opts.offset = resume_at;
             resume_at   = 0;
-            int ret = email_service_list(sel_cfg, &opts);
+            EmailListOutcome ret = email_service_list(sel_cfg, &opts);
             /* After a compose, a reply, a forward, U or the rules editor the list
              * comes back with the cursor where it was (EMAIL-186). */
-            if (ret == 2 || ret == 3 || ret == 4 || ret == 5 || ret == 6 || ret == 7)
+            if (email_list_outcome_keeps_cursor(ret))
                 resume_at = opts.cursor_out;
-            if (ret == 1) {
+            if (ret == LIST_BACK) {
                 /* Backspace from message list → folder/label browser */
                 char *sel = run_browser(sel_cfg, tui_folder, &go_up);
                 free(tui_folder);
@@ -2450,43 +2476,7 @@ int main(int argc, char *argv[]) {
                     break;
                 }
                 if (!tui_folder) break;  /* ESC from folder browser → quit */
-            } else if (ret == 2) {
-                /* 'c' → compose new message via pre-compose dialog */
-                CDResult dlg = {0};
-                if (compose_dialog(sel_cfg, "New Message", NULL, NULL, NULL, &dlg)) {
-                    cmd_compose_interactive(sel_cfg, &dlg, NULL, NULL, NULL);
-                    /* Pause so the user can read the send result before the
-                     * list re-renders and clears the screen.  A cancelled
-                     * dialog has nothing to read (EMAIL-222). */
-                    pause_return_to_inbox();
-                }
-            } else if (ret == 3) {
-                /* 'r' → reply to current message */
-                const char *af = opts.action_folder[0] ? opts.action_folder : tui_folder;
-                if (cmd_reply(sel_cfg, &(ReplyTarget){ opts.action_uid, af, 0 }, NULL) != CMD_DIALOG_CANCELLED)
-                    pause_return_to_inbox();
-            } else if (ret == 4) {
-                /* background sync finished → re-list to show new messages */
-                continue;
-            } else if (ret == 7) {
-                /* 'l' → rules editor */
-                rules_tui_editor(sel_cfg);
-                continue;
-            } else if (ret == 5) {
-                /* 'F' → forward current message */
-                {
-                    const char *af = opts.action_folder[0] ? opts.action_folder : tui_folder;
-                    if (cmd_forward(sel_cfg, opts.action_uid, af) != CMD_DIALOG_CANCELLED)
-                        pause_return_to_inbox();
-                }
-            } else if (ret == 6) {
-                /* 'A' → reply-all */
-                {
-                    const char *af = opts.action_folder[0] ? opts.action_folder : tui_folder;
-                    if (cmd_reply(sel_cfg, &(ReplyTarget){ opts.action_uid, af, 1 }, NULL) != CMD_DIALOG_CANCELLED)
-                        pause_return_to_inbox();
-                }
-            } else if (ret < 0) {
+            } else if (ret == LIST_ERROR) {
                 /* Connection or command failed — show actionable advice */
                 fprintf(stderr, "\n  Operation failed. Check the error above.\n"
                                 "  Press 'i' on accounts screen to edit IMAP settings.\n\n"
@@ -2500,10 +2490,11 @@ int main(int argc, char *argv[]) {
                 }
                 back_to_accounts = 1;
                 break;
-            } else {
-                /* ret == 0: normal quit (ESC/q) */
+            } else if (ret == LIST_QUIT) {
                 result = 0;
                 break;
+            } else {
+                run_list_action(sel_cfg, ret, &opts, tui_folder);
             }
         }
         free(tui_folder);

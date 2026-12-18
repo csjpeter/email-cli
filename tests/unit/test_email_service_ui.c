@@ -2,8 +2,11 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-06 */
 /* EMAIL-336: unit tests that drive the interactive screens of the mail service
- * with keys on a pipe.  Included at the end of test_email_service.c, because
- * that file includes email_service.c itself (the statics are visible). */
+ * with keys on a pipe.  
+ * that file declares the statics it reaches. */
+#include "es_test.h"
+
+#include "fault_alloc.h"
 
 /** Runs @p fn with @p keys as the whole of stdin and the screen output dropped. */
 static int ui_run_keys(const char *keys, size_t klen, int (*fn)(void *), void *arg) {
@@ -121,12 +124,18 @@ static int act_fn(void *p) {
     return a->ret;
 }
 
-/** One action on the entries @p tg; @p keys is what the action asks for. */
-static ActArg act_run(EmailAction act, BulkCtx *b, const int *tg, int nt, int confirmed,
-                      const char *keys) {
+/** The entries an action works on, and whether it was confirmed. */
+typedef struct {
+    const int *tg;
+    int        nt;
+    int        confirmed;
+} ActTargets;
+
+/** One action on the entries of @p t; @p keys is what the action asks for. */
+static ActArg act_run(EmailAction act, BulkCtx *b, ActTargets t, const char *keys) {
     ActArg a;
     memset(&a, 0, sizeof(a));
-    a.act = act; a.b = b; a.tg = tg; a.nt = nt; a.marked = nt > 1; a.confirmed = confirmed;
+    a.act = act; a.b = b; a.tg = t.tg; a.nt = t.nt; a.marked = t.nt > 1; a.confirmed = t.confirmed;
     ui_run_keys(keys, strlen(keys), act_fn, &a);
     return a;
 }
@@ -152,61 +161,61 @@ static void ui_test_bulk_gmail(void) {
     BulkCtx b = { &gc, NULL, m, ents, "INBOX", 1, 0, 0, pr, pl, ps, NULL };
     int one[1] = { 0 }, all[3] = { 0, 1, 2 };
 
-    ActArg a = act_run(EA_ARCHIVE, &b, one, 1, 1, "");
+    ActArg a = act_run(EA_ARCHIVE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strcmp(a.fb, "Archived") == 0, "gmail bulk: archive says Archived");
     ASSERT(label_idx_contains("_nolabel", ents[0].uid) > 0, "gmail bulk: the message is in the archive");
     BulkCtx arch = b; arch.folder = "_nolabel";
-    a = act_run(EA_ARCHIVE, &arch, one, 1, 1, "");
+    a = act_run(EA_ARCHIVE, &arch, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 0 && strstr(a.fb, "Already in Archive"), "gmail bulk: archiving the archive is refused");
-    a = act_run(EA_ARCHIVE, &b, all, 3, 1, "");
+    a = act_run(EA_ARCHIVE, &b, (ActTargets){ all, 3, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "3 message(s) archived"), "gmail bulk: three archived");
 
     label_idx_add("_trash", ents[1].uid);
     BulkCtx tr = b; tr.folder = "_trash";
-    a = act_run(EA_RESTORE, &tr, &all[1], 1, 1, "");
+    a = act_run(EA_RESTORE, &tr, (ActTargets){ &all[1], 1, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "Restored"), "gmail bulk: restore from the trash");
     ASSERT(label_idx_contains("INBOX", ents[1].uid) > 0, "gmail bulk: back in the inbox");
-    a = act_run(EA_RESTORE, &tr, all, 3, 1, "");
+    a = act_run(EA_RESTORE, &tr, (ActTargets){ all, 3, 1 }, "");
     ASSERT(a.ret == 1, "gmail bulk: three restored");
 
     BulkCtx wl = b; wl.folder = "Work";
     label_idx_add("Work", ents[0].uid);
     pl[0] = pl[1] = pl[2] = 0;
-    a = act_run(EA_RM_LABEL, &wl, one, 1, 1, "");
+    a = act_run(EA_RM_LABEL, &wl, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "Label removed: Work"), "gmail bulk: the label is removed");
-    a = act_run(EA_RM_LABEL, &wl, one, 1, 1, "");
+    a = act_run(EA_RM_LABEL, &wl, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "Undo: Work restored"), "gmail bulk: the second time puts it back");
-    a = act_run(EA_RM_LABEL, &wl, all, 3, 1, "");
+    a = act_run(EA_RM_LABEL, &wl, (ActTargets){ all, 3, 1 }, "");
     ASSERT(a.ret == 1, "gmail bulk: the label is removed from three");
-    a = act_run(EA_RM_LABEL, &b, one, 1, 1, "");
+    a = act_run(EA_RM_LABEL, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 || a.ret == 0, "gmail bulk: remove label in the inbox");
     BulkCtx vf = b; vf.folder = "_spam";
-    a = act_run(EA_RM_LABEL, &vf, one, 1, 1, "");
+    a = act_run(EA_RM_LABEL, &vf, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 0 && strstr(a.fb, "Not in a label"), "gmail bulk: a virtual view has no label to remove");
 
-    a = act_run(EA_STAR, &b, one, 1, 1, "");
+    a = act_run(EA_STAR, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strcmp(a.fb, "Starred") == 0, "gmail bulk: star");
-    a = act_run(EA_READ, &b, one, 1, 1, "");
+    a = act_run(EA_READ, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1, "gmail bulk: read toggle");
-    a = act_run(EA_DONE, &b, one, 1, 1, "");
+    a = act_run(EA_DONE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1, "gmail bulk: done toggle");
-    a = act_run(EA_JUNK, &b, one, 1, 1, "");
+    a = act_run(EA_JUNK, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1, "gmail bulk: junk");
-    a = act_run(EA_ADD_LABEL, &b, all, 3, 1, "Newlabel\r");
+    a = act_run(EA_ADD_LABEL, &b, (ActTargets){ all, 3, 1 }, "Newlabel\r");
     ASSERT(a.ret == 1 && strstr(a.fb, "labelled"), "gmail bulk: a label is added");
-    a = act_run(EA_REMOVE_LABEL, &b, all, 3, 1, "Newlabel\r");
+    a = act_run(EA_REMOVE_LABEL, &b, (ActTargets){ all, 3, 1 }, "Newlabel\r");
     ASSERT(a.ret == 1, "gmail bulk: a label is removed by name");
-    a = act_run(EA_ADD_LABEL, &b, one, 1, 1, "\r");
+    a = act_run(EA_ADD_LABEL, &b, (ActTargets){ one, 1, 1 }, "\r");
     ASSERT(a.ret == 0, "gmail bulk: an empty label name does nothing");
-    a = act_run(EA_MOVE, &b, one, 1, 1, "Work\r");
+    a = act_run(EA_MOVE, &b, (ActTargets){ one, 1, 1 }, "Work\r");
     ASSERT(a.ret == 1 && strstr(a.fb, "moved"), "gmail bulk: a move to a label");
-    a = act_run(EA_DELETE, &b, one, 1, 1, "");
+    a = act_run(EA_DELETE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "Trash"), "gmail bulk: delete moves to the trash");
-    a = act_run(EA_DELETE, &tr, one, 1, 1, "");
+    a = act_run(EA_DELETE, &tr, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret >= 0 && a.fb[0], "gmail bulk: delete in the trash says what it did");
-    a = act_run(EA_DELETE, &b, all, 3, 1, "");
+    a = act_run(EA_DELETE, &b, (ActTargets){ all, 3, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "3 message(s)"), "gmail bulk: three deleted");
-    a = act_run(EA_NONE, &b, one, 1, 1, "");
+    a = act_run(EA_NONE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 0, "gmail bulk: no action does nothing");
     manifest_free(m);
 }
@@ -230,27 +239,48 @@ static void ui_test_bulk_imap(void) {
     BulkCtx b = { &ic, NULL, m, ents, UI_FOLDER, 0, 0, 0, pr, pl, ps, NULL };
     int one[1] = { 0 }, two[2] = { 1, 2 };
 
-    ActArg a = act_run(EA_DONE, &b, one, 1, 1, "");
+    ActArg a = act_run(EA_DONE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strcmp(a.fb, "Marked done") == 0, "imap bulk: done");
-    a = act_run(EA_DONE, &b, one, 1, 1, "");
+    a = act_run(EA_DONE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 && strcmp(a.fb, "Marked not done") == 0, "imap bulk: not done");
-    a = act_run(EA_JUNK, &b, two, 2, 1, "");
+    a = act_run(EA_JUNK, &b, (ActTargets){ two, 2, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "2 message(s) marked junk"), "imap bulk: two junk");
-    a = act_run(EA_JUNK, &b, two, 2, 1, "");
+    a = act_run(EA_JUNK, &b, (ActTargets){ two, 2, 1 }, "");
     ASSERT(a.ret == 1 && strstr(a.fb, "not junk"), "imap bulk: two not junk");
-    a = act_run(EA_MOVE, &b, one, 1, 1, "Archive\r");
+    a = act_run(EA_MOVE, &b, (ActTargets){ one, 1, 1 }, "Archive\r");
     ASSERT(a.ret == 1 || a.ret == 0, "imap bulk: a move queued offline");
-    a = act_run(EA_MOVE, &b, two, 2, 1, "\r");
+    a = act_run(EA_MOVE, &b, (ActTargets){ two, 2, 1 }, "\r");
     ASSERT(a.ret == 0, "imap bulk: an empty folder name does nothing");
-    a = act_run(EA_DELETE, &b, one, 1, 1, "");
+    a = act_run(EA_DELETE, &b, (ActTargets){ one, 1, 1 }, "");
     ASSERT(a.ret == 1 || a.ret == 0, "imap bulk: a delete queued offline");
     BulkCtx trash = b; trash.folder = "Trash";
-    a = act_run(EA_DELETE, &trash, two, 2, 1, "");
+    a = act_run(EA_DELETE, &trash, (ActTargets){ two, 2, 1 }, "");
     ASSERT(a.ret == 1 || a.ret == 0, "imap bulk: a delete in the trash");
-    a = act_run(EA_DELETE, &b, one, 1, 0, "n");
+    a = act_run(EA_DELETE, &b, (ActTargets){ one, 1, 0 }, "n");
     ASSERT(a.ret == 0 && strstr(a.fb, "Not deleted"), "imap bulk: an unconfirmed delete does nothing");
     manifest_free(m);
 }
+static int ui_picker_fn(void *a) {
+    (void)a;
+    show_label_picker(NULL, NULL, "0000000000001234", NULL, 0);
+    return 0;
+}
+
+/* Every allocation of the label picker failing in turn: it gives up or goes
+ * on, it never writes through a null array (EMAIL-357). */
+static void test_ui_label_picker_out_of_memory(void) {
+    local_store_init(NULL, "picker@example.org");
+    label_idx_add("Work", "0000000000001234");
+    int fired = 1;
+    for (long k = 1; k < 40 && fired; k++) {
+        fault_alloc_arm(k);
+        (void)ui_run_keys("\033", 1, ui_picker_fn, NULL);
+        fired = fault_alloc_disarm();
+    }
+    ASSERT(!fired, "label picker: every allocation point was swept");
+    local_store_init("imaps://test.example.com", "testuser");
+}
+
 
 void test_email_service_ui(void) {
     setlocale(LC_ALL, "");
@@ -300,4 +330,5 @@ void test_email_service_ui(void) {
 
     ui_test_bulk_gmail();
     ui_test_bulk_imap();
+    RUN_TEST(test_ui_label_picker_out_of_memory);
 }

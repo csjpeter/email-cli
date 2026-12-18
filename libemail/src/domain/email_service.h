@@ -5,6 +5,7 @@
 #ifndef EMAIL_SERVICE_H
 #define EMAIL_SERVICE_H
 
+#include "screen_outcome.h"
 #include "platform/process.h"
 #include <stdio.h>
 #include <stddef.h>
@@ -66,14 +67,11 @@ typedef struct {
  *
  * @param cfg   Connection configuration.
  * @param opts  Listing options.
- * @return  0 = user quit normally,
- *          1 = user pressed Backspace (go to folder list, pager mode only),
- *          2 = user pressed 'c' (compose new message),
- *          3 = user pressed 'r' (reply; opts->action_uid holds the target UID),
- *          4 = background sync finished; caller should re-list to show new mail,
- *         -1 = error.
+ * @return  How the list ended (screen_outcome.h); the batch list returns
+ *          LIST_QUIT on success and LIST_ERROR on failure.  A reply or a
+ *          forward leaves the message in opts->action_uid and action_folder.
  */
-int email_service_list(const Config *cfg, EmailListOpts *opts);
+EmailListOutcome email_service_list(const Config *cfg, EmailListOpts *opts);
 
 /**
  * @brief Lists all available IMAP folders.
@@ -192,7 +190,7 @@ char *email_service_list_labels_interactive(const Config *cfg,
  * @return 0 = quit, 1 = open account, 2 = edit SMTP, 3 = add new account,
  *         4 = edit IMAP, 5 = renew the Gmail authorization ('-' menu, EMAIL-130).
  */
-int email_service_account_interactive(Config **cfg_out, int *cursor_inout,
+AccountsOutcome email_service_account_interactive(Config **cfg_out, int *cursor_inout,
                                       const char *flash_msg);
 
 /**

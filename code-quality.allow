@@ -283,7 +283,7 @@ depth	tests/unit/test_imap_client.c	run_mock_server_full	4	past the check when t
 depth	tests/unit/test_main_tui.c	plain	5	past the check when the list was made
 depth	tests/unit/test_tls_revocation.c	tls_server_start	4	past the check when the list was made
 file-lines	libemail/src/domain/email_service.c	-	9784	past the check when the list was made
-file-lines	libemail/src/infrastructure/local_store.c	-	2108	past the check when the list was made
+file-lines	libemail/src/infrastructure/local_store.c	-	2105	past the check when the list was made
 file-lines	src/main.c	-	3248	past the check when the list was made
 file-lines	src/main_tui.c	-	2519	past the check when the list was made
 file-lines	tests/functional/run_functional.sh	-	8193	past the check when the list was made

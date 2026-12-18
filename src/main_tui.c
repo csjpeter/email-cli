@@ -174,8 +174,7 @@ static int cd_files_match(const char *path_so_far,
     return found;
 }
 
-/** Load contacts from accounts/<user>/contacts.tsv into pre-allocated array.
- *  Format per line: address\tdisplay_name\tfrequency; other lines are skipped.
+/** Load contacts from accounts/<user>/contacts.tsv (see local_contact_parse()).
  *  Returns number of contacts loaded (0 on error or empty file). */
 static int cd_contacts_load(const Config *cfg, CDContact *contacts, int maxn) {
     if (!cfg || !cfg->user || !contacts || maxn <= 0) return 0;

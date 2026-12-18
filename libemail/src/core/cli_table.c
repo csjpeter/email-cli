@@ -286,18 +286,23 @@ static int vis_width(const char *s) {
     return w;
 }
 
-char *cli_text_clean(char *s) {
+/* Every control character of @p s becomes '?', in place (TAB stays). */
+static void text_clean(char *s) {
     html_sanitize_display(s);
-    for (char *p = s; p && *p; p++)
-        if (*p == '\n') *p = '?';   /* a cell is one line */
-    return s;
+    for (; s && *s; s++)
+        if (*s == '\n') *s = '?';   /* one line */
 }
 
-/* The text of one cell as the table shows it. */
-static void table_cell(CliCellFn get, void *ctx, int row, int col, char *buf, size_t n) {
-    buf[0] = '\0';
-    get(ctx, row, col, buf, n);
-    cli_text_clean(buf);
+void cli_print_clean(FILE *out, const char *fmt, const char *const *vals) {
+    for (const char *at; (at = strstr(fmt, "%s")) != NULL; fmt = at + 2) {
+        fwrite(fmt, 1, (size_t)(at - fmt), out);
+        char *copy = strdup(*vals ? *vals : "");
+        vals++;
+        text_clean(copy);
+        if (copy) fputs(copy, out);   /* nothing of it without memory */
+        free(copy);
+    }
+    fputs(fmt, out);
 }
 
 void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order,
@@ -308,7 +313,9 @@ void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order
         int row = order ? order[r] : r;
         for (int c = 0; c < sel->n; c++) {
             char buf[CLI_CELL_MAX];
-            table_cell(get, ctx, row, sel->idx[c], buf, sizeof buf);
+            buf[0] = '\0';
+            get(ctx, row, sel->idx[c], buf, sizeof buf);
+            text_clean(buf);
             int vw = vis_width(buf);
             if (vw > w[c]) w[c] = vw;
         }
@@ -337,7 +344,9 @@ void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order
         for (int c = 0; c < sel->n; c++) {
             const CliCol *col = &cols[sel->idx[c]];
             char buf[CLI_CELL_MAX];
-            table_cell(get, ctx, row, sel->idx[c], buf, sizeof buf);
+            buf[0] = '\0';
+            get(ctx, row, sel->idx[c], buf, sizeof buf);
+            text_clean(buf);
             int pad = w[c] - vis_width(buf);
             if (c) fputs("  ", stdout);
             if (col->kind == CLI_COL_NUM) printf("%*s%s", pad, "", buf);

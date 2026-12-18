@@ -6,6 +6,7 @@
 #define CLI_TABLE_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 /**
  * @file cli_table.h
@@ -110,19 +111,19 @@ void cli_sort_rows(int *order, int nrows, const CliCol *cols, const CliSort *sor
                    CliCellFn get, void *ctx);
 
 /**
- * @brief Make text that came from a message safe for a one-line terminal output (EMAIL-355).
+ * @brief fprintf() for text that came from a message (EMAIL-355).
  *
- * In place: every C0 control except TAB, DEL and every C1 control becomes '?'.
- * @return @p s.
+ * Each "%s" of @p fmt (the only conversion) prints the next of @p vals with
+ * every C0 control except TAB, DEL and every C1 control shown as '?'.
  */
-char *cli_text_clean(char *s);
+void cli_print_clean(FILE *out, const char *fmt, const char *const *vals);
 
 /**
  * @brief Print rows order[from..to-1] as an aligned table to stdout.
  *
  * Header, a rule of ═ under it, two-space indent, two spaces between the
  * columns, numbers right-aligned.  @p order may be NULL (rows in index order).
- * Every cell goes through cli_text_clean().
+ * Every cell is filtered as cli_print_clean() does.
  */
 void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order,
                      int from, int to, CliCellFn get, void *ctx);

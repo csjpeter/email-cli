@@ -2,8 +2,11 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-06 */
 /* EMAIL-336: unit tests that drive the interactive screens of the mail service
- * with keys on a pipe.  Included at the end of test_email_service.c, because
- * that file includes email_service.c itself (the statics are visible). */
+ * with keys on a pipe.  
+ * that file declares the statics it reaches. */
+#include "es_test.h"
+
+#include "fault_alloc.h"
 
 /** Runs @p fn with @p keys as the whole of stdin and the screen output dropped. */
 static int ui_run_keys(const char *keys, size_t klen, int (*fn)(void *), void *arg) {
@@ -251,6 +254,27 @@ static void ui_test_bulk_imap(void) {
     ASSERT(a.ret == 0 && strstr(a.fb, "Not deleted"), "imap bulk: an unconfirmed delete does nothing");
     manifest_free(m);
 }
+static int ui_picker_fn(void *a) {
+    (void)a;
+    show_label_picker(NULL, NULL, "0000000000001234", NULL, 0);
+    return 0;
+}
+
+/* Every allocation of the label picker failing in turn: it gives up or goes
+ * on, it never writes through a null array (EMAIL-357). */
+static void test_ui_label_picker_out_of_memory(void) {
+    local_store_init(NULL, "picker@example.org");
+    label_idx_add("Work", "0000000000001234");
+    int fired = 1;
+    for (long k = 1; k < 40 && fired; k++) {
+        fault_alloc_arm(k);
+        (void)ui_run_keys("\033", 1, ui_picker_fn, NULL);
+        fired = fault_alloc_disarm();
+    }
+    ASSERT(!fired, "label picker: every allocation point was swept");
+    local_store_init("imaps://test.example.com", "testuser");
+}
+
 
 void test_email_service_ui(void) {
     setlocale(LC_ALL, "");
@@ -300,4 +324,5 @@ void test_email_service_ui(void) {
 
     ui_test_bulk_gmail();
     ui_test_bulk_imap();
+    RUN_TEST(test_ui_label_picker_out_of_memory);
 }

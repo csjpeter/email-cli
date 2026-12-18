@@ -57,6 +57,13 @@ void email_service_set_verbose(int v) { g_verbose = v; }
 
 /* ── Column-aware printing ───────────────────────────────────────────── */
 
+/* Print @p before, the message text @p s without its control characters
+ * (EMAIL-355) and @p after.  Nothing of @p s when there is no memory. */
+static void print_clean_line(FILE *out, const char *before, const char *s, const char *after) {
+    RAII_STRING char *copy = strdup(s ? s : "");
+    fprintf(out, "%s%s%s", before, copy ? cli_text_clean(copy) : "", after);
+}
+
 /**
  * Print a UTF-8 string left-aligned in exactly `width` terminal columns.
  * Truncates at character boundaries so that the output never exceeds `width`
@@ -68,7 +75,7 @@ void email_service_set_verbose(int v) { g_verbose = v; }
 static void print_padded_col(const char *s, int width) {
     if (!s) s = "";
     /* width == 0: non-TTY batch mode — print full string, no truncation, no padding */
-    if (width <= 0) { fputs(s, stdout); return; }
+    if (width <= 0) { print_clean_line(stdout, "", s, ""); return; }
     const unsigned char *p = (const unsigned char *)s;
     int used = 0;
 
@@ -8399,8 +8406,10 @@ int email_service_rules_test(FILE *out, const char *account, const char *key) {
         free(fc.from); free(fc.subject); free(fc.labels); free(fc.uid); free(fc.folder);
         return -1;
     }
-    fprintf(out, "Message %s\n  From:    %s\n  Subject: %s\n  Labels:  %s\n\n",
-            fc.uid, fc.from, fc.subject, fc.labels && fc.labels[0] ? fc.labels : "(none)");
+    print_clean_line(out, "Message ", fc.uid, "\n");
+    print_clean_line(out, "  From:    ", fc.from, "\n");
+    print_clean_line(out, "  Subject: ", fc.subject, "\n");
+    print_clean_line(out, "  Labels:  ", fc.labels && fc.labels[0] ? fc.labels : "(none)", "\n\n");
     MailRules *rules = mail_rules_load(account);
     int n = rules ? rules->count : 0;
     int fired_idx[64];

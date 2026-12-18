@@ -173,6 +173,27 @@ static void test_extract(void) {
     cli_out_set_raw(NULL, NULL);
 }
 
+/* A sender's text: OSC title, OSC 52, CSI, DEL, C1 CSI, CR LF (EMAIL-355). */
+static void evil_cell(void *ctx, int row, int col, char *buf, size_t n) {
+    (void)ctx; (void)row; (void)col;
+    snprintf(buf, n, "a\033]0;t\a\033]52;c;eA==\a\033[2J\177\xc2\x9b" "1m\r\nb\tc \xc3\xa9");
+}
+
+static void print_evil(void) { cli_table_print(cols, &g_sel, NULL, 0, 1, evil_cell, NULL); }
+static void print_evil_json(void) { cli_json_print(cols, &g_sel, NULL, 0, 1, evil_cell, NULL); }
+
+static void test_table_escapes(void) {
+    char out[2048];
+    cli_columns_parse("title", cols, NC, &g_sel, out, sizeof out);
+    capture(print_evil, out, sizeof out);
+    ASSERT(!strchr(out, '\033') && !strchr(out, '\a') && !strchr(out, '\r') &&
+           !strchr(out, '\177') && !strstr(out, "\xc2\x9b"), "no control byte reaches the table");
+    ASSERT(strstr(out, "a?]0;t??]52;c;eA==??[2J??1m?b\tc \xc3\xa9"),
+           "each control is a visible marker; TAB and UTF-8 text stay");
+    capture(print_evil_json, out, sizeof out);
+    ASSERT(strstr(out, "\\u001b]0;t"), "--json keeps escaping the text as before");
+}
+
 void test_cli_table(void) {
     test_columns_parse();
     test_sort_parse();
@@ -180,4 +201,5 @@ void test_cli_table(void) {
     test_table_columns();
     test_json_columns();
     test_extract();
+    test_table_escapes();
 }

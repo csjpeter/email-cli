@@ -8143,6 +8143,25 @@ OUT=$(c163 rules edit --name "Tag alpha" --disable)
 OUT=$(c163 rules test 1)
 check "163.33 rules test: a switched-off rule that would match is named" "would match but is switched off" "$OUT"
 
+# A sender's escape sequences in the cache never reach the terminal (EMAIL-355).
+M163=$(find "$H163" -path '*/manifests/INBOX.tsv')
+evil163() {   # before every command: saving the manifest turns the controls into spaces
+    awk -F'\t' -v OFS='\t' '{ $2 = "Ev\033[2Jil <e@example.com>"; $3 = "Urgent\033]0;pwned\007\033]52;c;eA==\007" } 1' \
+        "$M163" > "$M163.new" && mv "$M163.new" "$M163"
+}
+for CMD163 in "list --folder INBOX --columns uid,from,subject" "list --folder INBOX" "rules test 1"; do
+    evil163
+    OUT=$(c163 --batch $CMD163)
+    check     "163.35 $CMD163: From is shown with markers"   'Ev?\[2Jil'     "$OUT"
+    # the padded Subject column of the default list leaves the controls out
+    check     "163.36 $CMD163: the text of the Subject is shown" 'Urgent' "$OUT"
+    check_not "163.37 $CMD163: no ESC byte"                  "$(printf '\033')" "$OUT"
+    check_not "163.38 $CMD163: no BEL byte"                  "$(printf '\007')" "$OUT"
+done
+evil163
+OUT=$(c163 --batch list --folder INBOX --columns subject --json)
+check "163.39 list --json escapes the subject as before" 'Urgent\\u001b\]0;pwned\\u0007' "$OUT"
+
 stop_proc "$PID163"
 wait_closed P163
 rm -rf "./build/tests/functional/work-$$/homes/f163"

@@ -1283,6 +1283,10 @@ command runs, so they may stand anywhere on the line, as `--columns A,B`,
 * `rules list` with either option prints one flat row per rule (the default
   blocks and nested `--json` are kept without them).
 * `history --json` prints the steps as an array of the chosen fields.
+* Text that came from a message never acts on the terminal (EMAIL-355): in every
+  table cell, in the From column of the batch `list` and in the header of
+  `rules test`, each C0 control except TAB, DEL and each C1 control is shown as
+  `?` (a line break too).  `--json` escapes the text instead, as before.
 * Given to a command that prints no table, either option is a usage error:
   `Error: --columns is only for the commands that print a table; 'X' prints none.`
 

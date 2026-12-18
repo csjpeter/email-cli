@@ -110,10 +110,19 @@ void cli_sort_rows(int *order, int nrows, const CliCol *cols, const CliSort *sor
                    CliCellFn get, void *ctx);
 
 /**
+ * @brief Make text that came from a message safe for a one-line terminal output (EMAIL-355).
+ *
+ * In place: every C0 control except TAB, DEL and every C1 control becomes '?'.
+ * @return @p s.
+ */
+char *cli_text_clean(char *s);
+
+/**
  * @brief Print rows order[from..to-1] as an aligned table to stdout.
  *
  * Header, a rule of ═ under it, two-space indent, two spaces between the
  * columns, numbers right-aligned.  @p order may be NULL (rows in index order).
+ * Every cell goes through cli_text_clean().
  */
 void cli_table_print(const CliCol *cols, const CliColumns *sel, const int *order,
                      int from, int to, CliCellFn get, void *ctx);

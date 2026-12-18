@@ -124,6 +124,19 @@ current ALL set is removed.
 
 ---
 
+## Gmail header records and label indexes
+
+A Gmail `.hdr` file is one record of five TAB-separated fields:
+`from`, `subject`, `date`, comma-separated labels, flags.  TAB, CR, LF and
+every other control character inside a field is replaced with a space before
+the record is written, so a sender cannot forge further fields.
+
+A label is the file name `labels/<label>.idx`; `/` nests directories.  A
+label with a control character, or with an empty, `.` or `..` part between
+the slashes, is not a plain name: no index is read or written for it.
+
+---
+
 ## Message store (`store/<folder>/<d1>/<d2>/<uid>.eml`)
 
 Stores the complete RFC 2822 message including MIME parts (attachments

@@ -59,4 +59,13 @@ int fs_close_written(FILE **fp);
  */
 int fs_commit(FILE **fp, const char *tmp, const char *path);
 
+/**
+ * @brief True when @p name can be used as a relative file path below a
+ *        directory (EMAIL-354): no control character, and every
+ *        '/'-separated part is non-empty and neither "." nor "..".
+ *
+ * NULL and the empty string are refused.
+ */
+int fs_path_is_plain(const char *name);
+
 #endif /* FS_UTIL_H */

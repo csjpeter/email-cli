@@ -28,6 +28,14 @@ static void list_progress_cb(size_t cur, size_t total, void *ctx) {
 
 /* ── Gmail .hdr file format ───────────────────────────────────────── */
 
+/** @brief Replaces TAB, CR, LF and every other control character of a .hdr
+ *         field with a space, so a sender cannot forge further fields
+ *         (EMAIL-354). */
+static void blank_controls(char *s) {
+    for (; s && *s; s++)
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) *s = ' ';
+}
+
 /**
  * Build a .hdr string from raw message headers and label list.
  * Format: from\tsubject\tdate\tlabel1,label2,...\tflags\n
@@ -42,6 +50,10 @@ char *gmail_sync_build_hdr(const char *raw_msg, char **labels, int label_count) 
     RAII_STRING char *from_dec = from_raw ? mime_decode_words(from_raw) : NULL;
     RAII_STRING char *subj_dec = subj_raw ? mime_decode_words(subj_raw) : NULL;
     RAII_STRING char *date_fmt = date_raw ? mime_format_date(date_raw) : NULL;
+
+    blank_controls(from_dec);
+    blank_controls(subj_dec);
+    blank_controls(date_fmt);
 
     const char *from = from_dec ? from_dec : "";
     const char *subj = subj_dec ? subj_dec : "";
@@ -58,6 +70,8 @@ char *gmail_sync_build_hdr(const char *raw_msg, char **labels, int label_count) 
             strcat(lbl_str, labels[i]);
         }
     }
+
+    blank_controls(lbl_str);
 
     /* Compute flags bitmask from labels */
     int flags = 0;
@@ -80,21 +94,11 @@ char *gmail_sync_build_hdr(const char *raw_msg, char **labels, int label_count) 
     else if (dmarc_st == -1) flags |= MSG_FLAG_DMARC_FAIL;
     if (dmarc_st != -2) flags |= MSG_FLAG_DMARC_CHECKED;
 
-    /* Replace tabs in fields with spaces */
     char *hdr = NULL;
     if (asprintf(&hdr, "%s\t%s\t%s\t%s\t%d",
                  from, subj, date, lbl_str ? lbl_str : "", flags) == -1)
         hdr = NULL;
     free(lbl_str);
-
-    /* Sanitise: replace any tabs within field values */
-    if (hdr) {
-        /* The first 4 tabs are field separators; tabs within values got
-         * inserted by asprintf if field values contained tabs.  Since we
-         * used tab as separator this is inherently safe (mime_decode_words
-         * doesn't produce tabs), but defend anyway. */
-    }
-
     return hdr;
 }
 

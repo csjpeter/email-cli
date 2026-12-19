@@ -520,7 +520,7 @@ hooks of the programs (read in `platform/posix/endpoints.c`) that ship in the
 product so the functional and PTY suites can point it at the mock; this test
 does not use them.
 
-## PTY-based TUI Tests (`libs/libptytest`, submodule)
+## PTY-based TUI Tests (`deps/libptytest`, submodule)
 
 `libptytest` is a reusable C library for automated testing of terminal programs.
 It opens a pseudo-terminal, forks/execs the program under test, sends keystrokes,
@@ -528,8 +528,8 @@ and inspects a virtual screen buffer.
 
 ### Where the library comes from
 
-`libs/libptytest` is a **git submodule** pinned to a release tag of the
-libptytest repository (now v0.1.5), not a copy.  Clone with
+`deps/libptytest` is a **git submodule** pinned to a release tag of the
+libptytest repository (now v0.1.5.59), not a copy.  Clone with
 `--recurse-submodules`, or run `git submodule update --init` in an existing
 checkout.  It is built through `add_subdirectory()` (library only) and the PTY
 suites link the static target `ptytest::ptytest_static`, so they carry no
@@ -539,9 +539,9 @@ The library's own test suite and release gates run in its repository
 (`./manage.sh check` there), not in this one.  To move to a newer release:
 
 ```bash
-git -C libs/libptytest fetch --tags
-git -C libs/libptytest checkout v0.1.6      # the release tag
-git add libs/libptytest && git commit
+git -C deps/libptytest fetch --tags
+git -C deps/libptytest checkout vX.Y.Z.N   # the release tag
+git add deps/libptytest && git commit
 ```
 
 ### Whole-screen tests of the TUI (EMAIL-34)

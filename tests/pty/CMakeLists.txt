@@ -8,7 +8,12 @@
 # Used through add_subdirectory() it builds only the library; the static target
 # is linked so the PTY suites carry no run-time dependency on it.
 if(EMAIL_PTYTEST_LIB_WAY STREQUAL "bundled")
+    # The library defines its own feature test macros in its sources: our
+    # -D_GNU_SOURCE (the value 1) would be a redefinition error under -Werror.
+    set(_email_c_flags "${CMAKE_C_FLAGS}")
+    string(REPLACE " -D_GNU_SOURCE" "" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
     add_subdirectory(${CMAKE_SOURCE_DIR}/deps/libptytest libptytest)
+    set(CMAKE_C_FLAGS "${_email_c_flags}")
 endif()
 
 add_executable(mock-imap-server EXCLUDE_FROM_ALL

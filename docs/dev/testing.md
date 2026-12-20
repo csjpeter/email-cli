@@ -529,7 +529,7 @@ and inspects a virtual screen buffer.
 ### Where the library comes from
 
 `deps/libptytest` is a **git submodule** pinned to a release tag of the
-libptytest repository (now v0.1.5.59), not a copy.  Clone with
+libptytest repository (now v0.1.12.106), not a copy.  Clone with
 `--recurse-submodules`, or run `git submodule update --init` in an existing
 checkout.  It is built through `add_subdirectory()` (library only) and the PTY
 suites link the static target `ptytest::ptytest_static`, so they carry no

@@ -132,7 +132,14 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
             _exit(0);
         }
     }
-    if (pthread_create(&p->drainer, NULL, pty_stdio_drain, p) != 0) return -1;
+    /* The drain thread inherits a full mask: a signal sent to the process (a
+     * resize) then interrupts the unit's own wait, not the helper (EMAIL-364). */
+    sigset_t all, orig;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &orig);
+    int made = pthread_create(&p->drainer, NULL, pty_stdio_drain, p);
+    pthread_sigmask(SIG_SETMASK, &orig, NULL);
+    if (made != 0) return -1;
     return 0;
 }
 

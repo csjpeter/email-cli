@@ -5,6 +5,7 @@
 #include "test_helpers.h"
 #include "pty_stdio.h"
 #include "platform/terminal.h"
+#include <dirent.h>
 
 static char g_out[8192];
 
@@ -146,6 +147,49 @@ static void test_term_raw_exit_shows_cursor(void) {
     ASSERT(strstr(g_out, "\033[?25h") != NULL, "leaving raw mode gives the cursor back");
 }
 
+/** How many threads besides the calling one have SIGWINCH unblocked. */
+static int other_threads_taking_winch(void) {
+    DIR *d = opendir("/proc/self/task");
+    if (!d) return -1;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        long tid = atol(e->d_name);
+        if (tid <= 0 || tid == (long)getpid()) continue;
+        char path[64], line[128];
+        snprintf(path, sizeof(path), "/proc/self/task/%ld/status", tid);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;                       /* the thread has ended */
+        while (fgets(line, sizeof(line), f))
+            if (strncmp(line, "SigBlk:", 7) == 0 &&
+                !(strtoull(line + 7, NULL, 16) & (1ULL << (SIGWINCH - 1))))
+                n++;
+        fclose(f);
+    }
+    closedir(d);
+    return n;
+}
+
+/** The drain thread has read from the terminal, so it runs with its own mask
+ *  (pthread_create() holds every signal back until the thread has started). */
+static int drainer_reads(void *arg) {
+    const PtyStdio *p = arg;
+    return *(volatile const size_t *)&p->len > 0;
+}
+
+/* EMAIL-364: a resize sent to the process must reach the thread that waits for
+ * the key, never the helper thread of the pty, or the wait sleeps on. */
+static void test_term_pty_helper_takes_no_resize(void) {
+    PtyStdio p;
+    ASSERT(pty_stdio_begin(&p, 24, 80, NULL) == 0, "pty");
+    int told = write(STDOUT_FILENO, "x", 1) == 1;
+    int runs = told && test_wait_until(drainer_reads, &p, 5000 * test_wait_scale()) == 0;
+    int taking = other_threads_taking_winch();
+    pty_stdio_end(&p, g_out, sizeof(g_out));
+    ASSERT(runs, "the helper thread runs");
+    ASSERT(taking == 0, "no other thread of the unit can take SIGWINCH");
+}
+
 static void test_term_resize_returns_ignored(void) {
     PtyStdio p;
     ASSERT(pty_stdio_begin(&p, 24, 80, NULL) == 0, "pty");
@@ -224,6 +268,7 @@ void test_terminal_io(void) {
     RUN_TEST(test_term_key_too_small);
     RUN_TEST(test_term_size_and_quit_flag);
     RUN_TEST(test_term_raw_exit_shows_cursor);
+    RUN_TEST(test_term_pty_helper_takes_no_resize);
     RUN_TEST(test_term_resize_returns_ignored);
     RUN_TEST(test_term_idle_mark);
 }

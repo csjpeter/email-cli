@@ -564,9 +564,7 @@ static void test_label_picker_esc_discards_enter_applies(void) {
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, " ");
     pty_send_key(s, PTY_KEY_ENTER);             /* apply */
-    /* the picker is gone before the change is made and reported */
-    PTY_AWAIT(s, !pty_screen_contains(s, "Toggle Labels") &&
-                 notice_has("Label removed"));
+    PTY_AWAIT(s, !pty_screen_contains(s, "Toggle Labels") && notice_has("Label removed"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Toggle Labels");
     ASSERT(feedback_has(s, "Label removed"),
            "picker-esc: Enter applies the unticked label");

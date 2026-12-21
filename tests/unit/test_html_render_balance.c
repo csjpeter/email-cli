@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-18 */
 /* HTML renderer tests: balanced escapes, colours and URLs. */
+#include "html_parser.h"
 #include "hr_test.h"
 
 /* ── Semantic tags — well-formed (with closing tag) ──────────────── */
@@ -818,16 +819,14 @@ void test_html_render_flat_siblings_linear(void) {
     ASSERT(html != NULL, "flat: alloc");
     for (int i = 0; i < N; i++) memcpy(html + (size_t)i * 4, "<br>", 4);
     html[(size_t)N * 4] = '\0';
-    struct timespec t0, t1;
-    ASSERT(require_quiet_machine("the 100k siblings render") == 0, "flat: machine overloaded");
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    /* The claim is about work (pattern 6): appending N siblings follows one
+     * link each; a walk over the siblings would follow N*N/2. */
+    HtmlNode *root = html_parse(html);
+    ASSERT(root != NULL, "flat: parsed");
+    ASSERT(root->append_steps == N - 1, "flat: one link followed per appended sibling");
+    html_node_free(root);
     char *r = html_render(html, 80, 0);
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-    double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
     ASSERT(r != NULL, "flat: rendered");
-    char took[96];
-    snprintf(took, sizeof took, "flat: 100k siblings render in linear time (%.2f s, wanted below 3)", secs);
-    ASSERT(secs < 3.0, took);
     free(r);
     free(html);
 }

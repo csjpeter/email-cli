@@ -122,7 +122,7 @@ typedef struct {
     NetConn      *c;
     unsigned char buf[8192];
     size_t        pos, len;
-    long long     deadline_ms;   /* clock_mono_ms(); 0 = no total limit */
+    long long     start_ms;      /* clock_mono_ms() at the start of the request */
     char          why[400];      /* why the response was given up; "" = see c */
     const char   *host;
     int           port, total_s;
@@ -130,7 +130,7 @@ typedef struct {
 
 static int rd_fill(Reader *r)
 {
-    if (r->deadline_ms && clock_mono_ms() >= r->deadline_ms) {
+    if (r->total_s && clock_check(r->start_ms, (long long)r->total_s * 1000) != CLOCK_BEFORE) {
         snprintf(r->why, sizeof(r->why),
                  "read from %s:%d failed: the request took longer than %d s",
                  r->host, r->port, r->total_s);
@@ -266,7 +266,7 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     int timeout = req->timeout_s > 0 ? req->timeout_s : 30;
     int total = req->total_timeout_s > 0 ? req->total_timeout_s : 0;
     if (total && total < timeout) timeout = total;
-    long long deadline = total ? clock_mono_ms() + (long long)total * 1000 : 0;
+    long long start = clock_mono_ms();
 
     NetConn *c = net_connect(u.host, u.port, u.tls, u.tls /* verify https */,
                              timeout, err, err_len);
@@ -312,7 +312,7 @@ int http_request(const HttpRequest *req, long *status, char **body_out,
     Reader *r = calloc(1, sizeof(*r));
     if (!r) { set_err(err, err_len, "Out of memory"); net_close(c); free(head.p); return -1; }
     r->c = c;
-    r->deadline_ms = deadline;
+    r->start_ms = start;
     r->total_s = total;
     r->host = u.host;
     r->port = u.port;

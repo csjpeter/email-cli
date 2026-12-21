@@ -54,7 +54,7 @@ catches_term() {
     [ -n "$mask" ] && [ $(( 0x$mask & 0x4000 )) -ne 0 ] && caught=1
 }
 caught=0
-wait_for 60 catches_term || echo "sigterm: no SIGTERM handler after 60 s" >&2
+wait_for catches_term
 if [ "$caught" -eq 1 ] && [ -d "/proc/$PID" ]; then ok "1.1 email-tui is running and catches SIGTERM"
 else bad "1.1 email-tui does not catch SIGTERM: $(cat "$WORK/err")"; fi
 

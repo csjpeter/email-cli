@@ -33,6 +33,7 @@ typedef struct HtmlNode {
     struct HtmlNode *next_sibling;
     struct HtmlNode *parent;
     struct HtmlNode *last_child;    /**< tail of the child list; makes appending O(1) */
+    unsigned long    append_steps;  /**< list links followed to append the children (work counter) */
 } HtmlNode;
 
 /**

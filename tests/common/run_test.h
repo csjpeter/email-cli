@@ -8,8 +8,8 @@
  *
  * A test at the top level is selected by $TEST_FILTER (test_selected(): an
  * exact name or a shell pattern), gets a ceiling of g_test_alarm_s seconds
- * (times EMAIL_TEST_WAIT_SCALE; test_ceiling_start(), so a test's own alarm()
- * does not replace it), so that a hung test ends its suite, and prints
+ * (test_ceiling_start(), so a test's own alarm() does not replace it), the one
+ * hang limit of the test, so that a hung test ends its suite, and prints
  * "[PASS] name" or "[FAIL] name".  A test one level down is selected by
  * $TEST_SUBFILTER (SUITE:TEST); a suite in which it matches nothing fails.
  * The program that includes this defines g_tests_run and g_tests_failed.
@@ -27,7 +27,7 @@ extern int g_tests_failed;
 static inline void run_test_(const char *name, void (*fn)(void)) {
     if (g_test_depth == 0) {
         if (!test_selected(name)) return;
-        test_ceiling_start(g_test_alarm_s * test_wait_scale());
+        test_ceiling_start(g_test_alarm_s);
     } else if (g_test_depth == 1 && !test_sub_selected(name)) {
         return;
     }

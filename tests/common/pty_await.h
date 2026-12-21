@@ -7,38 +7,30 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <time.h>
 #include "ptytest.h"
+#include "pty_hang.h"
+#include "pty_keys.h"
 #include "test_scratch.h"
 
 /**
  * @file pty_await.h
  * @brief PTY_AWAIT(s, condition): reads the program's output until the
- *        condition holds, at most PTY_AWAIT_MS (times the wait scale).
+ *        condition holds; no limit of its own, only the hang limit of the test.
  *
- * It only waits: the assertions after it judge, so a condition that never
- * holds is reported by them.  With $PTY_AWAIT_TRACE set, a wait that was over
- * before it began (it proves nothing about the action before it) and one that
- * ran out are named on stdout (EMAIL-326).
+ * It only waits: the assertions after it judge.  It also ends when the program
+ * closed the terminal, as the screen cannot change any more.  With
+ * $PTY_AWAIT_TRACE set, a wait that was over before it began (it proves nothing
+ * about the action before it) is named on stdout (EMAIL-326).
  */
 
-#define PTY_AWAIT_MS 8000
-
-static inline long pty_await_now(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
-}
-
-static inline int pty_await_seen_(PtySession *s, void *ctx) {
-    (void)s;
-    return (*(int *)ctx)++ > 0;
-}
-
-/** @brief Returns when new output was read, or after one poll interval. */
-static inline void pty_await_output(PtySession *s) {
-    int calls = 0;
-    pty_wait_until(s, pty_await_seen_, &calls, 2 * TEST_POLL_MS);
+/**
+ * @brief Reads the output of one poll interval.
+ * @return 0, or -1 when the program closed the terminal.
+ */
+static inline int pty_await_output(PtySession *s) {
+    /* the library's own wait: the poll slice, not a limit of a test's wait */
+    int rc = (pty_wait_until)(s, pty_keys_never_, NULL, TEST_POLL_MS);
+    return rc != 0 && errno == EPIPE ? -1 : 0;
 }
 
 static inline void pty_await_note_(const char *what, const char *file, int line) {
@@ -46,30 +38,23 @@ static inline void pty_await_note_(const char *what, const char *file, int line)
 }
 
 #define PTY_AWAIT(s, ...) do {                                              \
-        long _end = pty_await_now() + (long)PTY_AWAIT_MS * test_wait_scale(); \
         if (__VA_ARGS__) pty_await_note_("at-once", __FILE__, __LINE__);    \
         while (!(__VA_ARGS__)) {                                            \
-            if (pty_await_now() >= _end) {                                  \
-                pty_await_note_("timeout", __FILE__, __LINE__);             \
-                break;                                                      \
-            }                                                               \
-            pty_await_output(s);                                            \
+            if (test_hang_over())                                           \
+                pty_hang_(s, __FILE__, __LINE__, #__VA_ARGS__);             \
+            if (pty_await_output(s) != 0) break;                            \
         }                                                                   \
     } while (0)
 
 /**
  * @brief PTY_AWAIT for an action that is expected to change nothing, or only
- *        what the condition cannot tell from the state before: the event is
- *        the program's redraw (new output since the last read), and the
- *        condition is checked after it.
+ *        what the condition cannot tell from the state before: the later, sure
+ *        signal is that the program has handled every key sent (its key log),
+ *        and the condition is checked after it.
  */
 #define PTY_AWAIT_REDRAW(s, ...) do {                                       \
-        int _calls = 0;                                                     \
-        if (pty_wait_until(s, pty_await_seen_, &_calls,                     \
-                           PTY_AWAIT_MS * test_wait_scale()) != 0)          \
-            pty_await_note_("silent", __FILE__, __LINE__);                  \
-        long _stop = pty_await_now() + (long)PTY_AWAIT_MS * test_wait_scale(); \
-        while (!(__VA_ARGS__) && pty_await_now() < _stop) pty_await_output(s); \
+        pty_keys_done(s);                                                   \
+        PTY_AWAIT(s, __VA_ARGS__);                                          \
     } while (0)
 
 #endif /* PTY_AWAIT_H */

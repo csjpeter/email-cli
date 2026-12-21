@@ -2,18 +2,11 @@
 # line with its reason (run_wait_audit.sh).  FUNCTION is the last definition or
 # #define before the wait, "-" at the start of a file; FUNCTION:steps counts the
 # '|' step marks in typed key strings.
-tests/common/pty_keys.h pty_keys_done_ 1 0 ms: reads what is there and tells whether the program closed the terminal; waits for nothing
 tests/common/testenv.sh testenv_create 1 poll step of a bounded wait for the container's network
 tests/functional/idle_run.c main 1 the idle limit itself: returns on output or the exit of the program; the slice is how often both limits are checked
-tests/functional/run_functional.sh f113_request 1 back-off of a bounded retry; every try is a new request
-tests/functional/run_queue.sh result_write 4 stand: models the work of a queue item, nothing is waited for
-tests/integration/dovecot_env.sh dovecot_env_start 1 poll step of a bounded wait for the Dovecot process
-tests/integration/dovecot_env.sh dovecot_env_stop 1 poll step of a bounded wait for the Dovecot process
-tests/integration/smtp_delivery.sh mkcfg 2 poll step of a bounded wait for the delivered mail
 tests/integration/smtp_server_setup.sh - 1 poll step of a bounded wait for the SMTP port
-tests/unit/pty_stdio.h pty_stdio_begin 1 stand: the ceiling after which a stuck unit is freed with Ctrl-C; a unit that is done never reaches it
 tests/unit/pty_stdio.h pty_stdio_drain 1 the reader thread: returns on the first output; the limit is how often it looks at the stop flag
-tests/unit/test_email_client.c ec_imap_child 1 stand: a server that greets late
+tests/unit/test_email_client.c ec_on_alarm 1 the greeting is held until the signal under test has arrived: waits for that event, no duration
 tests/unit/test_email_service_net.c net_gmail_label_browser:steps 15 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_email_service_net.c net_gmail_lists:steps 27 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_email_service_net.c net_lead:steps 1 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
@@ -23,8 +16,6 @@ tests/unit/test_email_service_net.c test_es_net_folders_keys:steps 16 step bound
 tests/unit/test_email_service_net.c test_es_net_list_keys:steps 24 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_email_service_net.c test_es_net_reader_keys:steps 28 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_email_service_net.c test_es_net_small_label_picker:steps 4 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
-tests/unit/test_fault_injection.c fi_sleep_ms 1 stand: the delay the injected fault asks for
-tests/unit/test_fault_injection.c http_loop_start 1 mock server: bounded read of the rest of a request body, ends when no more bytes come from the client
 tests/unit/test_history.c test_view_help_and_navigation:steps 4 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_main_tui.c KEY_ESC:steps 2 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_main_tui.c OPEN_INBOX:steps 2 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
@@ -52,4 +43,4 @@ tests/unit/test_main_tui_mail.h tui_gmail_live_steps:steps 114 step boundary in 
 tests/unit/test_main_tui_mail.h test_tui_list_live:steps 96 step boundary in typed keys: waits for the key log of the unit (pty_stdio.h), no duration
 tests/unit/test_net_clients.c http_mock 1 stand: a server that drips a byte until the client gives up; the interval is what the client time limit is tested against
 tests/unit/test_sync_ports.c test_port_run_limits 1 stand: a program that writes every 0.2 s, so only the ceiling of run() ends it; nothing is waited for
-tests/unit/test_tls_revocation.c test_rev_fetch_has_a_total_time_limit 2 stand: a responder that drips a byte a second; the total time limit of the client is what is tested
+tests/unit/test_tls_revocation.c test_rev_fetch_has_a_total_time_limit 1 stand: paces a responder that drips bytes until the client hangs up; the reason the client names is asserted

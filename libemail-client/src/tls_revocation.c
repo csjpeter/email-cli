@@ -93,7 +93,7 @@ static size_t body_append(void *ptr, size_t size, size_t nmemb, void *ud)
 
 /** GET (post == NULL) or POST @p url over plain HTTP; 0 on HTTP 200. */
 static int http_fetch(const char *url, const unsigned char *post, size_t post_len,
-                      Body *out)
+                      Body *out, char *why, size_t why_len)
 {
     if (strncmp(url, "http://", 7) != 0) return -1;   /* OCSP and CRLs are plain HTTP */
     const char *hdr[] = { "Content-Type: application/ocsp-request", NULL };
@@ -107,8 +107,10 @@ static int http_fetch(const char *url, const unsigned char *post, size_t post_le
     long code = 0;
     char *data = NULL;
     size_t len = 0;
-    char err[128];
+    char err[128] = "";
     if (http_request(&req, &code, &data, &len, err, sizeof(err)) != 0 || code != 200) {
+        if (err[0]) snprintf(why, why_len, "%s", err);
+        else snprintf(why, why_len, "%s answered HTTP %ld", url, code);
         free(data);
         return -1;
     }
@@ -176,10 +178,14 @@ static int ocsp_check(X509 *cert, X509 *issuer, STACK_OF(X509) *chain,
         unsigned char *der = NULL;
         int der_len = i2d_OCSP_REQUEST(req, &der);
         Body body = {0};
-        int frc = der_len > 0 ? http_fetch(url, der, (size_t)der_len, &body) : -1;
+        char err[128] = "";
+        int frc = der_len > 0 ? http_fetch(url, der, (size_t)der_len, &body, err, sizeof(err)) : -1;
         OPENSSL_free(der);
         OCSP_REQUEST_free(req);
-        if (frc != 0) continue;
+        if (frc != 0) {
+            snprintf(why, why_len, "no OCSP responder could be reached: %s", err);
+            continue;
+        }
         const unsigned char *p = body.data;
         OCSP_RESPONSE *resp = d2i_OCSP_RESPONSE(NULL, &p, (long)body.len);
         free(body.data);
@@ -319,7 +325,8 @@ static int crl_check(X509 *cert, X509 *issuer, char *why, size_t why_len)
             free(cached.data);
             if (!crl) {
                 Body body = {0};
-                if (http_fetch(url, NULL, 0, &body) == 0) {
+                char err[128];   /* the reason given to the caller is the CRL's */
+                if (http_fetch(url, NULL, 0, &body, err, sizeof(err)) == 0) {
                     crl = crl_from_bytes(body.data, body.len);
                     if (crl && ikey && X509_CRL_verify(crl, ikey) == 1) {
                         if (crl_current(crl)) write_cache(path, body.data, body.len);

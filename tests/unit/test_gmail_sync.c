@@ -30,10 +30,6 @@ static int gs_make_listener(int *port_out) {
     if (fd < 0) return -1;
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    /* 2-second accept() timeout so server children exit cleanly when the
-     * test exhausts its expected connections — prevents gs_wait_child() hang */
-    struct timeval acc_tv = {.tv_sec = 2, .tv_usec = 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &acc_tv, sizeof(acc_tv));
     struct sockaddr_in addr = {0};
     addr.sin_family      = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -116,8 +112,8 @@ static GmailClient *gs_make_client(int port) {
 }
 
 static void gs_wait_child(pid_t pid) {
-    /* Reap the mock; killed after 10 s so a test that never connected cannot hang. */
-    (void)test_wait_child(pid, NULL, 10000);
+    /* The mock may expect more connections than the test makes. */
+    test_stop_mock(pid);
 }
 
 /* ── is_filtered_label ───────────────────────────────────────────────── */
@@ -713,7 +709,7 @@ static void run_reconcile_server(int lfd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(lfd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         char buf[4096];
@@ -870,7 +866,7 @@ static void run_nolabel_msg_server(int lfd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(lfd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         char buf[4096];
@@ -1210,7 +1206,7 @@ static void run_incremental_server(int lfd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(lfd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         char buf[4096];
@@ -1408,7 +1404,7 @@ static void test_reconcile_no_history_id_in_list(void) {
         for (int i = 0; i < 6; i++) {
             int cfd = accept(lfd, (struct sockaddr *)&cli, &cli_len);
             if (cfd < 0) break;
-            struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+            struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
             setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             char buf[4096];
             if (gs_read_req(cfd, buf, (int)sizeof(buf)) <= 0) { close(cfd); continue; }
@@ -1483,7 +1479,7 @@ static void run_recording_server(int lfd, int count, const char *logpath, int mo
     for (int i = 0; i < count; i++) {
         int cfd = accept(lfd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[8192];
         int total = gs_read_req(cfd, buf, (int)sizeof(buf));

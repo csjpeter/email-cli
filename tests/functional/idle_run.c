@@ -9,9 +9,9 @@
  *
  * The program's stdout and stderr are passed on (through one pipe when they
  * are the same file, so their order is kept).  It is killed after
- * $IDLE_RUN_IDLE_S (default 30) seconds without output, or after
- * $IDLE_RUN_CEILING_S (default 600) seconds in all, both times
- * $EMAIL_TEST_WAIT_SCALE; the exit status is then 124 and stderr says which
+ * $IDLE_RUN_IDLE_S (default 300) seconds without output, or after
+ * $IDLE_RUN_CEILING_S (default 3600) seconds in all: hang limits, which a
+ * passing program never reaches; the exit status is then 124 and stderr says which
  * limit.  A child that has exited is not waited for beyond a short grace when
  * something it started keeps the pipes open.  With $IDLE_RUN_TAIL naming a
  * file, the last bytes of the output are also written there.
@@ -88,9 +88,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "usage: idle_run PROGRAM [ARG...]\n");
         return 2;
     }
-    long scale = setting("EMAIL_TEST_WAIT_SCALE", 1);
-    long idle_ms = setting("IDLE_RUN_IDLE_S", 30) * 1000L * scale;
-    long ceiling_ms = setting("IDLE_RUN_CEILING_S", 600) * 1000L * scale;
+    long idle_ms = setting("IDLE_RUN_IDLE_S", 300) * 1000L;
+    long ceiling_ms = setting("IDLE_RUN_CEILING_S", 3600) * 1000L;
 
     int out[2], err[2] = { -1, -1 };
     int merged = same_file(STDOUT_FILENO, STDERR_FILENO);

@@ -23,7 +23,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include "notice_wait.h"
 #include "pty_editor.h"
@@ -43,11 +42,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
-    pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
+    pty_wait_for((s), "Yes"); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -74,11 +73,10 @@ static pid_t g_smtp_pid = -1;
 static int   g_imap_port = 0;   /* both ports are picked by the kernel */
 static int   g_smtp_port = 0;
 
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS  400
 #define ROWS 24
 #define COLS 120
@@ -250,7 +248,7 @@ static PtySession *tui_run(const char **extra_args) {
 static void pcr_send(PtySession *s) {
     if (pty_editor_type_and_leave(s, "Test body") != 0)
         printf("  [WARN] pcr_send: editor did not appear\n");
-    if (pty_wait_for(s, "Review: Message", WAIT_MS) != 0)
+    if (pty_wait_for(s, "Review: Message") != 0)
         printf("  [WARN] pcr_send: review screen did not appear\n");
     REVIEW_SEND(s);
 }
@@ -260,7 +258,7 @@ static void pcr_send(PtySession *s) {
 static void pcr_send_capture(PtySession *s, const char *capture) {
     if (pty_editor_type_and_leave(s, "Test body") != 0)
         printf("  [WARN] pcr_send_capture: editor did not appear\n");
-    if (pty_wait_for(s, "Review: Message", WAIT_MS) != 0)
+    if (pty_wait_for(s, "Review: Message") != 0)
         printf("  [WARN] pcr_send_capture: review screen did not appear\n");
     char src[700];
     snprintf(src, sizeof(src), "%s/.local/share/email-cli/compose-draft", g_test_home);
@@ -281,18 +279,18 @@ static PtySession *tui_open_to_inbox(void) {
     PtySession *s = tui_run(NULL);
     if (!s) return NULL;
     /* Accounts screen → open account */
-    if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "testuser") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
     /* Folder browser: HOME → VP_UNREAD(1), then 6× DOWN reaches INBOX(8),
      * skipping VP_HDR_FOLD which the browser auto-skips on navigation. */
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
-    if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "INBOX") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -308,7 +306,7 @@ static void test_compose_dialog_opens(void) {
     ASSERT(s != NULL, "compose opens: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
 
     /* Dialog must show all four fields */
     ASSERT_SCREEN_CONTAINS(s, "To:");
@@ -327,7 +325,7 @@ static void test_compose_dialog_title(void) {
     ASSERT(s != NULL, "dialog title: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     ASSERT_SCREEN_CONTAINS(s, "New Message");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -341,7 +339,7 @@ static void test_compose_dialog_status_line(void) {
     ASSERT(s != NULL, "status line: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     /* At least Tab and ESC must be mentioned */
     ASSERT_SCREEN_CONTAINS(s, "Tab");
     ASSERT_SCREEN_CONTAINS(s, "Esc");
@@ -357,12 +355,12 @@ static void test_compose_esc_cancels(void) {
     ASSERT(s != NULL, "esc cancels: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ESC);
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
     PTY_AWAIT(s, !pty_screen_contains(s, "~"));
@@ -380,7 +378,7 @@ static void test_compose_esc_asks_before_discarding(void) {
     ASSERT(s != NULL, "esc asks: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
     pty_send_str(s, "ann@example.org");
     pty_keys_done(s);
@@ -388,7 +386,7 @@ static void test_compose_esc_asks_before_discarding(void) {
     pty_send_key(s, PTY_KEY_ESC);                 /* first Esc closes the drop-down, if any */
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_key(s, PTY_KEY_ENTER);               /* Enter on the default: No */
     PTY_AWAIT(s, (!pty_screen_contains(s, "Discard what was typed?")) &&
                  (pty_screen_contains(s, "New Message")) &&
@@ -398,16 +396,16 @@ static void test_compose_esc_asks_before_discarding(void) {
     ASSERT_SCREEN_CONTAINS(s, "ann@example.org"); /* nothing lost */
 
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_key(s, PTY_KEY_ESC);                 /* Esc answers No, too */
     PTY_AWAIT_REDRAW(s, pty_screen_contains(s, "ann@example.org") && !pty_screen_contains(s, "Discard what was typed?"));
     ASSERT_SCREEN_CONTAINS(s, "ann@example.org");
 
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");                         /* Yes discards */
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -421,14 +419,14 @@ static void test_compose_ctrl_c_does_not_ask(void) {
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "ctrl-c: reached inbox");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
     pty_send_str(s, "bob@example.org");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_C);
     /* The list is drawn again once the dialog is left; a slow program shows a
      * blank screen before that, and "absent" would mean nothing (EMAIL-224). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "Discard what was typed?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard what was typed?");
     pty_close(s);
@@ -441,7 +439,7 @@ static void test_compose_empty_to_error(void) {
     ASSERT(s != NULL, "empty to error: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Press Enter immediately without typing anything */
@@ -462,7 +460,7 @@ static void test_compose_empty_subject_warning(void) {
     ASSERT(s != NULL, "empty subject: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Fill only To */
@@ -494,7 +492,7 @@ static void test_compose_empty_subject_y_opens_editor(void) {
     ASSERT(s != NULL, "empty subject y: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -507,7 +505,7 @@ static void test_compose_empty_subject_y_opens_editor(void) {
     pty_send_str(s, "y");
     /* Editor (our fake script) runs and returns; TUI continues */
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -540,14 +538,14 @@ static PtySession *open_body_editor(const char *subject) {
     PtySession *s = tui_open_to_inbox();
     if (!s) return NULL;
     pty_send_str(s, "c");
-    if (pty_wait_for(s, "New Message", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "New Message") != 0) { pty_close(s); return NULL; }
     pty_send_str(s, "alice@example.com");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, subject);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, PTY_EDITOR_MARK, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, PTY_EDITOR_MARK) != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -557,23 +555,23 @@ static void test_body_editor_type_and_esc_saves(void) {
     PtySession *s = open_body_editor("Editor basics");
     ASSERT(s != NULL, "body editor: opens after the dialog");
     pty_send_str(s, "first line\rsecond line");
-    ASSERT_WAIT_FOR(s, "second line", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "second line");
     ASSERT_SCREEN_CONTAINS(s, "first line");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    2 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    2 lines");
     ASSERT(draft_contains("first line\nsecond line"), "body editor: Esc saved the draft");
     ASSERT(draft_contains("Subject: Editor basics"), "body editor: the draft holds the headers");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     ASSERT_SCREEN_CONTAINS(s, "Editor basics");
     pty_send_str(s, "n");              /* declined: still in review, draft kept */
     PTY_AWAIT(s, (pty_screen_contains(s, "actions (send)")) && (draft_contains("second line")));
     ASSERT_SCREEN_CONTAINS(s, "actions (send)");
     ASSERT(draft_contains("second line"), "body editor: declining keeps the draft");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.");
     pty_close(s);
     ASSERT(!draft_contains("Subject:"), "body editor: discarding removed the draft");
 }
@@ -583,7 +581,7 @@ static void test_body_editor_autosave_while_typing(void) {
     PtySession *s = open_body_editor("Autosave");
     ASSERT(s != NULL, "autosave: opens");
     pty_send_str(s, "typed, never left with Esc");
-    ASSERT_NOTICE(s, "autosaved", 8000);
+    ASSERT_NOTICE(s, "autosaved");
     ASSERT(draft_contains("typed, never left with Esc"), "autosave: the idle edit is on disk");
     pty_close(s);                       /* killed: the text survives */
     ASSERT(draft_contains("typed, never left with Esc"), "autosave: it survives a kill");
@@ -597,29 +595,29 @@ static void test_body_editor_reopen_restores(void) {
     pty_send_str(s, "kept across sessions");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_close(s);                       /* the review is left without sending */
 
     s = tui_open_to_inbox();
     ASSERT(s != NULL, "restore: second session reaches the inbox");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, "bob@example.org");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, "Another");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Unsent draft found", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Unsent draft found");
     ASSERT_SCREEN_CONTAINS(s, "Come back");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK);
     ASSERT_SCREEN_CONTAINS(s, "kept across sessions");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT_SCREEN_CONTAINS(s, "alice@example.com");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -631,28 +629,28 @@ static void test_body_editor_resume_declined(void) {
     pty_send_str(s, "old text");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_close(s);
 
     s = tui_open_to_inbox();
     ASSERT(s != NULL, "resume n: second session reaches the inbox");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, "bob@example.org");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, "New one");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Unsent draft found", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Unsent draft found");
     pty_send_str(s, "n");
-    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK);
     ASSERT_SCREEN_NOT_CONTAINS(s, "old text");
     ASSERT_SCREEN_CONTAINS(s, "New one");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -664,14 +662,14 @@ static void test_body_editor_paste_and_wide(void) {
     /* bracketed paste of three lines, then wide and accented characters */
     pty_send_str(s, "\033[200~one\ntwo\nthree\033[201~");
     pty_send_str(s, " \xe4\xbd\xa0\xe5\xa5\xbd caf\xc3\xa9");
-    ASSERT_WAIT_FOR(s, "caf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "caf");
     ASSERT_SCREEN_CONTAINS(s, "one");
     ASSERT_SCREEN_CONTAINS(s, "three");
     ASSERT_SCREEN_CONTAINS(s, "\xe4\xbd\xa0\xe5\xa5\xbd");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    3 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    3 lines");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -685,12 +683,12 @@ static void test_body_editor_long_line_scrolls(void) {
     memcpy(line + 190, "END", 3);
     line[193] = '\0';
     pty_send_str(s, line);
-    ASSERT_WAIT_FOR(s, "END", WAIT_MS);   /* scrolled horizontally to the cursor */
+    ASSERT_WAIT_FOR(s, "END");   /* scrolled horizontally to the cursor */
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT(draft_contains("END"), "long line: the whole line was saved");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -701,13 +699,13 @@ static void test_body_editor_ctrl_s_saves_and_stays(void) {
     ASSERT(s != NULL, "ctrl-s: opens");
     pty_send_str(s, "text one");
     pty_send_str(s, "\x13");
-    ASSERT_NOTICE(s, "saved", WAIT_MS);
+    ASSERT_NOTICE(s, "saved");
     ASSERT(draft_contains("text one"), "ctrl-s: written");
     ASSERT_SCREEN_CONTAINS(s, "Message body");      /* the editor's title bar: still in the editor */
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -717,23 +715,23 @@ static void test_body_editor_resize_and_too_small(void) {
     PtySession *s = open_body_editor("Resize");
     ASSERT(s != NULL, "editor resize: opens");
     pty_send_str(s, "kept text");
-    ASSERT_WAIT_FOR(s, "kept text", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "kept text");
     pty_resize(s, 140, 30);
     PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "kept text")) &&
                  (pty_screen_contains(s, PTY_EDITOR_MARK)));
     ASSERT_SCREEN_CONTAINS(s, "kept text");
     ASSERT_SCREEN_CONTAINS(s, PTY_EDITOR_MARK);
     pty_resize(s, 60, 20);
-    ASSERT_WAIT_FOR(s, "Terminal too small", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Terminal too small");
     pty_send_str(s, "hidden");          /* not edited while nothing is drawn */
     pty_keys_done(s);
     pty_resize(s, 120, 24);
-    ASSERT_WAIT_FOR(s, "kept text", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "kept text");
     ASSERT_SCREEN_NOT_CONTAINS(s, "hidden");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_close(s);
 }
@@ -745,10 +743,10 @@ static void test_send_removes_draft(void) {
     pty_send_str(s, "to be sent");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT(draft_contains("to be sent"), "send: the draft exists before sending");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message sent");
     PTY_AWAIT(s, !draft_contains("Subject:"));
     ASSERT(!draft_contains("Subject:"), "send: the draft is gone after sending");
     pty_close(s);
@@ -761,7 +759,7 @@ static void test_compose_opens_editor_with_to(void) {
     ASSERT(s != NULL, "opens editor: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -774,7 +772,7 @@ static void test_compose_opens_editor_with_to(void) {
 
     /* Editor runs and the TUI shows "Sending" */
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -790,7 +788,7 @@ static void test_compose_tab_to_cc(void) {
     ASSERT(s != NULL, "tab to cc: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Tab once — should highlight Cc */
@@ -809,7 +807,7 @@ static void test_compose_tab_full_cycle(void) {
     ASSERT(s != NULL, "tab cycle: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* 4× Tab should wrap back past Subject to To; dialog still open */
@@ -827,7 +825,7 @@ static void test_compose_shift_tab_reverse(void) {
     ASSERT(s != NULL, "shift-tab: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Move to Subject */
@@ -861,7 +859,7 @@ static void test_compose_to_field_accepts_email(void) {
     ASSERT(s != NULL, "to accepts email: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -878,7 +876,7 @@ static void test_compose_multiple_to_addresses(void) {
     ASSERT(s != NULL, "multi-to: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com;");
@@ -899,7 +897,7 @@ static void test_compose_backspace_removes_address(void) {
     ASSERT(s != NULL, "backspace removes: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com;");
@@ -921,7 +919,7 @@ static void test_compose_caret_editing(void) {
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "caret editing: reached inbox");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_TAB);               /* To -> Cc */
@@ -964,7 +962,7 @@ static void test_compose_cc_written_to_tempfile(void) {
     ASSERT(s != NULL, "cc header: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -978,7 +976,7 @@ static void test_compose_cc_written_to_tempfile(void) {
     /* After editor runs, message is sent; the Cc: header must have been
      * in the temp file and picked up by the send flow. */
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -990,7 +988,7 @@ static void test_compose_bcc_written_to_tempfile(void) {
     ASSERT(s != NULL, "bcc header: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -1002,7 +1000,7 @@ static void test_compose_bcc_written_to_tempfile(void) {
     pty_send_key(s, PTY_KEY_ENTER);
 
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -1019,11 +1017,11 @@ static void test_autocomplete_dropdown_appears(void) {
     ASSERT(s != NULL, "autocomplete appears: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "al");  /* matches alice@example.com */
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1037,11 +1035,11 @@ static void test_autocomplete_filters_realtime(void) {
     ASSERT(s != NULL, "autocomplete filters: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "jo");  /* matches john.doe and johnathan */
-    ASSERT_WAIT_FOR(s, "john", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "john");
     ASSERT_SCREEN_CONTAINS(s, "john.doe@example.com");
     ASSERT_SCREEN_CONTAINS(s, "johnathan");
 
@@ -1064,7 +1062,7 @@ static void test_autocomplete_no_match_no_dropdown(void) {
     ASSERT(s != NULL, "no dropdown: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "zzz");  /* no contact starts with zzz */
@@ -1083,7 +1081,7 @@ static void test_autocomplete_single_char_no_dropdown(void) {
     ASSERT(s != NULL, "single char: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "a");  /* single char: should not open dropdown */
@@ -1103,11 +1101,11 @@ static void test_autocomplete_down_highlights_second(void) {
     ASSERT(s != NULL, "down arrow: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "jo");
-    ASSERT_WAIT_FOR(s, "john.doe", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "john.doe");
     pty_keys_done(s);
 
     /* Dropdown open; press Down */
@@ -1127,11 +1125,11 @@ static void test_autocomplete_enter_selects(void) {
     ASSERT(s != NULL, "enter selects: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "al");
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ENTER);
@@ -1155,11 +1153,11 @@ static void test_autocomplete_tab_selects_and_advances(void) {
     ASSERT(s != NULL, "tab selects: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "al");
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
     pty_keys_done(s);
 
     /* Tab: select top entry, advance to Cc */
@@ -1181,11 +1179,11 @@ static void test_autocomplete_esc_dismisses_keeps_text(void) {
     ASSERT(s != NULL, "esc dismisses: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "al");
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
     pty_keys_done(s);
 
     /* Esc: dismiss dropdown */
@@ -1208,11 +1206,11 @@ static void test_autocomplete_case_insensitive(void) {
     ASSERT(s != NULL, "case insensitive: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "AL");  /* uppercase, but alice@example.com should match */
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1226,11 +1224,11 @@ static void test_autocomplete_display_name_match(void) {
     ASSERT(s != NULL, "name match: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "Sm");  /* matches "Bob Smith" display name */
-    ASSERT_WAIT_FOR(s, "bob.smith@acme.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "bob.smith@acme.com");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1247,7 +1245,7 @@ static void test_reply_dialog_opens(void) {
     ASSERT(s != NULL, "reply opens: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
 
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
@@ -1263,7 +1261,7 @@ static void test_reply_dialog_title(void) {
     ASSERT(s != NULL, "reply title: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     ASSERT_SCREEN_CONTAINS(s, "Reply");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1279,7 +1277,7 @@ static void test_reply_to_prefilled(void) {
 
     /* Navigate to first message, then reply */
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     PTY_AWAIT(s, pty_screen_contains(s, "@"));
 
     /* To field must contain sender's address */
@@ -1296,7 +1294,7 @@ static void test_reply_subject_prefilled(void) {
     ASSERT(s != NULL, "reply subject: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
 
     ASSERT_SCREEN_CONTAINS(s, "Re:");
 
@@ -1315,7 +1313,7 @@ static void test_reply_re_not_doubled(void) {
     ASSERT(s != NULL, "re not doubled: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     PTY_AWAIT(s, !pty_screen_contains(s, "Re: Re:"));
 
     /* Must contain exactly one "Re:" — not "Re: Re:" */
@@ -1332,15 +1330,15 @@ static void test_reply_esc_cancels(void) {
     ASSERT(s != NULL, "reply esc: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ESC);
     /* Esc asks before it throws away the prefilled text (EMAIL-175). */
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -1355,7 +1353,7 @@ static void test_reply_can_add_cc(void) {
     ASSERT(s != NULL, "reply cc: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_keys_done(s);
 
     /* Reply dialog starts at Cc (To is pre-filled with sender address).
@@ -1369,7 +1367,7 @@ static void test_reply_can_add_cc(void) {
     pty_send_key(s, PTY_KEY_ENTER);
 
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -1387,7 +1385,7 @@ static void test_reply_editor_opens_with_quoted_body(void) {
     ASSERT(s != NULL, "reply body: reached inbox");
 
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_keys_done(s);
 
     /* Reply dialog starts at Cc (To pre-filled): Cc→Bcc→Subject = 2× Tab */
@@ -1395,7 +1393,7 @@ static void test_reply_editor_opens_with_quoted_body(void) {
     pty_send_key(s, PTY_KEY_TAB);   /* Bcc → Subject */
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send_capture(s, draft_capture);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
     pty_close(s);
 
     /* Inspect captured draft file for ">" quote prefix */
@@ -1420,7 +1418,7 @@ static void test_reply_all_dialog_opens(void) {
     ASSERT(s != NULL, "reply-all opens: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
 
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Cc:");
@@ -1436,7 +1434,7 @@ static void test_reply_all_title(void) {
     ASSERT(s != NULL, "reply-all title: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     ASSERT_SCREEN_CONTAINS(s, "Reply All");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1450,7 +1448,7 @@ static void test_reply_all_own_address_excluded_from_cc(void) {
     ASSERT(s != NULL, "reply-all own excluded: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     PTY_AWAIT(s, !pty_screen_contains(s, "testuser@example.com"));
 
     /* testuser@example.com must not appear in the Cc field */
@@ -1489,7 +1487,7 @@ static void test_reply_all_collects_recipients(void) {
     ASSERT(s != NULL, "reply-all recipients: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     PTY_AWAIT(s, (pty_screen_contains(s, "dave@example.org")) &&
                  (pty_screen_contains(s, "erin@example.net")) &&
                  (pty_screen_contains(s, "frank@example.net")) &&
@@ -1518,7 +1516,7 @@ static void test_reader_shows_cc_bcc(void) {
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "reader cc/bcc: reached inbox");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Subject:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Subject:");
     ASSERT_SCREEN_CONTAINS(s, "To:      dave@example.org");
     ASSERT_SCREEN_CONTAINS(s, "Cc:      Zs\xc3\xb3""fia <zs@example.net>, erin@example.net");
     ASSERT_SCREEN_CONTAINS(s, "Bcc:     hidden@example.net");
@@ -1531,7 +1529,7 @@ static void test_reader_shows_cc_bcc(void) {
     s = tui_open_to_inbox();
     ASSERT(s != NULL, "reader no cc/bcc: reached inbox");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Subject:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Subject:");
     PTY_AWAIT(s, (!pty_screen_contains(s, "Cc:")) && (!pty_screen_contains(s, "Bcc:")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Cc:");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Bcc:");
@@ -1576,7 +1574,7 @@ static void accounts_text(char *text, size_t cap) {
 /* Fill the dialog and confirm it: the prompt comes before the editor. */
 static void smtp_prompt_reach(PtySession *s) {
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, "alice@example.com;");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_TAB);
@@ -1589,7 +1587,7 @@ static void smtp_prompt_reach(PtySession *s) {
 /* After the prompt: the editor opens, then the review, which is discarded. */
 static void smtp_prompt_finish(PtySession *s) {
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "the editor opens after the prompt");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
     pty_close(s);
@@ -1600,7 +1598,7 @@ static void test_smtp_prompt_declined(void) {
     PtySession *s = compose_without_smtp();
     ASSERT(s != NULL, "smtp prompt declined: reached inbox");
     smtp_prompt_reach(s);
-    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]");
     pty_send_str(s, "n\r");
     smtp_prompt_finish(s);                               /* composing goes on */
 }
@@ -1609,9 +1607,9 @@ static void test_smtp_prompt_wizard_abandoned(void) {
     PtySession *s = compose_without_smtp();
     ASSERT(s != NULL, "smtp prompt abandoned: reached inbox");
     smtp_prompt_reach(s);
-    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]");
     pty_send_str(s, "y\r");
-    ASSERT_WAIT_FOR(s, "SMTP (outgoing mail) configuration", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "SMTP (outgoing mail) configuration");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_D);
     pty_keys_done(s);
@@ -1625,14 +1623,14 @@ static void test_smtp_prompt_wizard_saves(void) {
     PtySession *s = compose_without_smtp();
     ASSERT(s != NULL, "smtp prompt saves: reached inbox");
     smtp_prompt_reach(s);
-    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Configure SMTP now? [Y/n]");
     pty_send_str(s, "\r");                              /* Enter = yes */
-    ASSERT_WAIT_FOR(s, "SMTP (outgoing mail) configuration", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "SMTP (outgoing mail) configuration");
     for (int i = 0; i < 6; i++) {                       /* accept every default */
         pty_keys_done(s);
         pty_send_key(s, PTY_KEY_ENTER);
     }
-    ASSERT_WAIT_FOR(s, "Message body", WAIT_MS);        /* the wizard is through */
+    ASSERT_WAIT_FOR(s, "Message body");        /* the wizard is through */
     char text[4096];
     accounts_text(text, sizeof(text));
     ASSERT(strstr(text, "SMTP_HOST=") != NULL, "the wizard's SMTP settings were saved");
@@ -1646,14 +1644,14 @@ static void test_reply_all_esc_cancels(void) {
     ASSERT(s != NULL, "reply-all esc: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
 
     pty_send_key(s, PTY_KEY_ESC);
     /* Esc asks before it throws away the prefilled text (EMAIL-175). */
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -1668,7 +1666,7 @@ static void test_reply_all_in_help_panel(void) {
     ASSERT(s != NULL, "reply-all help: reached inbox");
 
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Reply-all", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply-all");
     ASSERT_SCREEN_CONTAINS(s, "A");
 
     pty_send_str(s, "q");
@@ -1686,7 +1684,7 @@ static void test_forward_dialog_opens(void) {
     ASSERT(s != NULL, "forward opens: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
 
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
@@ -1702,7 +1700,7 @@ static void test_forward_dialog_title(void) {
     ASSERT(s != NULL, "forward title: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     ASSERT_SCREEN_CONTAINS(s, "Forward");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1716,7 +1714,7 @@ static void test_forward_to_field_empty(void) {
     ASSERT(s != NULL, "forward to empty: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
 
     /* The To field should not be pre-filled with anything */
@@ -1735,7 +1733,7 @@ static void test_forward_subject_prefilled_fwd(void) {
     ASSERT(s != NULL, "forward subject: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
 
     ASSERT_SCREEN_CONTAINS(s, "Fwd:");
 
@@ -1750,7 +1748,7 @@ static void test_forward_empty_to_error(void) {
     ASSERT(s != NULL, "forward empty to: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ENTER);
@@ -1769,7 +1767,7 @@ static void test_forward_fill_to_opens_editor(void) {
     ASSERT(s != NULL, "forward editor: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
 
     pty_send_str(s, "carol@example.org");
@@ -1779,7 +1777,7 @@ static void test_forward_fill_to_opens_editor(void) {
     pty_send_key(s, PTY_KEY_ENTER);
 
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -1796,7 +1794,7 @@ static void test_forward_body_has_original(void) {
     ASSERT(s != NULL, "forward body: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
 
     pty_send_str(s, "carol@example.org");
@@ -1805,7 +1803,7 @@ static void test_forward_body_has_original(void) {
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send_capture(s, draft_capture);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
     pty_close(s);
 
     FILE *cap = fopen(draft_capture, "r");
@@ -1829,11 +1827,11 @@ static void test_forward_autocomplete_works(void) {
     ASSERT(s != NULL, "forward autocomplete: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
 
     pty_send_str(s, "bo");  /* matches bob.smith@acme.com */
-    ASSERT_WAIT_FOR(s, "bob.smith@acme.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "bob.smith@acme.com");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1846,14 +1844,14 @@ static void test_forward_esc_cancels(void) {
     ASSERT(s != NULL, "forward esc: reached inbox");
 
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
 
     pty_send_key(s, PTY_KEY_ESC);
     /* Esc asks before it throws away the prefilled text (EMAIL-175). */
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -1868,7 +1866,7 @@ static void test_forward_in_help_panel(void) {
     ASSERT(s != NULL, "forward help: reached inbox");
 
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     ASSERT_SCREEN_CONTAINS(s, "F");
 
     pty_send_str(s, "q");
@@ -1883,10 +1881,10 @@ static PtySession *tui_open_to_folders(void) {
     write_config();
     PtySession *s = tui_run(NULL);
     if (!s) return NULL;
-    if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "testuser") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);  /* accounts screen → folder browser */
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -1898,7 +1896,7 @@ static void test_compose_from_folder_browser(void) {
     ASSERT(s != NULL, "compose from folders: opened folders");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Subject:");
 
@@ -1913,11 +1911,11 @@ static void test_compose_folder_esc_returns_to_folders(void) {
     ASSERT(s != NULL, "esc to folders: opened folders");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "INBOX", WAIT_MS);  /* folder list visible again */
+    ASSERT_WAIT_FOR(s, "INBOX");  /* folder list visible again */
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1930,7 +1928,7 @@ static void test_compose_folder_fill_opens_editor(void) {
     ASSERT(s != NULL, "folder compose editor: opened folders");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "carol@example.org");
@@ -1940,7 +1938,7 @@ static void test_compose_folder_fill_opens_editor(void) {
     pty_send_str(s, "Folder compose test");
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
 
     pty_close(s);
 }
@@ -1959,12 +1957,12 @@ static void test_contacts_from_manifest_appear(void) {
     ASSERT(s != NULL, "contacts manifest: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* alice@example.com was in the manifest — should appear */
     pty_send_str(s, "al");
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1985,7 +1983,7 @@ static void test_contacts_tsv_created_on_first_query(void) {
     ASSERT(s != NULL, "contacts created: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Trigger autocomplete scan */
@@ -2024,7 +2022,7 @@ static void test_cc_in_smtp_envelope(void) {
     ASSERT(s != NULL, "cc envelope: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -2035,7 +2033,7 @@ static void test_cc_in_smtp_envelope(void) {
     pty_send_str(s, "Cc envelope test");
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
     pty_close(s);
 
     /* The mock SMTP server logs the message; verify Cc: header present.
@@ -2055,7 +2053,7 @@ static void test_bcc_not_in_message_headers(void) {
     ASSERT(s != NULL, "bcc stripped: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -2066,7 +2064,7 @@ static void test_bcc_not_in_message_headers(void) {
     pty_send_str(s, "Bcc strip test");
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send_capture(s, draft_capture);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
     pty_close(s);
 
     /* The draft file passed to editor has Bcc: header.
@@ -2097,7 +2095,7 @@ static void test_multiple_cc_semicolon_separated(void) {
     ASSERT(s != NULL, "multi cc: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "alice@example.com");
@@ -2109,7 +2107,7 @@ static void test_multiple_cc_semicolon_separated(void) {
     pty_send_str(s, "Multi Cc test");
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send_capture(s, draft_capture);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
     pty_close(s);
 
     FILE *cap = fopen(draft_capture, "r");
@@ -2136,20 +2134,20 @@ static void test_reader_reply_all_opens_compose(void) {
     ASSERT(s != NULL, "reader reply-all: reached inbox");
 
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "From:");
     pty_keys_done(s);
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Cc:");
     ASSERT_SCREEN_CONTAINS(s, "Re:");
 
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -2165,12 +2163,12 @@ static void test_reader_reply_opens_compose(void) {
 
     /* Open first message in reader */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "From:");
     pty_keys_done(s);
 
     /* 'r' in reader → exits reader, compose reply dialog opens */
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
 
     ASSERT_SCREEN_CONTAINS(s, "To:");
     ASSERT_SCREEN_CONTAINS(s, "Re:");
@@ -2178,10 +2176,10 @@ static void test_reader_reply_opens_compose(void) {
     /* ESC → dialog closed */
     pty_send_key(s, PTY_KEY_ESC);
     /* Esc asks before it throws away the prefilled text (EMAIL-175). */
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "[Press any key");
 
@@ -2197,12 +2195,12 @@ static void test_reply_send_saves_to_sent(void) {
 
     /* Open first message in reader */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "From:");
     pty_keys_done(s);
 
     /* 'r' in reader → reply dialog */
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_keys_done(s);
 
     /* Navigate to Subject (reply starts at Cc since To is pre-filled):
@@ -2214,14 +2212,14 @@ static void test_reply_send_saves_to_sent(void) {
 
     /* Verify full send + local Sent folder flow */
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Message sent.", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "Message sent.");
+    ASSERT_WAIT_FOR(s, "Saved locally");
 
     /* Dismiss "[Press any key]" prompt → back to inbox */
-    ASSERT_WAIT_FOR(s, "[Press any key", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[Press any key");
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
 
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -2250,7 +2248,7 @@ static void test_replied_message_shows_answered_marker(void) {
 
     /* Reply: r → navigate to Subject → Enter to send */
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_keys_done(s);
     /* Reply dialog starts at Cc (To is pre-filled with sender address).
      * Cc→Bcc→Subject = 2× Tab */
@@ -2258,12 +2256,12 @@ static void test_replied_message_shows_answered_marker(void) {
     pty_send_key(s, PTY_KEY_TAB);   /* Bcc → Subject */
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "[Press any key", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "[Press any key");
     pty_send_str(s, " ");
 
     /* Return to list and check for 'a' (answered) marker */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, pty_screen_contains(s, "a"));
     ASSERT_SCREEN_CONTAINS(s, "a");  /* answered marker in status column */
 
@@ -2278,15 +2276,15 @@ static PtySession *draft_of_crafted(const char *key, const char *title, int tabs
     PtySession *s = tui_open_to_inbox();
     if (!s) return NULL;
     pty_send_str(s, key);
-    if (pty_wait_for(s, title, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, title) != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     if (key[0] == 'F') pty_send_str(s, "fwd@example.com");
     for (int i = 0; i < tabs; i++) pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, PTY_EDITOR_MARK, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, PTY_EDITOR_MARK) != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    if (pty_wait_for(s, "actions (send)", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "actions (send)") != 0) { pty_close(s); return NULL; }
     return s;
 }
 
@@ -2343,14 +2341,14 @@ static void test_resume_question_names_what_it_restores(void) {
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "resume question: reaches the inbox");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, "bob@example.org");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, "Another");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Resume it?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Resume it?");
     pty_keys_done(s);
     int r = row_of(s, "To: to@example.org");
     ASSERT(r >= 0, "resume question: To is shown");
@@ -2361,7 +2359,7 @@ static void test_resume_question_names_what_it_restores(void) {
     ASSERT(row_of(s, "Attach: /home/u/notes.txt") == r + 5, "resume question: second attachment");
     ASSERT(row_of(s, "Resume it?") == r + 7, "resume question: a blank row, then the question");
     pty_send_str(s, "n");
-    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK);
     pty_close(s);
     draft_clear();
 }
@@ -2374,7 +2372,7 @@ static void test_forwarded_message_shows_forwarded_marker(void) {
 
     /* Forward: F → fill To → Enter to send */
     pty_send_str(s, "F");
-    ASSERT_WAIT_FOR(s, "Forward", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Forward");
     pty_keys_done(s);
     pty_send_str(s, "fwd@example.com");
     pty_send_key(s, PTY_KEY_TAB);   /* To → Cc */
@@ -2382,12 +2380,12 @@ static void test_forwarded_message_shows_forwarded_marker(void) {
     pty_send_key(s, PTY_KEY_TAB);   /* Bcc → Subject */
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "[Press any key", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "[Press any key");
     pty_send_str(s, " ");
 
     /* Return to list and check for 'f' (forwarded) marker */
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     PTY_AWAIT(s, pty_screen_contains(s, "f"));
     ASSERT_SCREEN_CONTAINS(s, "f");  /* forwarded marker in status column */
 
@@ -2402,18 +2400,18 @@ static void test_reply_all_send(void) {
     ASSERT(s != NULL, "reply-all answered: reached inbox");
 
     pty_send_str(s, "A");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_TAB);   /* Cc -> Bcc */
     pty_send_key(s, PTY_KEY_TAB);   /* Bcc -> Subject */
     pty_send_key(s, PTY_KEY_ENTER);
     pcr_send(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Message sent.", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "[Press any key", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "Message sent.");
+    ASSERT_WAIT_FOR(s, "[Press any key");
     pty_send_str(s, " ");
 
-    ASSERT_WAIT_FOR(s, "message(s) in", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);

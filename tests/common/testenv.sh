@@ -49,12 +49,11 @@ testenv_create() {
     echo "testenv: creating container $TESTENV_NAME (Debian trixie)"
     testenv__lxc lxc-create -n "$TESTENV_NAME" -t download -- -d debian -r trixie -a amd64 || return 1
     testenv__lxc lxc-start -n "$TESTENV_NAME" || return 1
-    i=0
-    while [ "$i" -lt 60 ]; do
-        testenv__lxc lxc-attach -n "$TESTENV_NAME" -- getent hosts deb.debian.org >/dev/null && return 0
-        i=$((i + 1)); sleep 2
+    i=$((SECONDS + 900))   # the hang limit
+    until testenv__lxc lxc-attach -n "$TESTENV_NAME" -- getent hosts deb.debian.org >/dev/null; do
+        [ "$SECONDS" -lt "$i" ] || { testenv__die "HANG: container $TESTENV_NAME has no network"; return 1; }
+        sleep 2   # the poll interval
     done
-    testenv__die "container $TESTENV_NAME has no network"
 }
 
 testenv_exec() {

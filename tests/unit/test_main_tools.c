@@ -78,7 +78,7 @@ static int run_prog(MainFn fn, const char *name, const char *input, ...) {
     }
     int status = 0;
     int rc = -1;
-    if (pid > 0 && test_wait_child(pid, &status, 30000 * test_wait_scale()) == 0 &&
+    if (pid > 0 && test_wait_child(pid, &status) == 0 &&
         WIFEXITED(status))
         rc = WEXITSTATUS(status);
     sigaction(SIGCHLD, &old_chld, NULL);
@@ -383,10 +383,11 @@ static void test_sync_scheduled(void) {
     }
     snprintf(text, sizeof(text), "%lld", (long long)time(NULL) - 120);
     ASSERT(ui_pref_set_str("last_scheduled_sync", text) == 0, "scheduled: stamp written");
+    long long started = (long long)time(NULL);
     int rc = SYNC("--scheduled");
     ASSERT(rc == 1, "scheduled: a due beat runs the sync (the server is unreachable here)");
     RAII_STRING char *rec = ui_pref_get_str("last_scheduled_sync");
-    ASSERT(rec && atoll(rec) >= (long long)time(NULL) - 10, "scheduled: the time of the run is recorded");
+    ASSERT(rec && atoll(rec) >= started, "scheduled: the time of the run is recorded");
 
     /* a plain run is never skipped */
     snprintf(text, sizeof(text), "%lld", (long long)time(NULL));

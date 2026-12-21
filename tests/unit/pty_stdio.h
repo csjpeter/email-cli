@@ -70,7 +70,6 @@ static inline void *pty_stdio_drain(void *arg) {
 /** Starts the redirection; returns 0, or -1 when no terminal could be made. */
 static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *input) {
     memset(p, 0, sizeof(*p));
-    if (require_quiet_machine("the start of a unit on a terminal") != 0) return -1;
     p->master = posix_openpt(O_RDWR | O_NOCTTY);
     if (p->master < 0 || grantpt(p->master) != 0 || unlockpt(p->master) != 0) return -1;
     const char *name = ptsname(p->master);
@@ -88,7 +87,6 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
     dup2(p->slave, STDIN_FILENO);
     dup2(p->slave, STDOUT_FILENO);
     clearerr(stdin);
-    alarm(30);   /* a unit that waits for a key that never comes ends the run, loudly */
     p->feeder = -1;
     char log[48];
     snprintf(log, sizeof log, "unit-keys-%ld.log", (long)getpid());
@@ -102,33 +100,35 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
         if (p->feeder == 0) {
             /* Type once the unit waits for input (EMAIL-324): no guess at
              * how long it takes to get there. */
-            (void)test_wait_sleeping(getppid(), 5000);
+            (void)test_wait_sleeping(getppid());
             /* A '|' in the input ends a step: the next keys are typed once
              * the unit has handled these and waits again, by its key log
              * (EMAIL-338).  So an Esc is never taken for the start of an
              * Alt+key, without any pause. */
-            long long sent = 0;
-            for (const char *s = input; *s;) {
-                if (*s == '|') {
-                    if (test_key_log_wait(p->keys, sent, 5000 * test_wait_scale()) != 0)
-                        fprintf(stderr, "pty_stdio: no key log record before '%.20s'\n", s);
-                    s++;
+            long sent = 0;
+            for (const char *t = input; *t;) {
+                if (*t == '|') {
+                    (void)test_key_log_wait(p->keys, sent);
+                    t++;
                     continue;
                 }
-                size_t len = strcspn(s, "|");
-                if (write(p->master, s, len) != (ssize_t)len) break;
-                /* After the write (EMAIL-344): a record of a check made
-                 * before the keys were in may carry a later time than the
-                 * start of the write. */
-                sent = test_now_ns();
-                s += len;
+                size_t len = strcspn(t, "|");
+                int lock = test_key_log_lock(p->keys);
+                ssize_t w = write(p->master, t, len);
+                sent = test_key_log_unlock(lock);
+                if (w != (ssize_t)len) break;
+                t += len;
             }
-            /* A unit still waiting for a key after this is stuck: Ctrl-C frees it,
-             * and its assertions then fail instead of the run hanging.  A
-             * ceiling, not a wait: a unit that is done kills the feeder first. */
-            struct timespec stuck = { 5, 0 };
-            nanosleep(&stuck, NULL);
-            if (write(p->master, "\003", 1) < 0) { /* the unit is gone */ }
+            /* A unit that waits for a key once it has handled them all gets
+             * Ctrl-C, again for each further wait, until it ends and kills
+             * the feeder (EMAIL-371). */
+            for (;;) {
+                (void)test_key_log_wait(p->keys, sent);
+                int lock = test_key_log_lock(p->keys);
+                ssize_t w = write(p->master, "\003", 1);
+                sent = test_key_log_unlock(lock);
+                if (w != 1) break;                    /* the unit is gone */
+            }
             _exit(0);
         }
     }
@@ -145,7 +145,6 @@ static inline int pty_stdio_begin(PtyStdio *p, int rows, int cols, const char *i
 
 /** Ends the redirection; what was written to the terminal is copied to @p out. */
 static inline void pty_stdio_end(PtyStdio *p, char *out, size_t cap) {
-    alarm(0);
     fflush(stdout);
     dup2(p->saved_in, STDIN_FILENO);
     dup2(p->saved_out, STDOUT_FILENO);

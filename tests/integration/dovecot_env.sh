@@ -18,6 +18,9 @@
 #   dovecot_env_start                   # sets IMAP_PORT
 #   dovecot_env_seed DIR                # copies the messages of DIR into INBOX
 #   dovecot_env_doveadm ARGS...         # doveadm against this process only
+# shellcheck source=../common/wait.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../common/wait.sh"
+
 # Variables set: WORK_DIR, IMAP_PORT, MAIL_HOME, DOVECOT_CONF, CERTS_DIR.
 
 dovecot_env_init() {
@@ -170,17 +173,8 @@ dovecot_env_start() {
     dovecot_env_write_conf
     echo "Starting Dovecot on 127.0.0.1:$IMAP_PORT ..."
     sudo dovecot -c "$DOVECOT_CONF" || return 1
-    local i
-    for i in $(seq 1 50); do
-        if nc -z 127.0.0.1 "$IMAP_PORT"; then
-            echo "Dovecot ready."
-            return 0
-        fi
-        sleep 0.2
-    done
-    echo "ERROR: Dovecot did not start in time." >&2
-    sudo cat "$WORK_DIR/dovecot.log" >&2
-    return 1
+    wait_for nc -z 127.0.0.1 "$IMAP_PORT"
+    echo "Dovecot ready."
 }
 
 # Copy the messages of a directory into the INBOX (a Maildir at the root).
@@ -197,13 +191,12 @@ dovecot_env_doveadm() {
 }
 
 dovecot_env_stop() {
-    local pid_file="$DOVE_BASE/master.pid" pid i=0
+    local pid_file="$DOVE_BASE/master.pid" pid
     if sudo test -f "$pid_file"; then
         pid="$(sudo cat "$pid_file")"
         sudo kill "$pid"
         # alive while /proc has it: a test that prints no expected "No such process" (EMAIL-343)
-        while [ -d "/proc/$pid" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
-        if [ -d "/proc/$pid" ]; then sudo kill -9 "$pid"; fi
+        wait_for test ! -d "/proc/$pid"
     fi
 }
 

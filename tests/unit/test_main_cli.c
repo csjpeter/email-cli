@@ -81,7 +81,7 @@ static int run_cli(const char *input, ...) {
     }
     int status = 0;
     int rc = -1;
-    if (pid > 0 && test_wait_child(pid, &status, 30000 * test_wait_scale()) == 0 &&
+    if (pid > 0 && test_wait_child(pid, &status) == 0 &&
         WIFEXITED(status))
         rc = WEXITSTATUS(status);
     sigaction(SIGCHLD, &old_chld, NULL);

@@ -76,14 +76,14 @@ pid_t test_spawn_mock(const char *bin, const char *prefix, int want_port,
 /**
  * @brief The check that a test left nothing running (EMAIL-339).
  *
- * Waits up to @p ms for every child of this process to end; one that still
- * runs is named on stderr, killed and counted.  It runs by itself when a test
+ * Waits for every child of this process to end; one that still runs at the
+ * hang limit is named on stderr, killed and counted.  It runs by itself when a test
  * program exits (a leftover makes the program fail), and every child the test
  * program forks is also killed when the program dies (a crashed or killed run).
  *
  * @return the number of processes that were left.
  */
-int test_children_left(int ms);
+int test_children_left(void);
 
 /** @brief Make the calling process, a forked one, a test program of its own: both guards. */
 void test_guard_children(void);
@@ -95,53 +95,65 @@ const char *test_mock_log(pid_t pid);
 int test_log_count(const char *path, const char *needle);
 
 /**
- * @brief Waits up to @p ms for @p want lines of @p path to contain @p needle.
- * @return 0 when they do, -1 on timeout.
- */
-int test_log_wait(const char *path, const char *needle, int want, int ms);
-
-/**
  * @brief The poll interval of every wait of the C tests, in milliseconds.
- *
- * A wait checks its condition this often and ends the moment it holds; its
- * limit is only a generous ceiling (policies/testing-model.md, "Wait for a
- * condition, not for a clock"; EMAIL-324).
  */
 #define TEST_POLL_MS 10
 
 /**
- * @brief Waits until @p cond(@p arg) returns non-zero, at most @p ms.
+ * @brief The one hang limit of a test (policies/test-strategies-model.md,
+ *        pattern 3): no wait has a limit of its own.
+ *
+ * Every wait below ends when its event comes.  When the hang limit of the
+ * running test is reached first, the wait names what it waited for and ends
+ * the program; a passing test never reaches it.
+ */
+extern int g_test_alarm_s;
+
+/** @brief Starts the hang limit of a test (g_test_alarm_s seconds from now). */
+void test_hang_begin(void);
+
+/** @brief Milliseconds left until the hang limit (at least 1). */
+int test_hang_left_ms(void);
+
+/** @brief Whether the hang limit is reached. */
+int test_hang_over(void);
+
+/** @brief The hang: names the event waited for and ends the program. */
+void test_hang(const char *file, int line, const char *what) __attribute__((noreturn));
+
+/** @brief Waits for @p want lines of @p path to contain @p needle; returns 0. */
+int test_log_wait_(const char *path, const char *needle, int want, const char *file, int line);
+#define test_log_wait(path, needle, want) test_log_wait_((path), (needle), (want), __FILE__, __LINE__)
+
+/**
+ * @brief Waits until @p cond(@p arg) returns non-zero.
  *
  * The one poll loop of the C tests: the condition is checked at once and then
  * every TEST_POLL_MS milliseconds.
- * @return 0 when the condition holds, -1 when @p ms passed without it.
+ * @return 0.
  */
-int test_wait_until(int (*cond)(void *arg), void *arg, int ms);
+int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what, const char *file, int line);
+#define test_wait_until(cond, arg) test_wait_until_((cond), (arg), #cond "(" #arg ")", __FILE__, __LINE__)
 
 /**
- * @brief Waits for the child @p pid to exit, at most @p ms, and reaps it.
+ * @brief Waits for the child @p pid to exit and reaps it.
  *
- * A child still alive at the limit is killed (SIGKILL) and reaped, so a test
- * that failed before it talked to its mock does not hang the suite.
- * A child that a SIGCHLD handler of the code under test reaped already
- * (waitpid() says ECHILD) counts as exited; @p status is then left as it was.
+ * A child still alive at the hang limit is killed and named.  A child that a
+ * SIGCHLD handler of the code under test reaped already (waitpid() says
+ * ECHILD) counts as exited; @p status is then left as it was.
  * @param status receives the wait status (may be NULL).
- * @return 0 when the child exited by itself, 1 when it had to be killed,
- *         -1 when @p pid <= 0.
+ * @return 0 when the child exited, -1 when @p pid <= 0.
  */
-int test_wait_child(pid_t pid, int *status, int ms);
+int test_wait_child_(pid_t pid, int *status, const char *file, int line);
+#define test_wait_child(pid, status) test_wait_child_((pid), (status), __FILE__, __LINE__)
 
-/**
- * @brief Waits until something accepts a TCP connection on 127.0.0.1:@p port.
- * @return 0 when a connect succeeds, -1 when @p ms passed without it.
- */
-int test_wait_port(int port, int ms);
+/** @brief Waits until something accepts a TCP connection on 127.0.0.1:@p port; returns 0. */
+int test_wait_port_(int port, const char *file, int line);
+#define test_wait_port(port) test_wait_port_((port), __FILE__, __LINE__)
 
-/**
- * @brief Waits until the file @p path exists, at most @p ms.
- * @return 0 when it exists, -1 on timeout.
- */
-int test_wait_file(const char *path, int ms);
+/** @brief Waits until the file @p path exists; returns 0. */
+int test_wait_file_(const char *path, const char *file, int line);
+#define test_wait_file(path) test_wait_file_((path), __FILE__, __LINE__)
 
 /**
  * @brief Waits until the main thread of @p pid sleeps (state S in /proc).
@@ -149,25 +161,37 @@ int test_wait_file(const char *path, int ms);
  * A child that must act only once its parent waits for input (types keys,
  * sends SIGWINCH) uses it instead of guessing how long the parent takes to
  * get there: a process blocked in read() or poll() sleeps.
- * @return 0 when it sleeps, -1 on timeout or when /proc cannot be read.
+ * @return 0 when it sleeps, -1 when there is no such process to read.
  */
-int test_wait_sleeping(pid_t pid, int ms);
-
-/** @brief CLOCK_MONOTONIC in nanoseconds, the clock of the key log. */
-long long test_now_ns(void);
+int test_wait_sleeping_(pid_t pid, const char *file, int line);
+#define test_wait_sleeping(pid) test_wait_sleeping_((pid), __FILE__, __LINE__)
 
 /**
- * @brief The time of the last "idle SEQ NS" record of the key log @p path
- *        (terminal_idle_mark()), 0 when there is none.
+ * @brief Takes the lock of the key log @p path (terminal_idle_mark()): while it
+ *        is held the program records no "idle".  Give the program its input,
+ *        then test_key_log_unlock().  @return the descriptor, or -1.
  */
-long long test_key_log_last(const char *path);
+int test_key_log_lock(const char *path);
+
+/** @brief Releases the lock; returns the size of the log as it was under it. */
+long test_key_log_unlock(int fd);
+
+/** @brief The size of the key log @p path, 0 when there is none. */
+long test_key_log_size(const char *path);
 
 /**
- * @brief Waits at most @p ms for a record of the key log @p path later than
- *        @p after_ns: the program has handled what it was given before then.
- * @return 0 when it came, -1 on timeout.
+ * @brief Waits for the key log @p path to grow beyond @p size: the program has
+ *        handled what it was given under the lock that returned @p size.
  */
-int test_key_log_wait(const char *path, long long after_ns, int ms);
+int test_key_log_wait_(const char *path, long size, const char *file, int line);
+#define test_key_log_wait(path, size) test_key_log_wait_((path), (size), __FILE__, __LINE__)
+
+/**
+ * @brief Ends a forked mock whose client is done: once it waits for a further
+ *        connection (or has exited), it is terminated and reaped.
+ */
+void test_stop_mock_(pid_t pid, const char *file, int line);
+#define test_stop_mock(pid) test_stop_mock_((pid), __FILE__, __LINE__)
 
 /** @brief A loopback port nobody listens on at this moment. */
 int test_unused_port(void);
@@ -175,12 +199,10 @@ int test_unused_port(void);
 /** @brief How deep in RUN_TEST calls the process is (run_test.h). */
 extern int g_test_depth;
 
-/** @brief The ceiling of one test of RUN_TEST in seconds, before the wait scale. */
-extern int g_test_alarm_s;
-
 /**
- * @brief Arms the ceiling of a test: after @p seconds the process is ended by
- *        SIGRTMIN.
+ * @brief Arms the hang limit of a test: after @p seconds a wait names what it
+ *        waited for; a test that hangs outside a wait is ended by SIGRTMIN a
+ *        tenth later.
  *
  * A POSIX timer of its own, not alarm(): a test that uses alarm() for itself
  * cannot replace or cancel the ceiling.  A forked child does not inherit it.
@@ -195,30 +217,6 @@ int test_sub_selected(const char *name);
 
 /** @brief How many inner tests $TEST_SUBFILTER has selected so far. */
 extern int g_sub_selected;
-
-/** @brief The factor of EMAIL_TEST_WAIT_SCALE, 1 when unset or not positive. */
-int test_wait_scale(void);
-
-/** @brief The longest a timing section is held back for a busy machine. */
-#define QUIET_WAIT_MS 300000
-
-/**
- * @brief Waits until the machine is quiet (1-minute load at most 2 per core;
- *        read from $EMAIL_TEST_LOADAVG, else /proc/loadavg), at most
- *        @p max_ms, and logs two lines on stderr: the load and the level
- *        wanted before, how long it waited (or "machine overloaded") after.
- * @return 0 when the machine is quiet, -1 when it stayed busy.
- */
-int wait_for_quiet_machine(const char *why, int max_ms);
-
-/**
- * @brief The call at the start of every timing section (a PTY or server start,
- *        a measured time): silent on a quiet machine, else
- *        wait_for_quiet_machine() for QUIET_WAIT_MS.
- * @return 0 to go on; -1 when the machine stayed overloaded: the section is not
- *         started and the test fails.
- */
-int require_quiet_machine(const char *why);
 
 /**
  * @brief Whether the test named @p name is selected by $TEST_FILTER.

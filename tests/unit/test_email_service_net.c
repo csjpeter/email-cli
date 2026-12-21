@@ -245,7 +245,7 @@ static void net_run(int lfd, SSL_CTX *ctx, int mode) {
         pid_t pid = fork();
         if (pid == 0) {
             close(lfd);
-            struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+            struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
             setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             SSL *ssl = SSL_new(ctx);
             SSL_set_fd(ssl, cfd);
@@ -418,7 +418,7 @@ static void net_gmail_run(int lfd, int mode) {
         pid_t pid = fork();
         if (pid == 0) {
             close(lfd);
-            struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+            struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
             setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             net_gmail_serve(cfd, mode);
             close(cfd);
@@ -908,7 +908,6 @@ static void test_es_net_bulk(void) {
 
 /* ── small statics and the reader's one-shot paths ─────────────────────── */
 
-static long long fk_advance_ms(void *ctx) { return *(long long *)ctx += 20; }
 static int fk_key_waits(void) { return 1; }
 
 static void test_es_net_small_status(void) {
@@ -948,13 +947,9 @@ static void test_es_net_small_body_search(void) {
     ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "needle", &pos, fe, &fc, 1000, NULL) == 1 && fc == 1,
            "body search: the one message with the word is found");
     pos = 0; fc = 0;
-    /* a fake clock on which every message takes 20 ms */
-    long long fake_ms = 0;
-    const ClockSource step_clock = { fk_advance_ms, fk_advance_ms, &fake_ms };
-    clock_set_source(&step_clock);
-    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 30, NULL) == 0 && pos == 2,
+    /* a budget of 0 is spent at once: at least one message is examined */
+    ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 0, NULL) == 0 && pos == 1,
            "body search: a spent budget stops the slice");
-    clock_set_source(NULL);
     pos = 0; fc = 0;
     ASSERT(list_filter_body_step(me, 3, &sc, "INBOX", "plain", &pos, fe, &fc, 1000, fk_key_waits) == 0
            && pos == 1, "body search: a waiting key ends the slice");
@@ -1093,7 +1088,6 @@ static void rs_write_rules(const char *account, const char *when, const char *ad
     mail_rules_save(account, &rules);
 }
 
-static long long fk_fixed_ms(void *ctx) { return *(long long *)ctx; }
 
 /* An account with three cached messages and one rule over them. */
 static void rs_account(const char *acc, int gm) {
@@ -1149,26 +1143,20 @@ static void rs_check_age(const char *acc) {
     int total = 0, count = 0;
     RulePreviewMsg first[4];
     RuleStat stats[1];
-    /* a fixed now: the three messages are 10, 9 and 8 days old */
-    struct tm at = { .tm_year = 126, .tm_mon = 0, .tm_mday = 11,
-                     .tm_hour = 12, .tm_isdst = -1 };
-    long long at_ms = (long long)mktime(&at) * 1000;
-    const ClockSource fixed = { fk_fixed_ms, fk_fixed_ms, &at_ms };
+    /* two messages of long ago and one of far ahead: no clock decides */
     for (int k = 0; k < 3; k++) {          /* the age comes from the message */
         char raw[160];
-        snprintf(raw, sizeof(raw), "Date: %d Jan 2026 10:00:00 +0000\r\n"
-                 "From: sender%d@example.org\r\n\r\nbody\r\n", k + 1, k);
+        snprintf(raw, sizeof(raw), "Date: %d Jan %d 10:00:00 +0000\r\n"
+                 "From: sender%d@example.org\r\n\r\nbody\r\n", k + 1, k < 2 ? 2000 : 2100, k);
         local_msg_save("", g_gids[k], raw, strlen(raw));
     }
-    clock_set_source(&fixed);
     ASSERT(email_service_rules_preview(acc, "age-gt:8", &total, &count, first, 4) == 0
-           && total == 3 && count == 2, "rules_preview: age at a fixed now");
+           && total == 3 && count == 2, "rules_preview: the old messages match an age condition");
     rs_write_rules(acc, "age-gt:9", "Old", NULL);
     MailRules *aged = mail_rules_load(acc);
     ASSERT(aged && email_service_rules_stats(acc, aged, stats) == 0
-           && stats[0].matches == 1, "rules_stats: age at a fixed now");
+           && stats[0].matches == 2, "rules_stats: the old messages match an age condition");
     mail_rules_free(aged);
-    clock_set_source(NULL);
     rs_write_rules(acc, "from:*example.org", "Matched", "INBOX");
 }
 

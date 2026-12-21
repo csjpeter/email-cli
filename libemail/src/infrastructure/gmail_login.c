@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 /**
  * @file gmail_login.c
@@ -37,6 +38,9 @@ void gmail_login_open_browser(const char *url)
             dup2(nul, 1);
             dup2(nul, 2);
         }
+        sigset_t none;                 /* the launcher inherits no blocked signal */
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
         char *argv[] = { "xdg-open", (char *)url, NULL };
         execvp("xdg-open", argv);
         _exit(127);

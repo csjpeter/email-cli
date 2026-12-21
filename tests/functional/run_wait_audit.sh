@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Peter Csaszar (Császár Péter)
 # Created: 2026-12-02
-# Static check: no new sleep or settle time in the test code (EMAIL-326).
+# Static check: no new sleep or settle time in the test code (EMAIL-326), no
+# wait with a number at the call, no load scaling and no wait for a quiet
+# machine (EMAIL-371).
 
 # tests/wait-allow.txt holds, per file and function, the number of duration
 # waits left outside the wait helpers, each line with its reason
@@ -84,6 +86,19 @@ printf '# head\ntests/a.c f 2 a reason\ntests/a.c g 1\ntests/b.sh h 1 left for t
     && ok "a line without a real reason is found" || bad "reason check: $(unexplained "$WORK/list")"
 rm -f -- "$WORK/tests/a.c" "$WORK/tests/b.sh" "$WORK/tests/c.c" "$WORK/tests/d.c" "$WORK/tests/k.h" "$WORK/list"
 rmdir "$WORK/tests" "$WORK"
+
+# A wait has no number at the call, no limit is scaled and none waits for the
+# load to fall (policies/test-strategies-model.md, pattern 3).
+timed_waits() {  # timed_waits DIR
+    grep -rnE 'wait_for +"?[0-9]|WAIT_MS|WAIT_SCALE|wait_scale|quiet_machine|loadavg|getloadavg|pty_settle|pty_wait_for\([^()]*, *[0-9]+\)' \
+        "$1" --include='*.c' --include='*.h' --include='*.inc' --include='*.sh' \
+        --exclude=run_wait_audit.sh
+}
+printf 'wait_for 5 true\n' > build/wait-audit-bad-$$.sh
+[ -n "$(timed_waits build/wait-audit-bad-$$.sh)" ] && ok "a timed wait is found" || bad "a timed wait is not found"
+rm -f -- "build/wait-audit-bad-$$.sh"
+found=$(timed_waits tests)
+[ -z "$found" ] && ok "no timed, scaled or quiet-machine wait" || bad "timed waits: $found"
 
 if diff <(allowed tests/wait-allow.txt) <(count_waits .); then
     ok "no duration wait beyond tests/wait-allow.txt"

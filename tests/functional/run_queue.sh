@@ -25,25 +25,37 @@ source <(sed -n '/^count_assertions() {/,/^}/p' "$ROOT/manage.sh")
 source <(sed -n '/^# suite_verdict RC LOG/,/^# The suites of the verbs, defined once/p' "$ROOT/manage.sh")
 QUEUE_WEIGHTS="$WORK/weights"
 
-# an item: prints five lines slowly, then a Tests Run summary
+# shellcheck source=../common/wait.sh
+. "$ROOT/tests/common/wait.sh"
+export -f wait_for
+export WAIT_POLL_S WAIT_HANG_S
+
+# an item: prints five lines, then a Tests Run summary.  With BARRIER=N it
+# waits after its first line until N items have started: only items that run at
+# once can pass, and their outputs are written at the same time.
 cat > "$WORK/item.sh" <<'EOS'
 #!/bin/bash
 tag="$1"; res="${2:-0}"
-for i in 1 2 3 4 5; do echo "$tag line $i"; sleep 0.1; done   # stand: the item's work (EMAIL-324)
+echo "$tag line 1"
+if [ -n "${BARRIER:-}" ]; then
+    : > "$BARRIER_DIR/started-$tag"
+    all_started() { [ "$(ls "$BARRIER_DIR" | grep -c '^started-')" -ge "$BARRIER" ]; }
+    wait_for all_started
+fi
+for i in 2 3 4 5; do echo "$tag line $i"; done
 printf 'Tests Run: 5\nTests Failed: %s\n' "$res"
 [ "$res" -eq 0 ]
 EOS
 chmod +x "$WORK/item.sh"
 
-# 1. five items of 0.5 s on 5 workers finish in well under the serial 2.5 s
+# 1. five items on 5 workers run at once (each waits for all of them to start)
 export MANAGE_JOBS=5
 queue_begin
 for n in a b c d e; do queue_add "item-$n" - "$WORK" "$WORK/item.sh" "$n"; done
-t0=$(date +%s.%N)
-queue_run > "$WORK/out1" 2>&1; rc=$?
-t1=$(date +%s.%N)
+mkdir "$WORK/barrier" || exit 1
+BARRIER=5 BARRIER_DIR="$WORK/barrier" queue_run > "$WORK/out1" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && [ "${#R_SUITES[@]}" -eq 5 ] && ok "1.1 five items pass, five suites recorded" || bad "1.1 (rc=$rc, ${#R_SUITES[@]} suites)"
-awk -v a="$t0" -v b="$t1" 'BEGIN { exit !(b - a < 1.8) }' && ok "1.2 the items ran in parallel" || bad "1.2 wall time too long ($t0 .. $t1)"
+[ "$(ls "$WORK/barrier" | wc -l)" -eq 5 ] && ! grep -q HANG "$WORK/out1" && ok "1.2 the items ran in parallel" || bad "1.2 the items did not run at once"
 
 # 2. the output of an item is whole: its five lines follow each other
 whole=1
@@ -72,8 +84,11 @@ else bad "3.1 (rc=$rc bad=$R_BAD: ${R_SUITES[*]})"; fi
 cat > "$WORK/res.sh" <<'EOS'
 #!/bin/bash
 d="$1"
-mkdir "$d/in" || { echo "OVERLAP"; exit 1; }
-sleep 0.3   # stand: the item holds its resource for a while, so an overlap would show
+mkdir "$d/in" || { echo "OVERLAP"; : > "$d/overlap"; exit 1; }
+# The first holder keeps the resource until another item is blocked on its
+# lock (fd 8, /proc/locks) or has overlapped: the state the check is about.
+contended() { [ -e "$d/overlap" ] || grep -q -- "-> FLOCK .*:$(stat -L -c %i /proc/self/fd/8) " /proc/locks; }
+if mkdir "$d/first"; then wait_for contended; fi
 rmdir "$d/in"
 printf 'Tests Run: 1\nTests Failed: 0\n'
 EOS
@@ -101,7 +116,7 @@ export MANAGE_JOBS=2
 R_SUITES=(); R_BAD=0
 cat > "$WORK/hang.sh" <<'EOS'
 #!/bin/bash
-exec sleep 60   # stand: an item that never ends
+exec tail -f /dev/null   # an item that never ends
 EOS
 chmod +x "$WORK/hang.sh"
 queue_begin
@@ -112,17 +127,21 @@ QUEUE_ITEM_TIMEOUT_S=1 queue_run > "$WORK/out6" 2>&1; rc=$?
 # 7. the seconds of an item do not hold the wait for the lock of its resource
 cat > "$WORK/two.sh" <<'EOS'
 #!/bin/bash
-sleep 2   # stand: the item holds its resource
+d="$1"
+q=$(dirname "$(readlink /proc/self/fd/8)")      # the queue's own directory
+contended() { grep -q -- "-> FLOCK .*:$(stat -L -c %i /proc/self/fd/8) " /proc/locks; }
+# the first holder looks, while the other item waits for the lock, how many
+# items the queue has started to time
+if mkdir "$d/first-lock"; then wait_for contended; ls "$q"/*.start | wc -l > "$d/starts"; fi
 printf 'Tests Run: 1\nTests Failed: 0\n'
 EOS
 chmod +x "$WORK/two.sh"
 R_SUITES=(); R_BAD=0
 queue_begin
-queue_add lock-1 shared "$WORK" "$WORK/two.sh"
-queue_add lock-2 shared "$WORK" "$WORK/two.sh"
+queue_add lock-1 shared "$WORK" "$WORK/two.sh" "$WORK"
+queue_add lock-2 shared "$WORK" "$WORK/two.sh" "$WORK"
 queue_run > "$WORK/out7" 2>&1
-max=$(printf '%s\n' "${R_SUITES[@]}" | awk '$5 > m { m = $5 } END { print m + 0 }')
-[ "$max" -le 3 ] && ok "7.1 a locked item reports its own seconds" || bad "7.1 (${R_SUITES[*]})"
+[ "$(cat "$WORK/starts")" -eq 1 ] && ok "7.1 a locked item's seconds start when it runs" || bad "7.1 (${R_SUITES[*]})"
 
 # 8. the worker count is MANAGE_JOBS, else the JOBS the devboard exports
 unset MANAGE_JOBS
@@ -133,6 +152,8 @@ JOBS=2 queue_run > "$WORK/out8" 2>&1
 grep -q ' 3 items, 2 workers ' "$WORK/out8" && ok "8.1 JOBS limits the workers" || bad "8.1: $(grep items "$WORK/out8")"
 
 # Our own files, by literal name.
+( cd "$WORK" && rm -f -- barrier/started-a barrier/started-b barrier/started-c barrier/started-d barrier/started-e starts \
+    && rmdir barrier first first-lock ) || echo "cleanup failed in $WORK"
 ( cd "$WORK" && rm -f -- ./item.sh ./res.sh ./out1 ./out3 ./out4 ./out5 ./out6 ./out7 ./out8 ./hang.sh ./two.sh ./weights ./result/log/qt-*.log \
     && rmdir result/log result ) || echo "cleanup failed in $WORK"
 rmdir "$WORK"

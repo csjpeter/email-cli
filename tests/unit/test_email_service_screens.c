@@ -517,7 +517,7 @@ static void test_es_sync_start_background_real_port(void) {
     bg_sync_done = 0;
     ASSERT(sync_start_background(NULL, NULL, 0) == 1, "sync_start_background: started");
     /* The program ends (or is not found); the port reaps it and says so. */
-    ASSERT(test_wait_until(bg_sync_ended, NULL, 5000) == 0,
+    ASSERT(test_wait_until(bg_sync_ended, NULL) == 0,
            "sync_start_background: the child has exited");
     ASSERT(bg_sync_done && !bg_sync_running, "sync_start_background: the end is reported");
     bg_sync_done = 0;
@@ -534,7 +534,7 @@ static void test_es_push_background_real_port_child_that_fails(void) {
     ASSERT(push_background(NULL, &(PushRequest){ &fpbcfg, "0000000000001111", "\\Seen", 1 },
                            err, sizeof(err)) == 0, "push_background: started");
     /* The child fails to connect and exits; wait until it is reaped. */
-    ASSERT(test_wait_until(no_child_left, NULL, 10000) == 0,
+    ASSERT(test_wait_until(no_child_left, NULL) == 0,
            "push_background: the child has exited");
 }
 

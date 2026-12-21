@@ -183,7 +183,7 @@ static void test_term_pty_helper_takes_no_resize(void) {
     PtyStdio p;
     ASSERT(pty_stdio_begin(&p, 24, 80, NULL) == 0, "pty");
     int told = write(STDOUT_FILENO, "x", 1) == 1;
-    int runs = told && test_wait_until(drainer_reads, &p, 5000 * test_wait_scale()) == 0;
+    int runs = told && test_wait_until(drainer_reads, &p) == 0;
     int taking = other_threads_taking_winch();
     pty_stdio_end(&p, g_out, sizeof(g_out));
     ASSERT(runs, "the helper thread runs");
@@ -194,12 +194,12 @@ static void test_term_resize_returns_ignored(void) {
     PtyStdio p;
     ASSERT(pty_stdio_begin(&p, 24, 80, NULL) == 0, "pty");
     pid_t parent = getpid();
-    long long before = test_now_ns();
+    long before = test_key_log_size(p.keys);
     pid_t kid = fork();
     if (kid == 0) {
         /* The key log is written inside terminal_read_key() with SIGWINCH
          * held back, just before it waits: the signal cannot come early. */
-        (void)test_key_log_wait(p.keys, before, 5000 * test_wait_scale());
+        (void)test_key_log_wait(p.keys, before);
         kill(parent, SIGWINCH);
         _exit(0);
     }
@@ -222,17 +222,16 @@ static void test_term_idle_mark(void) {
     terminal_idle_mark(fd[0]);
     ASSERT(access(log, F_OK) != 0, "idle mark: nothing is written without the variable");
     setenv("EMAIL_TUI_KEY_LOG", log, 1);
-    long long before = test_now_ns();
     terminal_idle_mark(fd[0]);
-    long long first = test_key_log_last(log);
-    ASSERT(first >= before && first <= test_now_ns(), "idle mark: an idle input is recorded with its time");
+    long first = test_key_log_size(log);
+    ASSERT(test_log_count(log, "idle ") == 1, "idle mark: an idle input is recorded");
     ASSERT(write(fd[1], "k", 1) == 1, "idle mark: a key is waiting");
     terminal_idle_mark(fd[0]);
-    ASSERT(test_key_log_last(log) == first, "idle mark: no record while input waits");
+    ASSERT(test_key_log_size(log) == first, "idle mark: no record while input waits");
     char c;
     ASSERT(read(fd[0], &c, 1) == 1, "idle mark: the key is read");
     terminal_idle_mark(fd[0]);
-    ASSERT(test_key_log_last(log) > first, "idle mark: a later record once it is read");
+    ASSERT(test_key_log_size(log) > first, "idle mark: a later record once it is read");
     ASSERT(test_log_count(log, "idle ") == 2, "idle mark: two records in all");
     /* EMAIL-344: a resize held back by the mask is waiting as well. */
     sigset_t winch, orig;
@@ -245,9 +244,9 @@ static void test_term_idle_mark(void) {
     sigaction(SIGWINCH, &catch_sa, &old_sa);
     sigprocmask(SIG_BLOCK, &winch, &orig);
     raise(SIGWINCH);
-    long long held = test_key_log_last(log);
+    long held = test_key_log_size(log);
     terminal_idle_mark(fd[0]);
-    ASSERT(test_key_log_last(log) == held, "idle mark: no record while a resize is pending");
+    ASSERT(test_key_log_size(log) == held, "idle mark: no record while a resize is pending");
     ASSERT(test_log_count(log, "idle ") == 2, "idle mark: still two records with a resize pending");
     sigprocmask(SIG_SETMASK, &orig, NULL);      /* delivered here, to the empty handler */
     sigaction(SIGWINCH, &old_sa, NULL);

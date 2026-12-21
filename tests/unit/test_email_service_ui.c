@@ -30,9 +30,7 @@ static int ui_run_keys(const char *keys, size_t klen, int (*fn)(void *), void *a
     int nul = open("/dev/null", O_WRONLY);
     int so = dup(STDOUT_FILENO), se = dup(STDERR_FILENO);
     if (nul >= 0) { dup2(nul, STDOUT_FILENO); dup2(nul, STDERR_FILENO); close(nul); }
-    alarm(60);                      /* a screen that never ends fails the run, not hangs it */
     int rc = fn(arg);
-    alarm(0);
     fflush(stdout); fflush(stderr);
     dup2(so, STDOUT_FILENO); close(so);
     dup2(se, STDERR_FILENO); close(se);

@@ -20,7 +20,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +36,6 @@ int g_tests_failed = 0;
 
 #define ROWS 24
 #define COLS 80
-#define WAIT_MS (6000 * wait_scale())
 #define SETTLE_MS 400
 
 static pid_t g_mock_pid = -1;
@@ -119,16 +117,16 @@ static PtySession *tui_open(void) {
 static PtySession *at_list(void) {
     PtySession *s = tui_open();
     if (!s) return NULL;
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -163,7 +161,7 @@ static PtySession *at_recent(void) {
     PtySession *s = at_list();
     if (!s) return NULL;
     pty_send_str(s, "H");
-    if (pty_wait_for(s, "Recent changes", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Recent changes") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -199,7 +197,7 @@ static void test_hist_tui_recent(void) {
     CHECK(s, style_has(s, 2, 66, "fg yellow") || style_has(s, 2, 66, "fg bright yellow"),
           "the marker stays yellow on an unselected row");
     pty_send_key(s, PTY_KEY_ESC);
-    CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0, "Esc leaves the view");
+    CHECK(s, pty_wait_for(s, "message(s) in") == 0, "Esc leaves the view");
     pty_close(s);
 }
 
@@ -210,7 +208,7 @@ static void test_hist_tui_help_empty(void) {
     ASSERT(s != NULL, "the message list opens");
     if (!s) return;
     pty_send_str(s, "H");
-    CHECK(s, pty_wait_for(s, "Recent changes", WAIT_MS) == 0, "the empty view opens");
+    CHECK(s, pty_wait_for(s, "Recent changes") == 0, "the empty view opens");
     PTY_AWAIT(s, row_has(s, 1, "no recorded changes"));
     CHECK(s, row_has(s, 1, "no recorded changes"), "an empty history says so");
     pty_send_str(s, "?");
@@ -220,7 +218,7 @@ static void test_hist_tui_help_empty(void) {
     pty_send_key(s, PTY_KEY_ESC);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0, "Esc leaves the view");
+    CHECK(s, pty_wait_for(s, "message(s) in") == 0, "Esc leaves the view");
     pty_close(s);
 }
 
@@ -288,7 +286,7 @@ static PtySession *star_then_history(void) {
     pty_send_str(s, "*");
     pty_keys_done(s);
     pty_send_str(s, "H");
-    if (pty_wait_for(s, "Recent changes", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Recent changes") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -303,7 +301,7 @@ static void test_hist_tui_revert_and_revert_again(void) {
     PTY_AWAIT(s, find_row(s, "Revert step 1") >= 0);
     CHECK(s, find_row(s, "Revert step 1") >= 0, "Enter opens the confirmation");
     pty_send_str(s, "y");
-    pty_wait_for(s, "reverts 1", WAIT_MS);
+    pty_wait_for(s, "reverts 1");
     PTY_AWAIT(s, (row_has(s, 2, "reverts 1") && row_has(s, 2, "flag")) &&
                  (row_has(s, 3, "flag") && !row_has(s, 3, "reverts")));
     CHECK(s, row_has(s, 2, "reverts 1") && row_has(s, 2, "flag"),
@@ -315,7 +313,7 @@ static void test_hist_tui_revert_and_revert_again(void) {
     PTY_AWAIT(s, find_row(s, "Revert step 2") >= 0);
     CHECK(s, find_row(s, "Revert step 2") >= 0, "the revert can be reverted");
     pty_send_str(s, "y");
-    pty_wait_for(s, "reverts 2", WAIT_MS);
+    pty_wait_for(s, "reverts 2");
     PTY_AWAIT(s, row_has(s, 2, "reverts 2"));
     CHECK(s, row_has(s, 2, "reverts 2"), "reverting the revert is a third step");
     pty_close(s);
@@ -329,7 +327,7 @@ static void test_hist_tui_reader(void) {
     pty_send_key(s, PTY_KEY_ENTER);
     pty_keys_done(s);
     pty_send_str(s, "H");
-    CHECK(s, pty_wait_for(s, "History of mail INBOX/", WAIT_MS) == 0,
+    CHECK(s, pty_wait_for(s, "History of mail INBOX/") == 0,
           "H in the reader opens the history of this message");
     PTY_AWAIT(s, !row_has(s, 1, "Object"));
     CHECK(s, !row_has(s, 1, "Object"), "the history of one object has no object column");
@@ -360,7 +358,7 @@ static void test_hist_cli_history_page(void) {
     PtySession *s = cli_open("history", NULL, NULL);
     ASSERT(s != NULL, "email-cli history runs");
     if (!s) return;
-    CHECK(s, pty_wait_for(s, "not revertable", WAIT_MS) == 0, "the page is printed");
+    CHECK(s, pty_wait_for(s, "not revertable") == 0, "the page is printed");
     PTY_AWAIT(s, (find_row(s, "ID ") >= 0 && row_has(s, find_row(s, "ID "), "WHEN") && row_has(s, find_row(s, "ID "), "WHO") && row_has(s, find_row(s, "ID "), "WHAT")) &&
                  (find_row(s, "ID ") >= 0 && (pty_cell_attr(s, find_row(s, "ID "), 0) & PTY_ATTR_BOLD)) &&
                  (find_row(s, "delete") >= 0 && (pty_cell_attr(s, find_row(s, "delete"), 0) & PTY_ATTR_DIM)) &&
@@ -390,23 +388,23 @@ static void test_hist_cli_revert_page(void) {
     PtySession *s = cli_open("revert", "1", NULL);
     ASSERT(s != NULL, "email-cli revert 1 runs");
     if (!s) return;
-    CHECK(s, pty_wait_for(s, "Continue? [y/N]", WAIT_MS) == 0, "it asks first");
+    CHECK(s, pty_wait_for(s, "Continue? [y/N]") == 0, "it asks first");
     CHECK(s, find_row(s, "Revert step 1") >= 0, "it names the step");
     pty_send_key(s, PTY_KEY_ENTER);   /* the default: No */
-    CHECK(s, pty_wait_for(s, "Not done.", WAIT_MS) == 0, "Enter answers No");
+    CHECK(s, pty_wait_for(s, "Not done.") == 0, "Enter answers No");
     pty_close(s);
     s = cli_open("revert", "1", NULL);
     ASSERT(s != NULL, "email-cli revert 1 runs again");
     if (!s) return;
-    CHECK(s, pty_wait_for(s, "Continue? [y/N]", WAIT_MS) == 0, "it asks again");
+    CHECK(s, pty_wait_for(s, "Continue? [y/N]") == 0, "it asks again");
     pty_send_str(s, "y");
     pty_send_key(s, PTY_KEY_ENTER);
-    CHECK(s, pty_wait_for(s, "Step 1 reverted.", WAIT_MS) == 0, "y reverts the step");
+    CHECK(s, pty_wait_for(s, "Step 1 reverted.") == 0, "y reverts the step");
     pty_close(s);
     s = cli_open("history", NULL, NULL);
     ASSERT(s != NULL, "history after the revert");
     if (!s) return;
-    CHECK(s, pty_wait_for(s, "revert of 1", WAIT_MS) == 0, "the revert is a step of its own");
+    CHECK(s, pty_wait_for(s, "revert of 1") == 0, "the revert is a step of its own");
     PTY_AWAIT(s, find_row(s, "reverted by 2") >= 0);
     CHECK(s, find_row(s, "reverted by 2") >= 0, "the first step says it was reverted");
     pty_close(s);
@@ -427,10 +425,10 @@ static void test_hist_cli_irreversible_confirms(void) {
     pty_setenv(s, "XDG_DATA_HOME", NULL);
     pty_setenv(s, "XDG_CACHE_HOME", NULL);
     ASSERT(pty_run(s, args) == 0, "email-cli trash runs");
-    CHECK(s, pty_wait_for(s, "not revertable. Continue? [y/N]", WAIT_MS) == 0,
+    CHECK(s, pty_wait_for(s, "not revertable. Continue? [y/N]") == 0,
           "a permanent delete confirms and says it is not revertable");
     pty_send_key(s, PTY_KEY_ENTER);
-    CHECK(s, pty_wait_for(s, "Not done.", WAIT_MS) == 0, "the default is No");
+    CHECK(s, pty_wait_for(s, "Not done.") == 0, "the default is No");
     pty_close(s);
 }
 

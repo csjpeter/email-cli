@@ -769,9 +769,8 @@ run_pty_suites() {  # run_pty_suites [SUITES] : all PTY suites, or those labelle
     # build/ with the pid in its name, so suites share nothing: they run as
     # items of the work queue (no resource mark), from the build directory so
     # that the mocks find tests/certs/test.crt.
-    # The waits of the suites end when the awaited screen appears.  Their
-    # limits are not widened for the load: JOBS says how many suites run at
-    # once (EMAIL_TEST_WAIT_SCALE is for the instrumented runs, memcheck).
+    # The waits of the suites end when the awaited screen appears; they have no
+    # limit of their own, only the hang limit of a test.
     queue_begin
     queue_pty_one() {  # queue_pty_one <label> <binary> [args…]
         local label="$1"; shift
@@ -1192,9 +1191,6 @@ case "$1" in
             cp tests/sanitize/valgrind-program.sh "$VG_BIN/$b" || exit 1
         done
         export EMAIL_TEST_BIN_DIR="$VG_BIN"
-        # memcheck is ten to fifty times slower: the PTY tests stretch every wait
-        # for a screen (tests/pty/wait_scale.h) by this factor.
-        export EMAIL_TEST_WAIT_SCALE=6
         # The unit tests run under Valgrind as one process, as in `valgrind`.
         vg_rc=0
         echo "--- valgrind: unit tests ---"

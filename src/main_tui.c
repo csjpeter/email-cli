@@ -1914,21 +1914,29 @@ static const char *tui_reauth_gmail(Config *cfg) {
     }
     printf("%c\n", mode == GMAIL_LOGIN_BROWSER ? 'b'
                     : mode == GMAIL_LOGIN_LOOPBACK ? 'l' : 'p');
-    if (mode != GMAIL_LOGIN_PASTE)
-        printf("\n  Waiting for Google: the screen stays here until the browser has\n"
-               "  returned the authorization, or Ctrl-C cancels (5 minutes at most).\n");
-    fflush(stdout);
-
     /* Ctrl-C ends the wait, not the program: a handler without SA_RESTART
-     * makes the blocking accept() return, which the library reports as a
-     * failure. */
+     * makes the wait of the library return, which it reports as a failure.
+     * The signal is blocked from before the screen offers Ctrl-C until the
+     * library waits, so none is lost in between (EMAIL-371). */
     struct sigaction sa, old;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = reauth_on_sigint;
     sigemptyset(&sa.sa_mask);
     g_reauth_cancelled = 0;
+    sigset_t sigint, before;
+    sigemptyset(&sigint);
+    sigaddset(&sigint, SIGINT);
     sigaction(SIGINT, &sa, &old);
+    if (mode != GMAIL_LOGIN_PASTE)
+        sigprocmask(SIG_BLOCK, &sigint, &before);
+    if (mode != GMAIL_LOGIN_PASTE)
+        printf("\n  Waiting for Google: the screen stays here until the browser has\n"
+               "  returned the authorization, or Ctrl-C cancels (5 minutes at most).\n");
+    fflush(stdout);
+
     int rc = gmail_login(cfg, mode, stdin);
+    if (mode != GMAIL_LOGIN_PASTE)
+        sigprocmask(SIG_SETMASK, &before, NULL);
     sigaction(SIGINT, &old, NULL);
 
     if (rc != 0) {

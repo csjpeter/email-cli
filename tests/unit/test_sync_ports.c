@@ -74,17 +74,14 @@ static void test_cron_texts(void) {
 
 /* ── the clock ────────────────────────────────────────────────────────── */
 
-static long long fake_wall(void *ctx) { (void)ctx; return 1234567890123LL; }
-static long long fake_mono(void *ctx) { (void)ctx; return 5000; }
-
-static void test_clock_source(void) {
-    const ClockSource fake = { fake_wall, fake_mono, NULL };
-    clock_set_source(&fake);
-    ASSERT(clock_now() == 1234567890 && clock_now_ms() == 1234567890123LL
-           && clock_mono_ms() == 5000, "clock: a fake source is read");
-    clock_set_source(NULL);
+static void test_clock_check(void) {
+    long long now = clock_mono_ms();
+    long long day = 24LL * 3600 * 1000;
+    ASSERT(clock_check(now - 3 * day, day) == CLOCK_AFTER, "clock: a limit days ago is past");
+    ASSERT(clock_check(now + 3 * day, day) == CLOCK_BEFORE, "clock: a limit days ahead is not met");
+    ASSERT(clock_check(now, 0) != CLOCK_BEFORE, "clock: a limit of 0 is met at once");
     ASSERT(clock_now() > 1700000000 && clock_now_ms() / 1000 >= clock_now() - 1,
-           "clock: the system clock is back");
+           "clock: the time of day is the system's");
 }
 
 /* ── the process port ─────────────────────────────────────────────────── */
@@ -183,7 +180,7 @@ static void test_port_run_limits(void) {
 void test_sync_ports(void) {
     RUN_TEST(test_lock_verdict);
     RUN_TEST(test_cron_texts);
-    RUN_TEST(test_clock_source);
+    RUN_TEST(test_clock_check);
     RUN_TEST(test_port_run);
     RUN_TEST(test_port_run_limits);
     /* the queues and pushes of the sync (EMAIL-343) */

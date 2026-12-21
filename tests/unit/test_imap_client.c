@@ -28,7 +28,7 @@ extern void __gcov_dump(void);
 /* Poll with WNOHANG for up to 10 s, then SIGKILL — prevents Valgrind hang. */
 static void wait_child(pid_t pid) {
     /* Reap the mock; killed after 10 s (Valgrind is slow) so the suite cannot hang. */
-    (void)test_wait_child(pid, NULL, 10000);
+    (void)test_wait_child(pid, NULL);
 }
 
 /*
@@ -43,7 +43,7 @@ static int make_listener(int *port_out) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     /* 3-second accept() timeout so server children exit cleanly if the test
      * returns early (ASSERT failure) before making a connection. */
-    struct timeval acc_tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval acc_tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &acc_tv, sizeof(acc_tv));
     struct sockaddr_in addr = {0};
     addr.sin_family      = AF_INET;
@@ -109,7 +109,7 @@ static void run_mock_server(int listen_fd,
     }
 
     /* timeout so the child never hangs in CI */
-    struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);
@@ -386,7 +386,7 @@ static void run_mock_server_full(int listen_fd, SSL_CTX *ctx) {
         _exit(1);
     }
 
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);
@@ -660,7 +660,7 @@ static void run_mock_server_ext(int listen_fd, SSL_CTX *ctx) {
     close(listen_fd);
     if (cfd < 0) { SSL_CTX_free(ctx); GCOV_FLUSH(); _exit(1); }
 
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);
@@ -941,7 +941,7 @@ static void run_plain_imap_server(int listen_fd) {
     close(listen_fd);
     if (cfd < 0) { GCOV_FLUSH(); _exit(1); }
 
-    struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     /* Plain greeting */
@@ -1041,7 +1041,7 @@ static void run_mock_server_empty_sep(int listen_fd, SSL_CTX *ctx) {
     close(listen_fd);
     if (cfd < 0) { SSL_CTX_free(ctx); GCOV_FLUSH(); _exit(1); }
 
-    struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);
@@ -1134,7 +1134,7 @@ static void run_mock_server_vanished_noearlier(int listen_fd, SSL_CTX *ctx) {
     close(listen_fd);
     if (cfd < 0) { SSL_CTX_free(ctx); GCOV_FLUSH(); _exit(1); }
 
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);
@@ -1254,7 +1254,7 @@ static void run_em_server(int listen_fd, EmMode mode) {
     int cfd = accept(listen_fd, NULL, NULL);
     close(listen_fd);
     if (cfd < 0) { GCOV_FLUSH(); _exit(1); }
-    struct timeval tv = {.tv_sec = 4, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ssize_t w;
     if (mode == EM_GREET_BYE) {

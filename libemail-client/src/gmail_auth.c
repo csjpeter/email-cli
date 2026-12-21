@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -241,8 +243,18 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
             ui_error(ui, "Did not receive the authorization code (timed out)");
             return NULL;
         }
-        struct timeval tv = { left, 0 };
-        setsockopt(listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        /* A caller that blocks SIGINT gets it only here, atomically with the
+         * wait: a Ctrl-C pressed before the wait began is not lost
+         * (EMAIL-371). */
+        sigset_t wait_mask;
+        sigprocmask(SIG_SETMASK, NULL, &wait_mask);
+        sigdelset(&wait_mask, SIGINT);
+        struct timespec ts = { left, 0 };
+        struct pollfd pf = { .fd = listen_fd, .events = POLLIN };
+        if (ppoll(&pf, 1, &ts, &wait_mask) <= 0) {
+            ui_error(ui, "Did not receive the authorization code (timed out)");
+            return NULL;
+        }
         struct sockaddr_in cli = {0};
         socklen_t cli_len = sizeof(cli);
         int conn = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);

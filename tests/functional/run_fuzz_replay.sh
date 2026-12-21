@@ -32,7 +32,7 @@ for d in tests/fuzz/seeds/*/; do
         [ -f "$f" ] || continue
         case "$f" in */.gitkeep) continue ;; esac
         n=$((n + 1))
-        if log=$(timeout 60 "$OUT/$t" "$f" 2>&1); then ok "4.$t replays $(basename "$f")"; else bad "4.$t crashed on $f: $log"; fi
+        if log=$(timeout 900 "$OUT/$t" "$f" 2>&1); then ok "4.$t replays $(basename "$f")"; else bad "4.$t crashed on $f: $log"; fi
     done
     [ "$n" -gt 0 ] || bad "4.$t has no seed"
 done

@@ -584,7 +584,7 @@ int test_key_log_wait_(const char *path, long size, const char *file, int line)
 }
 
 int g_test_depth;
-int g_test_alarm_s = 900;
+int g_test_alarm_s = 300;
 int g_sub_selected;
 
 static timer_t g_ceiling;

@@ -12,7 +12,7 @@
 # the same in tests/common/test_scratch.c (test_wait_until).
 
 WAIT_POLL_S=0.05
-: "${WAIT_HANG_S:=900}"
+: "${WAIT_HANG_S:=300}"
 
 # wait_for CMD [ARG...]: run CMD until it succeeds.  CMD's own output is not
 # hidden.

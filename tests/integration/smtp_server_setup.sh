@@ -35,7 +35,7 @@ useradd -m -s /bin/sh sender
 
 systemctl restart postfix
 # The one hang limit of the suite (tests/common/wait.sh), inside the container.
-left=900
+left=300
 until bash -c 'exec 3<>/dev/tcp/127.0.0.1/465'; do
     left=$((left - 1))
     [ "$left" -gt 0 ] || { echo "HANG: waited for postfix to listen on 465" >&2; exit 1; }

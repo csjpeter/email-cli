@@ -8,8 +8,7 @@
 # Tests account isolation, CLI correctness, and multi-account scenarios.
 
 set -e
-# No call of the suite may wait for the input of whoever runs it (EMAIL-371).
-exec </dev/null
+exec </dev/null   # no call of the suite waits for the runner's input (EMAIL-371)
 
 usage() {
     cat <<'USAGE'
@@ -6132,12 +6131,10 @@ for i in $(seq 1 15); do
         | openssl s_client -quiet -connect 127.0.0.1:$P94 >"$LOG94.client$i" 2>&1 &
     CLIENTS94="$CLIENTS94 $!"
 done
-# Each client is cut off once the answer to its requests has begun to arrive.
 i=0
 for c in $CLIENTS94; do
     i=$((i + 1))
     wait_for grep -q 'FETCH' "$LOG94.client$i"
-    # One that the mock's close has already ended is not signalled.
     if kill -0 "$c"; then kill "$c"; fi
     wait "$c" && W94=0 || W94=$?
 done
@@ -6145,7 +6142,6 @@ done
 # the later positive signal that it went on serving after the cut-off clients.
 kill -0 "$PID94" && ALIVE94=yes || ALIVE94=no
 check "94.2 the mock is still running" "^yes$" "$ALIVE94"
-# The mock closes after LOGOUT, which ends s_client; the greeting is what counts.
 GREET94=$( (printf 'a1 LOGOUT\r\n' | "$IDLE" openssl s_client -quiet -connect 127.0.0.1:$P94) 2>&1 ) \
     && G94=0 || G94=$?
 check "94.3 and still answers a new client" "OK" "$GREET94"

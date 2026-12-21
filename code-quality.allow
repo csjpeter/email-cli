@@ -188,7 +188,7 @@ branches	tests/pty/test_pty_rules_keys.c	test_rk_form_new_rule	28	past the check
 branches	tests/pty/test_pty_rules_keys.c	test_rk_toggle_reorder_copy	18	past the check when the list was made
 branches	tests/pty/test_pty_screens.c	check_view	48	past the check when the list was made
 branches	tests/unit/test_cli_table.c	test_sort_orders	22	past the check when the list was made
-branches	tests/unit/test_email_client.c	ec_imap_child	23	past the check when the list was made
+branches	tests/unit/test_email_client.c	ec_imap_child	22	past the check when the list was made
 branches	tests/unit/test_email_service_ports.c	test_process_port_use	22	past the check when the list was made
 branches	tests/unit/test_gmail_client.c	mock_handle_one	24	past the check when the list was made
 branches	tests/unit/test_gmail_sync.c	run_recording_server	16	past the check when the list was made
@@ -269,7 +269,7 @@ depth	tests/unit/test_main_tui.c	plain	5	past the check when the list was made
 depth	tests/unit/test_tls_revocation.c	tls_server_start	4	past the check when the list was made
 file-lines	libemail/src/domain/email_service.c	-	3346	past the check when the list was made
 file-lines	libemail/src/infrastructure/local_store.c	-	2105	past the check when the list was made
-file-lines	src/main_tui.c	-	2510	past the check when the list was made
+file-lines	src/main_tui.c	-	2509	past the check when the list was made
 file-lines	tests/functional/run_functional.sh	-	8193	past the check when the list was made
 file-lines	tests/pty/screens_expected.h	-	7910	past the check when the list was made
 file-lines	tests/pty/test_pty_compose_dialog.c	-	2600	past the check when the list was made

@@ -42,7 +42,7 @@ DEVBOARD_ONLY=test_help_list ./manage.sh pty views
 
 Each test prints `[PASS] name` or `[FAIL] name` (`tests/common/run_test.h`).
 A queue item ends after `QUEUE_ITEM_TIMEOUT_S` seconds (1800), a C test after
-900 s (a timer of its own, so the test's `alarm()` does not replace it).
+300 s (a timer of its own, so the test's `alarm()` does not replace it).
 The other functional scripts have no single tests.  `JOBS` (default `nproc`) is the number of builders and queue workers.
 `check` lists the failed tests of all gates in its summary.
 
@@ -77,7 +77,7 @@ No test waits for a clock or for a quiet machine
 (`policies/test-strategies-model.md`).  A test waits for the thing it needs (a
 port that listens, a file that exists, a child that exited, a process that
 blocks for input), polls it often and stops the moment it holds.  **A wait has
-no number at the call**: each test has one generous hang limit (900 s, not
+no number at the call**: each test has one generous hang limit (300 s, not
 scaled by load or by tool), and a wait that reaches it names the event (and
 dumps the screen in a PTY suite) and ends the program.
 There is one helper per language:

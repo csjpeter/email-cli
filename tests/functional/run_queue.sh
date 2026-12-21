@@ -30,6 +30,19 @@ QUEUE_WEIGHTS="$WORK/weights"
 export -f wait_for
 export WAIT_POLL_S WAIT_HANG_S
 
+# waiter: a flock of another item is blocked on the lock this item holds (its
+# fd 8).  /proc/locks does not show it in a container, the process does.
+waiter() {
+    local lock p st
+    lock=$(readlink /proc/self/fd/8)
+    for p in $(pgrep -x flock); do
+        [ "$(readlink "/proc/$p/fd/8")" = "$lock" ] || continue
+        read -r _ _ st _ < "/proc/$p/stat" && [ "$st" = S ] && return 0
+    done
+    return 1
+}
+export -f waiter
+
 # an item: prints five lines, then a Tests Run summary.  With BARRIER=N it
 # waits after its first line until N items have started: only items that run at
 # once can pass, and their outputs are written at the same time.
@@ -86,8 +99,8 @@ cat > "$WORK/res.sh" <<'EOS'
 d="$1"
 mkdir "$d/in" || { echo "OVERLAP"; : > "$d/overlap"; exit 1; }
 # The first holder keeps the resource until another item is blocked on its
-# lock (fd 8, /proc/locks) or has overlapped: the state the check is about.
-contended() { [ -e "$d/overlap" ] || grep -q -- "-> FLOCK .*:$(stat -L -c %i /proc/self/fd/8) " /proc/locks; }
+# lock or has overlapped: the state the check is about.
+contended() { [ -e "$d/overlap" ] || waiter; }
 if mkdir "$d/first"; then wait_for contended; fi
 rmdir "$d/in"
 printf 'Tests Run: 1\nTests Failed: 0\n'
@@ -129,10 +142,9 @@ cat > "$WORK/two.sh" <<'EOS'
 #!/bin/bash
 d="$1"
 q=$(dirname "$(readlink /proc/self/fd/8)")      # the queue's own directory
-contended() { grep -q -- "-> FLOCK .*:$(stat -L -c %i /proc/self/fd/8) " /proc/locks; }
 # the first holder looks, while the other item waits for the lock, how many
 # items the queue has started to time
-if mkdir "$d/first-lock"; then wait_for contended; ls "$q"/*.start | wc -l > "$d/starts"; fi
+if mkdir "$d/first-lock"; then wait_for waiter; ls "$q"/*.start | wc -l > "$d/starts"; fi
 printf 'Tests Run: 1\nTests Failed: 0\n'
 EOS
 chmod +x "$WORK/two.sh"

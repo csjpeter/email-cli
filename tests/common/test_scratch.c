@@ -410,22 +410,21 @@ static void poll_step(void)
     nanosleep(&ts, NULL);   /* the poll interval, not a guess at a duration */
 }
 
-int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what,
-                     const char *file, int line)
+int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what, TestAt at)
 {
     while (!cond(arg)) {
-        if (test_hang_over()) test_hang(file, line, what);
+        if (test_hang_over()) test_hang(at.file, at.line, what);
         poll_step();
     }
     return 0;
 }
 
-int test_log_wait_(const char *path, const char *needle, int want, const char *file, int line)
+int test_log_wait_(const char *path, const char *needle, int want, TestAt at)
 {
     struct log_want w = { path, needle, want };
     char what[PATH_MAX + 256];
     snprintf(what, sizeof(what), "%d line(s) with \"%s\" in %s", want, needle, path);
-    return test_wait_until_(log_reached, &w, what, file, line);
+    return test_wait_until_(log_reached, &w, what, at);
 }
 
 struct child_want { pid_t pid; int *status; };
@@ -477,7 +476,7 @@ int test_wait_port_(int port, const char *file, int line)
 {
     char what[64];
     snprintf(what, sizeof(what), "a listener on 127.0.0.1:%d", port);
-    return test_wait_until_(port_accepts, &port, what, file, line);
+    return test_wait_until_(port_accepts, &port, what, (TestAt){ file, line });
 }
 
 static int file_exists(void *arg)
@@ -487,7 +486,7 @@ static int file_exists(void *arg)
 
 int test_wait_file_(const char *path, const char *file, int line)
 {
-    return test_wait_until_(file_exists, (void *)path, path, file, line);
+    return test_wait_until_(file_exists, (void *)path, path, (TestAt){ file, line });
 }
 
 static int proc_sleeps(void *arg)
@@ -504,7 +503,7 @@ int test_wait_sleeping_(pid_t pid, const char *file, int line)
     char path[64];
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
     if (access(path, R_OK) != 0) return -1;
-    return test_wait_until_(proc_sleeps, &pid, "the process to sleep in a wait for input", file, line);
+    return test_wait_until_(proc_sleeps, &pid, "the process to sleep in a wait for input", (TestAt){ file, line });
 }
 
 /* Sleeping in a call, or exited and not yet reaped. */
@@ -522,7 +521,7 @@ static int proc_idle(void *arg)
 void test_stop_mock_(pid_t pid, const char *file, int line)
 {
     if (pid <= 0) return;
-    (void)test_wait_until_(proc_idle, &pid, "the mock to wait for a further client", file, line);
+    (void)test_wait_until_(proc_idle, &pid, "the mock to wait for a further client", (TestAt){ file, line });
     if (kill(pid, SIGTERM) != 0 && errno != ESRCH)
         fprintf(stderr, "%s:%d: kill of mock %d: %s\n", file, line, (int)pid, strerror(errno));
     (void)test_wait_child_(pid, NULL, file, line);
@@ -581,7 +580,7 @@ int test_key_log_wait_(const char *path, long size, const char *file, int line)
 {
     KeyLogWait w = { path, size };
     return test_wait_until_(key_log_passed, &w, "a later idle record of the program's key log",
-                            file, line);
+                            (TestAt){ file, line });
 }
 
 int g_test_depth;

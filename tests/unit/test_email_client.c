@@ -153,6 +153,14 @@ static int g_greeting_release[2] = { -1, -1 };
  * mailbox command (EMAIL-117: the failure paths of the library). */
 static int g_imap_no;
 
+static void ec_hold_greeting(void)
+{
+    char g;
+    if (g_hold_greeting &&
+        (write(g_greeting_held[1], "h", 1) != 1 || read(g_greeting_release[0], &g, 1) != 1))
+        _exit(1);
+}
+
 /* One TLS IMAP session: LOGIN, LIST, SELECT, SEARCH, FETCH, APPEND, LOGOUT.
  * An APPEND is reported as "APPEND <folder>" on report_fd. */
 static void ec_imap_child(int lfd, SSL_CTX *ctx, int report_fd)
@@ -167,11 +175,7 @@ static void ec_imap_child(int lfd, SSL_CTX *ctx, int report_fd)
     if (SSL_accept(ssl) <= 0) { GCOV_FLUSH(); _exit(1); }
     /* The greeting is held while SIGALRM interrupts the client's read
      * (test-strategies-model.md, pattern 1). */
-    if (g_hold_greeting) {
-        char g;
-        if (write(g_greeting_held[1], "h", 1) != 1 || read(g_greeting_release[0], &g, 1) != 1)
-            _exit(1);
-    }
+    ec_hold_greeting();
     ec_say(ssl, "* OK mock ready\r\n");
     static const char msg[] = "From: a@example.org\r\nSubject: Hi\r\n\r\nHello.\r\n";
     char buf[4096], resp[1024];

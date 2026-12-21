@@ -132,6 +132,13 @@ static int input_waits(int fd) {
     return sigpending(&held) == 0 && sigismember(&held, SIGWINCH) == 1;
 }
 
+void terminal_hold_interrupt(int hold) {
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGINT);
+    sigprocmask(hold ? SIG_BLOCK : SIG_UNBLOCK, &s, NULL);
+}
+
 void terminal_idle_mark(int fd) {
     const char *path = getenv("EMAIL_TUI_KEY_LOG");
     if (!path || !*path || input_waits(fd)) return;

@@ -121,9 +121,13 @@ int test_hang_over(void);
 /** @brief The hang: names the event waited for and ends the program. */
 void test_hang(const char *file, int line, const char *what) __attribute__((noreturn));
 
+/** @brief The place of a wait, for the message of a hang. */
+typedef struct { const char *file; int line; } TestAt;
+#define TEST_AT ((TestAt){ __FILE__, __LINE__ })
+
 /** @brief Waits for @p want lines of @p path to contain @p needle; returns 0. */
-int test_log_wait_(const char *path, const char *needle, int want, const char *file, int line);
-#define test_log_wait(path, needle, want) test_log_wait_((path), (needle), (want), __FILE__, __LINE__)
+int test_log_wait_(const char *path, const char *needle, int want, TestAt at);
+#define test_log_wait(path, needle, want) test_log_wait_((path), (needle), (want), TEST_AT)
 
 /**
  * @brief Waits until @p cond(@p arg) returns non-zero.
@@ -132,8 +136,8 @@ int test_log_wait_(const char *path, const char *needle, int want, const char *f
  * every TEST_POLL_MS milliseconds.
  * @return 0.
  */
-int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what, const char *file, int line);
-#define test_wait_until(cond, arg) test_wait_until_((cond), (arg), #cond "(" #arg ")", __FILE__, __LINE__)
+int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what, TestAt at);
+#define test_wait_until(cond, arg) test_wait_until_((cond), (arg), #cond "(" #arg ")", TEST_AT)
 
 /**
  * @brief Waits for the child @p pid to exit and reaps it.

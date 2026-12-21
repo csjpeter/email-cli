@@ -112,6 +112,12 @@ TermKey terminal_read_key(void);
 void terminal_idle_mark(int fd);
 
 /**
+ * @brief Holds SIGINT back (@p hold) or lets it through again.  A held one is
+ *        delivered to the wait that unblocks it, so none is lost before it.
+ */
+void terminal_hold_interrupt(int hold);
+
+/**
  * Whether a key (or any input byte) is waiting on standard input, without
  * blocking (EMAIL-305).  A long job driven by the event loop (the body
  * search) asks this between its steps, so that a key press is answered at

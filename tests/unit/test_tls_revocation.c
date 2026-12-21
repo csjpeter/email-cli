@@ -195,7 +195,6 @@ static Mock http_mock_start(int lfd, int port, const unsigned char *ocsp, int oc
     Mock m = {lfd, port, 0};
     m.pid = fork();
     if (m.pid != 0) { close(lfd); return m; }
-    alarm(60);
     for (;;) {
         int c = accept(lfd, NULL, NULL);
         if (c < 0) break;
@@ -423,24 +422,23 @@ static void test_rev_fetch_has_a_total_time_limit(void)
     Pki p; pki_for_ports(&p, op, 0);
     pid_t pid = fork();
     if (pid == 0) {
-        alarm(20);
         int c = accept(ol, NULL, NULL);
         char req[4096];
         ssize_t got = read(c, req, sizeof(req)); (void)got;
         const char *head = "HTTP/1.1 200 OK\r\n\r\n";
         ssize_t w = write(c, head, strlen(head)); (void)w;
-        /* a byte a second, for longer than the client may stay */
-        struct pollfd pf = { .fd = c, .events = POLLIN };
-        while (poll(&pf, 1, 1000) >= 0 && send(c, "x", 1, MSG_NOSIGNAL) == 1) {
-            if (pf.revents) poll(NULL, 0, 1000);
+        /* a byte now and then, for ever: never silent, so only the total
+         * limit of the client can end it */
+        struct pollfd pf = { .fd = c, .events = POLLRDHUP };
+        while (poll(&pf, 1, TEST_POLL_MS) == 0 && send(c, "x", 1, MSG_NOSIGNAL) == 1) {
         }
         _exit(0);
     }
     close(ol);
     char why[256];
-    time_t t0 = time(NULL);
     ASSERT(run_check(&p, why, sizeof(why)) == TLS_REV_UNKNOWN, "the endless answer decides nothing");
-    ASSERT(time(NULL) - t0 < 12, "and the fetch is given up after its total limit");
+    ASSERT(strstr(why, "the request took longer than") != NULL,
+           "and the fetch is given up for its total limit, which the reason says");
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     pki_free(&p);
@@ -458,7 +456,6 @@ static Mock tls_server_start(Pki *p, TlsKind kind, int rounds)
     Mock m = {lfd, port, 0};
     m.pid = fork();
     if (m.pid != 0) { close(lfd); return m; }
-    alarm(60);
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     SSL_CTX_use_certificate(ctx, p->leaf);
     SSL_CTX_use_PrivateKey(ctx, p->leaf_key);

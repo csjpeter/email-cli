@@ -91,7 +91,7 @@ PIDS="$PIDS $!"
 ( cd "$ROOT/build" && MOCK_SMTP_PORT=$SMTP_PORT "$WORK/mocks/smtp" ) >"$WORK/ports/smtp.log" 2>&1 &
 PIDS="$PIDS $!"
 for p in "$IMAP_PORT" "$SMTP_PORT"; do
-    wait_for 10 port_listens "$p" || echo "static: nothing listens on port $p after 10 s" >&2
+    wait_for port_listens "$p"
 done
 
 cat > "$WORK/root/home/u/.config/email-cli/accounts/testuser/config.ini" <<INI

@@ -243,7 +243,7 @@ int list_filter_body_step(const MsgEntry *entries, int show_count,
             free(body);
         }
         /* the slice ends on its time, and at once for a waiting key */
-        if (clock_mono_ms() - t0 >= budget_ms || (key_waiting && key_waiting())) break;
+        if (clock_check(t0, budget_ms) != CLOCK_BEFORE || (key_waiting && key_waiting())) break;
     }
     return *pos >= show_count;
 }

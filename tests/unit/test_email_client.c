@@ -14,6 +14,8 @@
 #include <netinet/in.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <poll.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,11 +93,10 @@ static void ec_say(SSL *ssl, const char *s) { SSL_write(ssl, s, (int)strlen(s));
 /* One TLS SMTP exchange.  The received message is written to report_fd. */
 static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
 {
-    alarm(120);   /* watchdog: a child never outlives a stuck test */
     int cfd = accept(lfd, NULL, NULL);
     close(lfd);
     if (cfd < 0) { GCOV_FLUSH(); _exit(1); }
-    struct timeval tv = {.tv_sec = 60, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     SSL *ssl = SSL_new(ctx);
     SSL_set_fd(ssl, cfd);
@@ -142,29 +143,39 @@ static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
     _exit(0);
 }
 
-/* How long the IMAP mock waits before its greeting (set before ec_start()). */
-static int g_greeting_delay_ms;
+/* Set before ec_start(): the IMAP mock holds its greeting until the test
+ * releases it, after saying that it does (g_greeting_held). */
+static int g_hold_greeting;
+static int g_greeting_held[2] = { -1, -1 };
+static int g_greeting_release[2] = { -1, -1 };
 
 /* Set before ec_start(): the IMAP mock logs in, then answers NO to every
  * mailbox command (EMAIL-117: the failure paths of the library). */
 static int g_imap_no;
 
+static void ec_hold_greeting(void)
+{
+    char g;
+    if (g_hold_greeting &&
+        (write(g_greeting_held[1], "h", 1) != 1 || read(g_greeting_release[0], &g, 1) != 1))
+        _exit(1);
+}
+
 /* One TLS IMAP session: LOGIN, LIST, SELECT, SEARCH, FETCH, APPEND, LOGOUT.
  * An APPEND is reported as "APPEND <folder>" on report_fd. */
 static void ec_imap_child(int lfd, SSL_CTX *ctx, int report_fd)
 {
-    alarm(120);
     int cfd = accept(lfd, NULL, NULL);
     close(lfd);
     if (cfd < 0) { GCOV_FLUSH(); _exit(1); }
-    struct timeval tv = {.tv_sec = 60, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     SSL *ssl = SSL_new(ctx);
     SSL_set_fd(ssl, cfd);
     if (SSL_accept(ssl) <= 0) { GCOV_FLUSH(); _exit(1); }
-    /* A deliberate stand, not a wait (EMAIL-324): the mock stays silent so
-     * that the client is blocked in its read while SIGALRM interrupts it. */
-    if (g_greeting_delay_ms > 0) usleep((useconds_t)g_greeting_delay_ms * 1000);
+    /* The greeting is held while SIGALRM interrupts the client's read
+     * (test-strategies-model.md, pattern 1). */
+    ec_hold_greeting();
     ec_say(ssl, "* OK mock ready\r\n");
     static const char msg[] = "From: a@example.org\r\nSubject: Hi\r\n\r\nHello.\r\n";
     char buf[4096], resp[1024];
@@ -233,7 +244,6 @@ static void ec_imap_child(int lfd, SSL_CTX *ctx, int report_fd)
  * and body of a send are reported on report_fd. */
 static void ec_gmail_child(int lfd, int report_fd)
 {
-    alarm(120);
     for (int i = 0; i < 4; i++) {
         int cfd = accept(lfd, NULL, NULL);
         if (cfd < 0) break;
@@ -498,7 +508,18 @@ static void test_ec_imap_read(void)
     ec_collect(pid, rd, dump, sizeof(dump));
 }
 
-static void ec_on_alarm(int sig) { (void)sig; }
+static void ec_on_alarm(int sig)
+{
+    static volatile sig_atomic_t held_ticks;
+    (void)sig;
+    int saved = errno;
+    struct pollfd pf = { .fd = g_greeting_held[0], .events = POLLIN };
+    /* release the greeting once signals have come while the mock holds it */
+    if (g_greeting_held[0] >= 0 && poll(&pf, 1, 0) == 1 && ++held_ticks == 3) {
+        ssize_t w = write(g_greeting_release[1], "g", 1); (void)w;
+    }
+    errno = saved;
+}
 
 /* A signal during a blocking read must not fail the operation: email-tui
  * installs a SIGCHLD handler without SA_RESTART while it syncs, and a
@@ -506,9 +527,10 @@ static void ec_on_alarm(int sig) { (void)sig; }
 static void test_ec_imap_survives_signals(void)
 {
     int port = 0, rd = -1;
-    g_greeting_delay_ms = 400;
+    ASSERT(pipe(g_greeting_held) == 0 && pipe(g_greeting_release) == 0, "signal: pipes");
+    g_hold_greeting = 1;
     pid_t pid = ec_start(SRV_IMAP, &port, &rd);
-    g_greeting_delay_ms = 0;
+    g_hold_greeting = 0;
     ASSERT(pid > 0, "signal: start server");
 
     struct sigaction sa, old;
@@ -649,7 +671,6 @@ static void test_ec_gmail_error_holds_servers_words(void)
     ASSERT(lfd >= 0, "gmail err: listener");
     pid_t pid = fork();
     if (pid == 0) {
-        alarm(60);
         int cfd = accept(lfd, NULL, NULL);
         if (cfd >= 0) {
             char req[4096];
@@ -710,7 +731,6 @@ static void test_ec_gmail_authorize_ex_uses_the_endpoints(void)
     ASSERT(lfd >= 0, "authorize_ex: listener");
     pid_t pid = fork();
     if (pid == 0) {
-        alarm(60);
         int cfd = accept(lfd, NULL, NULL);
         if (cfd >= 0) {
             char req[4096];

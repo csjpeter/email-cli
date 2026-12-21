@@ -59,7 +59,7 @@ static int write_all(int fd, const char *p, size_t n) {
 static void body_mock_serve(int lfd, int out, int status, const char *reply) {
     int cfd = accept(lfd, NULL, NULL);
     if (cfd >= 0) {
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         size_t cap = 65536, len = 0;
         char *buf = malloc(cap);
@@ -101,7 +101,7 @@ static int body_mock_start(BodyMock *m, int status, const char *reply) {
     if (lfd < 0) return -1;
     int one = 1;
     setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    struct timeval acc = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval acc = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &acc, sizeof(acc));
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;
@@ -135,7 +135,7 @@ static char *body_mock_finish(BodyMock *m) {
     }
     if (out) out[len] = '\0';
     close(m->body_fd);
-    (void)test_wait_child(m->pid, NULL, 5000);
+    (void)test_wait_child(m->pid, NULL);
     return out;
 }
 

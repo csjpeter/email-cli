@@ -34,10 +34,11 @@ useradd -m -s /bin/sh rcpt
 useradd -m -s /bin/sh sender
 
 systemctl restart postfix
-i=0
-while [ "$i" -lt 30 ]; do
-    if bash -c 'exec 3<>/dev/tcp/127.0.0.1/465'; then echo "postfix: smtps is up"; exit 0; fi
-    i=$((i + 1)); sleep 1
+# The one hang limit of the suite (tests/common/wait.sh), inside the container.
+left=300
+until bash -c 'exec 3<>/dev/tcp/127.0.0.1/465'; do
+    left=$((left - 1))
+    [ "$left" -gt 0 ] || { echo "HANG: waited for postfix to listen on 465" >&2; exit 1; }
+    sleep 1   # the poll interval
 done
-echo "postfix: smtps did not come up" >&2
-exit 1
+echo "postfix: smtps is up"

@@ -201,7 +201,9 @@ authoritative.
 
 Outside `platform/posix` the time is read only through `platform/clock.h`; the
 mail service starts processes only
-through the port of `platform/process.h` (EMAIL-340); a test gives fakes.
+through the port of `platform/process.h` (EMAIL-340); a test gives fake
+processes.  A rule about time asks `clock_check()`; a test sets the values it
+compares, never the clock (EMAIL-371).
 Its `run()` waits by silence: an idle limit (ten minutes), a ceiling (an
 hour) and a grace after the program exited, `PlatformRunLimits` (EMAIL-343).
 

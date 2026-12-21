@@ -53,7 +53,7 @@ gcc "$ROOT/tests/functional/free_port.c"        -o "$WORK/mocks/free_port" || ex
 PORT=$("$WORK/mocks/free_port") || exit 1
 ( cd "$ROOT/build" && MOCK_IMAP_PORT=$PORT "$WORK/mocks/imap" ) >"$WORK/ports/imap.log" 2>&1 &
 PIDS="$PIDS $!"
-wait_for 10 port_listens "$PORT" || echo "term: nothing listens on port $PORT after 10 s" >&2  # EMAIL-321
+wait_for port_listens "$PORT"   # EMAIL-321
 cat > "$WORK/home/.config/email-cli/accounts/testuser/config.ini" <<INI
 EMAIL_HOST=imaps://localhost:$PORT
 EMAIL_USER=testuser@example.com

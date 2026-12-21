@@ -101,16 +101,21 @@ TermKey terminal_read_key(void);
  * Every place that is about to wait for input from @p fd calls this.  With
  * $EMAIL_TUI_KEY_LOG naming a file, no input waiting on @p fd and no SIGWINCH
  * pending (held back by the signal mask), standard output is flushed and one
- * line "idle SEQ NS" is appended: SEQ counts the records of this process, NS
- * is CLOCK_MONOTONIC in nanoseconds taken before the input was checked.  A
- * record whose NS is later than the moment the write of a key ended therefore
- * says that the key has been handled and its drawing written (a record with a
- * time inside the write may come from a check made before the key was in,
- * EMAIL-344).
+ * line "idle SEQ" is appended: SEQ counts the records of this process.  The
+ * check and the line are made under flock() on the file.  Whoever gives the
+ * program input does so holding that lock and notes the size of the file
+ * before releasing it: a longer file then says that the input has been handled
+ * and its drawing written (EMAIL-344, EMAIL-371).
  * Does nothing without the variable.  For the tests and for scripts that drive
  * the programs through a terminal.
  */
 void terminal_idle_mark(int fd);
+
+/**
+ * @brief Holds SIGINT back (@p hold) or lets it through again.  A held one is
+ *        delivered to the wait that unblocks it, so none is lost before it.
+ */
+void terminal_hold_interrupt(int hold);
 
 /**
  * Whether a key (or any input byte) is waiting on standard input, without

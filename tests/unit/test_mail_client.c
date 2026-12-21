@@ -123,7 +123,7 @@ static int mc_make_listener(int *port_out) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     /* 3-second accept() timeout: server child exits cleanly if the test
      * returns early (ASSERT failure) without ever connecting. */
-    struct timeval acc_tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval acc_tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &acc_tv, sizeof(acc_tv));
     struct sockaddr_in addr = {0};
     addr.sin_family      = AF_INET;
@@ -298,7 +298,7 @@ static void mc_run_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         mc_handle_one(cfd);
         close(cfd);
@@ -320,7 +320,7 @@ static pid_t mc_start_server(int *port_out, int count) {
 
 static void mc_wait(pid_t pid) {
     /* Reap the mock; killed after 5 s so a test that never connected cannot hang. */
-    (void)test_wait_child(pid, NULL, 5000);
+    (void)test_wait_child(pid, NULL);
 }
 
 /* Build a connected Gmail MailClient pointing to our mock server */
@@ -933,7 +933,7 @@ static void mc_lf_run_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         mc_lf_handle_one(cfd);
         close(cfd);
@@ -1005,7 +1005,7 @@ static void mc_run_imap_server(int listen_fd, SSL_CTX *ctx) {
         _exit(1);
     }
 
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     SSL *ssl = SSL_new(ctx);

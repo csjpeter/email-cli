@@ -69,7 +69,7 @@ ln -s "$(command -v sleep)" "$WORK/bin/mock_stand"
 "$WORK/bin/mock_stand" 60 &     # a stand for a mock the cleanup missed
 left_pid=$!
 is_running() { pgrep -f "^$WORK/bin/mock_" >/dev/null; }    # exit status only
-wait_for 10 is_running || bad "6.0 the stand did not start"
+wait_for is_running
 out=$(no_mocks_left "$WORK/bin/mock_" 2>&1); rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q "$left_pid .*mock_stand" \
     && ok "6.1 a mock that was left fails the check and is named" || bad "6.1 (rc=$rc: $out)"

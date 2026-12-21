@@ -21,7 +21,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,11 +38,10 @@ int g_tests_failed = 0;
 #define ROWS 24
 #define COLS 80
 #define STATUS_ROW (ROWS - 1)
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS 400
 #define ROW_TO 2          /* screen rows (0-based) of the five fields, nothing open above */
 #define ROW_CC 3
@@ -159,19 +157,19 @@ static PtySession *at_dialog(int ncontacts) {
     make_home("c", ncontacts);
     PtySession *s = tui_open();
     if (!s) return NULL;
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_str(s, "c");
-    if (pty_wait_for(s, "New Message", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "New Message") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -200,7 +198,7 @@ static void press(PtySession *s, const char *k) {
     pty_keys_done(s);
 }
 
-/* Types text into the active field, one settle at the end. */
+/* Types text into the active field, one wait at the end. */
 static void typed(PtySession *s, const char *text) {
     pty_send_str(s, text);
     pty_keys_done(s);
@@ -475,14 +473,14 @@ static void test_ck_enter_empty_subject(void) {
           "n returns to Subject");
     press(s, "Enter");
     press(s, "Enter");
-    CHECK(s, pty_wait_for(s, "Esc save and continue", WAIT_MS) == 0, "Enter at the question opens the editor");
+    CHECK(s, pty_wait_for(s, "Esc save and continue") == 0, "Enter at the question opens the editor");
     pty_close(s);
     s = at_dialog(3);
     ASSERT(s != NULL, "empty Subject y: opens");
     typed(s, "a@x.org");
     press(s, "Enter");
     press(s, "y");
-    CHECK(s, pty_wait_for(s, "Esc save and continue", WAIT_MS) == 0, "y opens the editor");
+    CHECK(s, pty_wait_for(s, "Esc save and continue") == 0, "y opens the editor");
     pty_close(s);
 }
 
@@ -494,7 +492,7 @@ static void test_ck_enter_confirms(void) {
     press(s, "Tab"); press(s, "Tab"); press(s, "Tab");
     typed(s, "subj");
     press(s, "Enter");
-    CHECK(s, pty_wait_for(s, "Esc save and continue", WAIT_MS) == 0, "Enter in Subject opens the editor");
+    CHECK(s, pty_wait_for(s, "Esc save and continue") == 0, "Enter in Subject opens the editor");
     pty_close(s);
     s = at_dialog(3);
     ASSERT(s != NULL, "enter in Cc: opens");
@@ -505,7 +503,7 @@ static void test_ck_enter_confirms(void) {
     typed(s, "subj");
     press(s, "S-Tab"); press(s, "S-Tab");
     press(s, "Enter");
-    CHECK(s, pty_wait_for(s, "Esc save and continue", WAIT_MS) == 0, "Enter in Cc opens the editor");
+    CHECK(s, pty_wait_for(s, "Esc save and continue") == 0, "Enter in Cc opens the editor");
     pty_close(s);
 }
 
@@ -516,7 +514,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     press(s, "Esc");
     PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
-    CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "Esc on an empty dialog leaves");
+    CHECK(s, pty_wait_for(s, "message(s) in") == 0 && in_list(s), "Esc on an empty dialog leaves");
     pty_close(s);
 
     s = at_dialog(3);
@@ -534,7 +532,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     press(s, "y");
     PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
-    CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "y discards and leaves");
+    CHECK(s, pty_wait_for(s, "message(s) in") == 0 && in_list(s), "y discards and leaves");
     pty_close(s);
 
     s = at_dialog(3);
@@ -543,7 +541,7 @@ static void test_ck_esc_and_ctrl_c(void) {
     press(s, "^C");
     PTY_AWAIT_REDRAW(s, !pty_screen_contains(s, "[Press any key"));
     ASSERT(!pty_screen_contains(s, "[Press any key"), "a cancel has no pause (EMAIL-222)");
-    CHECK(s, pty_wait_for(s, "message(s) in", WAIT_MS) == 0 && in_list(s), "ctrl-c leaves without asking");
+    CHECK(s, pty_wait_for(s, "message(s) in") == 0 && in_list(s), "ctrl-c leaves without asking");
     pty_close(s);
 }
 

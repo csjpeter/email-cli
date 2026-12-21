@@ -42,7 +42,7 @@ DEVBOARD_ONLY=test_help_list ./manage.sh pty views
 
 Each test prints `[PASS] name` or `[FAIL] name` (`tests/common/run_test.h`).
 A queue item ends after `QUEUE_ITEM_TIMEOUT_S` seconds (1800), a C test after
-900 s (a timer of its own, so the test's `alarm()` does not replace it).
+300 s (a timer of its own, so the test's `alarm()` does not replace it).
 The other functional scripts have no single tests.  `JOBS` (default `nproc`) is the number of builders and queue workers.
 `check` lists the failed tests of all gates in its summary.
 
@@ -73,16 +73,27 @@ No test uses `/tmp` and no test has a fixed port.
 
 ### Waiting: on a condition, never on a duration (EMAIL-324)
 
-A test waits for the thing it needs (a port that listens, a file that
-exists, a child that exited, a process that blocks for input), polls it
-often and stops the moment it holds; the limit is only a generous ceiling
-(`policies/testing-model.md`, "Wait for a condition, not for a clock").
+No test waits for a clock or for a quiet machine
+(`policies/test-strategies-model.md`).  A test waits for the thing it needs (a
+port that listens, a file that exists, a child that exited, a process that
+blocks for input), polls it often and stops the moment it holds.  **A wait has
+no number at the call**: each test has one generous hang limit (300 s, not
+scaled by load or by tool), and a wait that reaches it names the event (and
+dumps the screen in a PTY suite) and ends the program.
 There is one helper per language:
 
 | language | helper | conditions |
 |---|---|---|
-| C | `test_wait_until(cond, arg, ms)` in `tests/common/test_scratch.c` (polls every `TEST_POLL_MS`, 10 ms) | `test_wait_child` (reaps; kills at the limit), `test_wait_port`, `test_wait_file`, `test_wait_sleeping` (a process blocks in `read`/`poll`), `test_log_wait`, `test_spawn_mock` |
-| shell | `wait_for SECONDS CMD...` in `tests/common/wait.sh` (polls every 0.05 s) | `port_listens`, `port_closed` (by `ss`, so a mock that counts connections sees none); `wait_listen`/`wait_closed` of `run_functional.sh` are built on it |
+| C | `test_wait_until(cond, arg)` in `tests/common/test_scratch.c` (polls every `TEST_POLL_MS`, 10 ms) | `test_wait_child`, `test_wait_port`, `test_wait_file`, `test_wait_sleeping` (a process blocks in `read`/`poll`), `test_log_wait`, `test_key_log_wait`, `test_spawn_mock` |
+| PTY | `tests/common/pty_hang.h` | `pty_wait_for(s, text)`, `pty_wait_until(s, pred, ctx)`, `pty_wait_exit(s)`, `ASSERT_WAIT_FOR`, `ASSERT_EXIT_STATUS` |
+| shell | `wait_for CMD...` in `tests/common/wait.sh` (polls every 0.05 s, hang limit `WAIT_HANG_S`) | `port_listens`, `port_closed` (by `ss`, so a mock that counts connections sees none); `wait_listen`/`wait_closed` of `run_functional.sh` are built on it |
+
+A test of a limit of a program uses a peer or child that never answers or ends
+by itself, sets that one limit, and asserts the reason the program gives, not
+the elapsed time.  A fake that is to answer late holds its answer until the
+test releases it.  A rule about time goes through one check, `clock_check()`
+(`platform/clock.h`), and a test sets the values, not the clock.  A claim about
+performance counts work (e.g. `append_steps` of the HTML tree).
 
 A mock forked by a unit test binds and listens **before** the fork, so the
 client can connect at once: no sleep after the fork.  Absence is shown by a
@@ -90,7 +101,8 @@ later positive signal (a mock still answers), never by waiting a while.  A
 sleep that must stay is a *stand*, not a wait (a mock that is slow or silent
 on purpose, the work time of a queue test item, a watchdog ceiling), and its comment says so.
 The integration scripts poll a container (`lxc-attach`) or a sudo-started
-server at 0.1 to 2 s, the cost of one check there.
+server at 0.1 to 2 s, the cost of one check there.  `run_functional.sh` reads
+from `/dev/null`: no call of the suite waits for the input of whoever runs it.
 
 A PTY test waits with `PTY_AWAIT(s, condition)` (`tests/common/pty_await.h`)
 for the screen the assertions after it expect.  Where the condition may hold
@@ -101,21 +113,18 @@ over before they began, ran out or saw no output are named.
 #### The key log: progress the program shows (EMAIL-338)
 
 With `$EMAIL_TUI_KEY_LOG` naming a file, every input loop of the programs
-appends `idle SEQ NS` each time it is about to wait for input with none waiting
-and no resize pending (`terminal_idle_mark()`, `libemail/src/platform/terminal.h`;
-`NS` is `CLOCK_MONOTONIC` taken before the check).  It is a hook of the shipped
-binaries for tests and scripts, like `$EMAIL_TUI_NOTICE_LOG`; without the variable
-it does nothing.  A record later than the moment the write of a key **ended**
-means the key is handled and drawn, so no test needs a settle time.  The end, not
-the start (EMAIL-344): a check made just before the bytes were in writes a record
-with a time inside the write, and a test that counted from the start compared a
-screen with one of three typed letters:
+appends `idle SEQ` each time it is about to wait for input with none waiting
+and no resize pending (`terminal_idle_mark()`, `libemail/src/platform/terminal.h`).
+It is a hook of the shipped binaries for tests and scripts, like
+`$EMAIL_TUI_NOTICE_LOG`; without the variable it does nothing.  The program
+checks and writes under `flock()` on the file, and the test gives its input
+holding that lock and notes the size of the file: a longer file means the input
+is handled and drawn, so no test needs a settle time (EMAIL-344, EMAIL-371):
 
 - PTY suites include `tests/common/pty_keys.h`, which gives every session its
-  own log, wraps `pty_run` (the time before the start), `pty_send*`, `pty_resize`
-  and `pty_signal` (the time after the action) and offers `pty_keys_done(s)`.  A wait that runs out prints
-  `[KEYS] file:line`.  The masked password prompt reads inside the library and
-  writes no record: wait for what it draws.
+  own log, wraps `pty_run`, `pty_send*`, `pty_resize` and `pty_signal` and
+  offers `pty_keys_done(s)`.  The masked password prompt reads inside the
+  library and writes no record: wait for what it draws.
 - Unit tests that type through `tests/unit/pty_stdio.h` mark a step boundary
   with `|` in the key string: what follows is typed once the unit waits again.
   So an Esc is never taken for the start of an Alt+key.
@@ -124,14 +133,6 @@ The waits left are listed in `tests/wait-allow.txt`, per file and function, each
 line with its reason; `run_wait_audit.sh` counts sleeps, settle times,
 `poll`/`select` calls and the `|` marks, and refuses a new one and a line without
 a real reason.
-
-#### A quiet machine before a timing section
-
-`require_quiet_machine("section")` (`test_scratch.c`) is called at the start of
-every PTY program, mock server and terminal unit, and before a measured time.  It
-is silent while the 1-minute load is at most 2 per core; else it logs the load
-and the level wanted, waits (at most 5 minutes), logs how long it waited, and
-reports `machine overloaded: load X, wanted below Y`, which fails the test.
 
 ## The code quality check (EMAIL-342)
 
@@ -178,7 +179,7 @@ Each source module has a corresponding test file:
 | `test_input_line.c` | `libemail/src/core/input_line.c` |
 | `test_path_complete.c` | `libemail/src/core/path_complete.c` |
 | `test_platform.c` | `libemail/src/platform/` |
-| `test_sync_ports.c` | the sync lock verdict, the crontab text edits, the clock source and the process port (EMAIL-340); the limits of `run()`: a silent program killed after its idle limit, a chatty one at its ceiling, a finished one not waited for past its grace (EMAIL-343).  Tests of the mail service pass a fake `PlatformProcessPort` to the call under test (`EmailListOpts.proc`, the `proc` argument of the cron calls; EMAIL-347: no setter) and a fake `ClockSource` (`clock_set_source`) instead of real processes and time |
+| `test_sync_ports.c` | the sync lock verdict, the crontab text edits, the time check and the process port (EMAIL-340); the limits of `run()`: a silent program killed after its idle limit, a chatty one at its ceiling, a finished one not waited for past its grace (EMAIL-343).  Tests of the mail service pass a fake `PlatformProcessPort` to the call under test (`EmailListOpts.proc`, the `proc` argument of the cron calls; EMAIL-347: no setter) instead of real processes |
 | `test_local_queue.c` | the queues of `local_queue.c` and the manifest on a full disk: the file is a link to `/dev/full`, every write gives -1 with the cause, and a rewrite keeps the old content (EMAIL-343) |
 | `test_server_push.c` | `server_push.c` and `sync_flags.c`: what stays queued after a push, the flags a refused query leaves to the cache, the noted refusal and the Gmail queue of a failed background push (EMAIL-343) |
 | `test_main_cli.c` | `src/main.c`: its `main()`, renamed to `email_cli_main` for the runner, runs in a forked child with a scratch `HOME` (EMAIL-332) |
@@ -255,9 +256,9 @@ account it builds; only a test that drives a whole program (`test_main_cli.c`,
 `test_main_tui_mail.h`) sets the variable, and takes it back before its
 verdict, because a failed `ASSERT` returns.
 
-A test that waits for a network peer must also assert *how long* the answer
-took when the point of the branch is that it answers without waiting.  A
-correct value that arrives after a five-minute timeout is not the same answer.
+A test of a branch that gives up on a network peer asserts the reason the
+program names (the limit that ran out), not only the failure: a right value
+that comes from another limit is not the same answer.
 
 ## Security regression tests (`tests/security/`)
 
@@ -326,9 +327,9 @@ executable in its `bin/` or an executable there is not declared.
 `run_functional.sh` calls a program through `cli_run HOME PROGRAM ARGS` (status
 0 wanted), `cli_fail` (a refusal wanted) or `cli_here` (the caller's
 environment); an unexpected status fails the suite and prints the end of the
-output.  Every call of a program runs under `idle_run.c`: killed after 30 s
-without output or 600 s in all (both times `$EMAIL_TEST_WAIT_SCALE`;
-`IDLE_RUN_IDLE_S`/`IDLE_RUN_CEILING_S` for one call).
+output.  Every call of a program runs under `idle_run.c`, whose limits are
+hang limits: 300 s without output or 3600 s in all
+(`IDLE_RUN_IDLE_S`/`IDLE_RUN_CEILING_S` for one call).
 
 The mock IMAP server (`mock_imap_server.c`) listens on a loopback TCP port the
 kernel picks (see `MOCK_IMAP_PORT_FILE`) and implements a minimal IMAP state
@@ -452,9 +453,8 @@ How it works:
 - The suites take the programs from `EMAIL_TEST_BIN_DIR` (default `bin/`);
   `run_functional.sh` also compiles its mock servers with
   `EMAIL_TEST_MOCK_CFLAGS`.  The PTY suites get the directory from `manage.sh`.
-- Under Valgrind a program is ten to fifty times slower, so `memcheck`
-  sets `EMAIL_TEST_WAIT_SCALE=6`: every `WAIT_MS` of the PTY tests is
-  multiplied by it (`tests/pty/wait_scale.h`).  Unset, the factor is 1.
+- Under Valgrind a program is ten to fifty times slower; no limit is scaled for
+  it, the hang limits are generous enough.
 - ASan and UBSan write a log (`log_path=`) only when they have a finding, so
   *any file* in `build/sanitize/` fails the run (`tests/sanitize/scan_logs.sh`),
   and the log is named in the output.  `UBSAN_OPTIONS` has `halt_on_error=1`.
@@ -568,7 +568,7 @@ verdict: it must be read before it is accepted.
 PtySession *s = pty_open(80, 24);
 const char *argv[] = { "bin/email-cli", NULL };
 pty_run(s, argv);
-pty_wait_for(s, "message(s)", 2000);       /* wait for text, max 2s */
+pty_wait_for(s, "message(s)");             /* wait for text (pty_hang.h) */
 pty_row_contains(s, 23, "↑↓=step");       /* check last row */
 pty_cell_attr(s, 23, 2) & PTY_ATTR_REVERSE /* check reverse video */
 pty_send_key(s, PTY_KEY_ESC);
@@ -588,7 +588,7 @@ sequences used by `email-cli`'s TUI.
 ASSERT_ROW_CONTAINS(s, row, "text");
 ASSERT_CELL_ATTR(s, row, col, PTY_ATTR_REVERSE);
 ASSERT_SCREEN_CONTAINS(s, "text");
-ASSERT_WAIT_FOR(s, "text", timeout_ms);
+ASSERT_WAIT_FOR(s, "text");
 ```
 
 ---

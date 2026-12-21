@@ -52,7 +52,7 @@ static void pty_drain_to_marker(PtyStdio *p) {
     fflush(stdout);
     fflush(stderr);
     if (write(STDOUT_FILENO, g_marker, sizeof(g_marker) - 1) < 0) return;
-    if (test_wait_until(marker_arrived, p, 5000 * test_wait_scale()) == 0)
+    if (test_wait_until(marker_arrived, p) == 0)
         p->len -= sizeof(g_marker) - 1;              /* the marker is not part of the output */
 }
 
@@ -85,7 +85,6 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
         PtyStdio p;
         if (pty_stdio_begin(&p, rows, cols, keys) != 0) _exit(98);
         if (dup2(p.slave, STDERR_FILENO) < 0) _exit(97);   /* errors are drawn where the user sees them */
-        alarm((unsigned)(30 * test_wait_scale()));         /* slower under Valgrind and the sanitizers */
         char *av[40];
         memcpy(av, argv, sizeof(av[0]) * (size_t)(argc + 1));
         int rc = email_tui_main(argc, av);
@@ -98,7 +97,7 @@ static int run_tui_sized(int rows, int cols, const char *keys, ...) {
     }
     int status = 0;
     int rc = -1;
-    if (pid > 0 && test_wait_child(pid, &status, 60000 * test_wait_scale()) == 0 &&
+    if (pid > 0 && test_wait_child(pid, &status) == 0 &&
         WIFEXITED(status))
         rc = WEXITSTATUS(status);
     sigaction(SIGCHLD, &old_chld, NULL);
@@ -120,7 +119,6 @@ static int run_rules(const char *user, const char *keys) {
         PtyStdio p;
         if (pty_stdio_begin(&p, 24, 100, keys) != 0) _exit(98);
         if (dup2(p.slave, STDERR_FILENO) < 0) _exit(97);
-        alarm((unsigned)(30 * test_wait_scale()));
         Config *cfg = config_load_account(user);
         if (!cfg) _exit(96);
         local_store_init(cfg->host, cfg->user);
@@ -134,7 +132,7 @@ static int run_rules(const char *user, const char *keys) {
         exit(0);
     }
     int status = 0, rc = -1;
-    if (pid > 0 && test_wait_child(pid, &status, 60000 * test_wait_scale()) == 0 && WIFEXITED(status))
+    if (pid > 0 && test_wait_child(pid, &status) == 0 && WIFEXITED(status))
         rc = WEXITSTATUS(status);
     sigaction(SIGCHLD, &old_chld, NULL);
     slurp(out, g_out, sizeof(g_out));

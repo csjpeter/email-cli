@@ -88,7 +88,10 @@ static void node_add_child(HtmlNode *parent, HtmlNode *child) {
     if (!parent || !child) return;
     child->parent = parent;
     if (!parent->first_child) parent->first_child = child;
-    else parent->last_child->next_sibling = child;
+    else {
+        parent->last_child->next_sibling = child;
+        parent->append_steps++;
+    }
     parent->last_child = child;
 }
 /* ── Entity decoder ─────────────────────────────────────────────────── */

@@ -19,7 +19,7 @@
  * Esc, which saves.  Returns 0, or -1 when the editor did not appear.
  */
 static inline int pty_editor_type_and_leave(PtySession *s, const char *text) {
-    if (pty_wait_for(s, PTY_EDITOR_MARK, 6000) != 0) return -1;
+    if (pty_wait_for(s, PTY_EDITOR_MARK) != 0) return -1;
     pty_keys_done(s);
     if (text && text[0]) {
         pty_send_str(s, text);

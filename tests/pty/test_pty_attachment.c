@@ -24,7 +24,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include "pty_editor.h"
 
@@ -42,11 +41,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
-    pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
+    pty_wait_for((s), "Yes"); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -70,11 +69,10 @@ static pid_t g_smtp_pid = -1;
 static int   g_imap_port = 0;   /* both ports are picked by the kernel */
 static int   g_smtp_port = 0;
 
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS  400
 #define ROWS 24
 #define COLS 120
@@ -205,13 +203,13 @@ static PtySession *tui_open_to_inbox(void)
 {
     PtySession *s = tui_run();
     if (!s) return NULL;
-    if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "testuser") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "INBOX") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s)", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s)") != 0) { pty_close(s); return NULL; }
     return s;
 }
 
@@ -236,7 +234,7 @@ static void test_attach_field_visible(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-01: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     ASSERT_SCREEN_CONTAINS(s, "Attach:");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -249,7 +247,7 @@ static void test_attach_field_tab_from_subject(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-02: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments", g_test_home);
@@ -266,7 +264,7 @@ static void test_attach_dropdown_on_partial_path(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-03: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char prefix[600];
     snprintf(prefix, sizeof(prefix), "%s/attachments/", g_test_home);
@@ -284,7 +282,7 @@ static void test_attach_tab_completion_cycles(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-04: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char prefix[600];
     snprintf(prefix, sizeof(prefix), "%s/attachments/rep", g_test_home);
@@ -303,7 +301,7 @@ static void test_attach_enter_adds_file(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-05: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -319,7 +317,7 @@ static void test_attach_nonexistent_shows_error(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-06: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char missing[700];
     snprintf(missing, sizeof(missing), "%s/does-not-exist-xyz-404.pdf", g_test_home);
@@ -337,7 +335,7 @@ static void test_attach_directory_shows_error(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-07: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char dir[600];
     snprintf(dir, sizeof(dir), "%s/attachments/", g_test_home);
@@ -355,7 +353,7 @@ static void test_attach_d_removes_last(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-08: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -374,7 +372,7 @@ static void test_attach_multiple_files(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-09: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     pty_send_str(s, g_attach_file1);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -394,7 +392,7 @@ static void test_attach_shift_tab_back_to_subject(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-10: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     pty_send_str(s, SHIFT_TAB);
     pty_keys_done(s);
@@ -411,7 +409,7 @@ static void test_attach_shown_in_review(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-11: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, "alice@example.com");
     pty_send_key(s, PTY_KEY_TAB);
     pty_send_key(s, PTY_KEY_TAB);
@@ -424,8 +422,8 @@ static void test_attach_shown_in_review(void)
     /* Confirm: opens the body editor, then the review screen */
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "report.pdf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review");
+    ASSERT_WAIT_FOR(s, "report.pdf");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
     pty_close(s);
@@ -439,7 +437,7 @@ static void test_attach_file_chooser_browse(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-12: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments/", g_test_home);
@@ -466,7 +464,7 @@ static void test_attach_file_chooser_typing(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-13: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments/", g_test_home);
@@ -491,7 +489,7 @@ static void test_attach_file_chooser_cancel(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-AT-14: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     pty_send_str(s, "\x0f");
     ASSERT_SCREEN_CONTAINS(s, "Attach file");
@@ -517,7 +515,7 @@ static PtySession *compose_to_review(const char *to, const char *subject)
     PtySession *s = tui_open_to_inbox();
     if (!s) return NULL;
     pty_send_str(s, "c");
-    if (pty_wait_for(s, "New Message", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "New Message") != 0) { pty_close(s); return NULL; }
     pty_send_str(s, to);
     pty_send_key(s, PTY_KEY_TAB);   /* To → Cc      */
     pty_send_key(s, PTY_KEY_TAB);   /* Cc → Bcc     */
@@ -528,7 +526,7 @@ static PtySession *compose_to_review(const char *to, const char *subject)
     /* Wait for the footer, which pcr_render() prints last — waiting for the
      * title alone can return while the body/attachment lines are still being
      * written. */
-    if (pty_wait_for(s, "actions (send)", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "actions (send)") != 0) { pty_close(s); return NULL; }
     return s;
 }
 
@@ -613,7 +611,7 @@ static void test_review_s_sends_message(void)
     PtySession *s = compose_to_review("alice@example.com", "Send via review");
     ASSERT(s != NULL, "TC-PCR-07: review screen reached");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "sent");
     pty_close(s);
 }
 
@@ -629,12 +627,12 @@ static void test_review_send_asks_default_no(void)
     ASSERT_SCREEN_NOT_CONTAINS(s, "Sending");
     ASSERT_SCREEN_NOT_CONTAINS(s, "sent");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     ASSERT_SCREEN_CONTAINS(s, "Send");
     ASSERT_SCREEN_CONTAINS(s, "Edit headers");
     ASSERT_SCREEN_CONTAINS(s, "Remove an attachment");
     pty_send_key(s, PTY_KEY_ENTER);                 /* Send */
-    ASSERT_WAIT_FOR(s, "alice@example.com?", WAIT_MS);   /* names the recipient */
+    ASSERT_WAIT_FOR(s, "alice@example.com?");   /* names the recipient */
     pty_send_key(s, PTY_KEY_ENTER);                 /* Enter on the default: No */
     PTY_AWAIT(s, (!pty_screen_contains(s, "alice@example.com?")) &&
                  (!pty_screen_contains(s, "sent")) &&
@@ -643,7 +641,7 @@ static void test_review_send_asks_default_no(void)
     ASSERT_SCREEN_NOT_CONTAINS(s, "sent");
     ASSERT_SCREEN_CONTAINS(s, "Review: Message");
     REVIEW_SEND(s);                                 /* Yes sends */
-    ASSERT_WAIT_FOR(s, "sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "sent");
     pty_close(s);
 }
 
@@ -654,7 +652,7 @@ static void test_review_e_reopens_header_dialog(void)
     PtySession *s = compose_to_review("alice@example.com", "Edit headers test");
     ASSERT(s != NULL, "TC-PCR-08: review screen reached");
     pty_send_str(s, "e");
-    ASSERT_WAIT_FOR(s, "Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message");
     ASSERT_SCREEN_CONTAINS(s, "alice@example.com");
     ASSERT_SCREEN_CONTAINS(s, "Edit headers test");
     pty_send_key(s, PTY_KEY_ESC);
@@ -685,15 +683,15 @@ static void test_review_e_applies_changes(void)
     PtySession *s = compose_to_review("alice@example.com", "Before edit");
     ASSERT(s != NULL, "edit applies: review reached");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_keys_done(s);
     type_first_attach(s, g_attach_file2);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  notes.txt");
 
     pty_send_str(s, "e");
-    ASSERT_WAIT_FOR(s, "Edit Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Edit Message");
     PTY_AWAIT(s, pty_screen_contains(s, "notes.txt"));
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");     /* the dialog lists what is attached */
     pty_send_key(s, PTY_KEY_TAB);               /* starts on Cc: Cc -> Bcc */
@@ -701,7 +699,7 @@ static void test_review_e_applies_changes(void)
     pty_send_key(s, PTY_KEY_TAB);               /* Bcc -> Subject */
     pty_send_str(s, " changed");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);      /* the footer is drawn last */
+    ASSERT_WAIT_FOR(s, "actions (send)");      /* the footer is drawn last */
     ASSERT_SCREEN_CONTAINS(s, "Before edit changed");
     ASSERT_SCREEN_CONTAINS(s, "carol@example.com");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
@@ -722,7 +720,7 @@ static void test_review_b_reopens_editor(void)
      * Wait for the new count, not for "Review" — that string is still on
      * screen from the previous render and would match immediately. */
     ASSERT(pty_editor_type_and_leave(s, "first\r") == 0, "body editor reopens");
-    ASSERT_WAIT_FOR(s, "2 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "2 lines");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
     pty_close(s);
@@ -741,7 +739,7 @@ static void test_review_a_opens_attach_picker(void)
     type_first_attach(s, g_attach_file2);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  notes.txt");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
     pty_close(s);
@@ -757,18 +755,18 @@ static void test_review_picker_errors(void)
     ASSERT(s != NULL, "picker errors: review reached");
 
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Path:");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);      /* back on the review screen */
+    ASSERT_WAIT_FOR(s, "actions (send)");      /* back on the review screen */
     ASSERT_SCREEN_CONTAINS(s, "(none)");
 
     pty_send_str(s, "a");                       /* Enter on the empty choice finishes */
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_send_key(s, PTY_KEY_ENTER);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
@@ -783,18 +781,18 @@ static void test_review_picker_tab_and_backspace(void)
     ASSERT(s != NULL, "picker tab: review reached");
 
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     type_first_attach(s, g_attach_file1);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  report.pdf");
     pty_send_str(s, "a");                       /* opens where the last one was */
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_send_str(s, "not");
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_TAB);               /* completes to notes.txt */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
@@ -809,18 +807,18 @@ static void test_review_picker_several(void)
     PtySession *s = compose_to_review("alice@example.com", "Picker several");
     ASSERT(s != NULL, "picker several: review reached");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     type_first_attach(s, g_attach_file1);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  report.pdf");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");     /* opened in the last attachment's directory */
     pty_send_str(s, "notes.txt");
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_str(s, "q");
@@ -836,20 +834,20 @@ static void test_review_picker_max_attachments(void)
     ASSERT(s != NULL, "picker max: review reached");
     for (int i = 0; i < 8; i++) {
         pty_send_str(s, "a");
-        ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Add Attachment");
         if (i == 0) type_first_attach(s, g_attach_file2);
         else pty_send_str(s, "notes.txt");
         pty_keys_done(s);                     /* the listing is asynchronous */
         pty_send_key(s, PTY_KEY_ENTER);
-        ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "actions (send)");
         pty_keys_done(s);
     }
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_send_str(s, "notes.txt");
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Max attachments (8) reached", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Max attachments (8) reached");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
     pty_close(s);
@@ -862,7 +860,7 @@ static void test_attach_field_max_attachments(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "field max: inbox reached");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     nav_to_attach_field(s);
     for (int i = 0; i < 8; i++) {
         pty_send_str(s, g_attach_file2);
@@ -871,7 +869,7 @@ static void test_attach_field_max_attachments(void)
     }
     pty_send_str(s, g_attach_file2);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Max attachments (8) reached", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Max attachments (8) reached");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
 }
@@ -888,7 +886,7 @@ static void test_review_d_removes_attachment(void)
     type_first_attach(s, g_attach_file1);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "report.pdf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "report.pdf");
     /* Remove via the '-' menu */
     REVIEW_UNATTACH(s);
     PTY_AWAIT(s, (!pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "(none)")));
@@ -907,7 +905,7 @@ static void test_review_help_and_pick_attachment(void)
     PtySession *s = compose_to_review("alice@example.com", "Pick attach test");
     ASSERT(s != NULL, "EMAIL-168: review reached");
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Review help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review help");
     ASSERT_SCREEN_CONTAINS(s, "Edit headers");
     ASSERT_SCREEN_CONTAINS(s, "Discard");
     pty_send_key(s, PTY_KEY_ESC);
@@ -918,19 +916,19 @@ static void test_review_help_and_pick_attachment(void)
     type_first_attach(s, g_attach_file1);
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  report.pdf", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  report.pdf");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_send_str(s, "notes.txt");
     pty_keys_done(s);                         /* the listing is asynchronous */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "d");                       /* d does nothing */
     PTY_AWAIT(s, (pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "notes.txt")));
     ASSERT_SCREEN_CONTAINS(s, "report.pdf");
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     REVIEW_UNATTACH(s);
-    ASSERT_WAIT_FOR(s, "Remove which attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Remove which attachment");
     pty_send_str(s, "1");                       /* the first, not the last */
     PTY_AWAIT(s, (!pty_screen_contains(s, "report.pdf")) && (pty_screen_contains(s, "notes.txt")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "report.pdf");
@@ -962,11 +960,11 @@ static void test_review_q_y_cancels(void)
     PtySession *s = compose_to_review("alice@example.com", "Discard confirm");
     ASSERT(s != NULL, "TC-PCR-13: review reached");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "[Press any key to return to inbox]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[Press any key to return to inbox]");
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "message(s)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s)");
     pty_close(s);
 }
 
@@ -990,9 +988,9 @@ static void test_review_empty_to_disables_send(void)
     PtySession *s = tui_open_to_inbox();
     ASSERT(s != NULL, "TC-PCR-15: inbox opens");
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "To: is empty", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "To: is empty");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Review: Message");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -1008,10 +1006,10 @@ static void test_review_reply_uses_review_screen(void)
     pty_send_key(s, PTY_KEY_DOWN);
     pty_keys_done(s);
     pty_send_str(s, "r");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, NULL) == 0, "TC-PCR-16: body editor opens");
-    ASSERT_WAIT_FOR(s, "Review", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review");
     ASSERT_SCREEN_CONTAINS(s, "Review");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Send? [y/n]");
     pty_send_str(s, "q");
@@ -1041,14 +1039,14 @@ static void test_embed_reply_send(void)
     const char *a[] = {"reply", "1", "--account", "testuser", "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply: opens");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Email Account");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "Embedded body") == 0, "embed reply: editor opens");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     REVIEW_SEND(s);
-    ASSERT(pty_wait_exit(s, 8000) == 0, "embed reply: the send ends the program with 0");
-    ASSERT_WAIT_FOR(s, "{\"sent\":true,\"uid\":\"1\",\"folder\":\"INBOX\",\"id\":\"<", WAIT_MS);
+    ASSERT(pty_wait_exit(s) == 0, "embed reply: the send ends the program with 0");
+    ASSERT_WAIT_FOR(s, "{\"sent\":true,\"uid\":\"1\",\"folder\":\"INBOX\",\"id\":\"<");
     ASSERT_SCREEN_CONTAINS(s, "\"cancelled\":false}");
     pty_close(s);
 }
@@ -1059,11 +1057,11 @@ static void test_embed_reply_all_opens(void)
     const char *a[] = {"reply", "1", "--all", "--account", "testuser", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply --all: opens");
-    ASSERT_WAIT_FOR(s, "Reply All", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply All");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
-    ASSERT(pty_wait_exit(s, 5000) == 2, "embed reply --all: Esc exits with 2");
+    ASSERT(pty_wait_exit(s) == 2, "embed reply --all: Esc exits with 2");
     pty_close(s);
 }
 
@@ -1073,12 +1071,12 @@ static void test_embed_reply_esc_cancels(void)
     const char *a[] = {"reply", "1", "--account", "testuser", "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply esc: opens");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
-    ASSERT(pty_wait_exit(s, 5000) == 2, "embed reply: Esc exits with 2");
-    ASSERT_WAIT_FOR(s, "{\"sent\":false,\"uid\":\"1\",\"folder\":\"INBOX\",\"id\":\"\",\"cancelled\":true}", WAIT_MS);
+    ASSERT(pty_wait_exit(s) == 2, "embed reply: Esc exits with 2");
+    ASSERT_WAIT_FOR(s, "{\"sent\":false,\"uid\":\"1\",\"folder\":\"INBOX\",\"id\":\"\",\"cancelled\":true}");
     pty_close(s);
 }
 
@@ -1088,13 +1086,13 @@ static void test_embed_reply_review_discard_cancels(void)
     const char *a[] = {"reply", "1", "--account", "testuser", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply discard: opens");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "x") == 0, "embed reply discard: editor opens");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "q");
     pty_send_str(s, "y");
-    ASSERT(pty_wait_exit(s, 5000) == 2, "embed reply: discarding in the review exits with 2");
+    ASSERT(pty_wait_exit(s) == 2, "embed reply: discarding in the review exits with 2");
     pty_close(s);
 }
 
@@ -1104,13 +1102,13 @@ static void test_embed_reply_send_error(void)
     const char *a[] = {"reply", "1", "--account", "testuser", "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply send error: opens");
-    ASSERT_WAIT_FOR(s, "Reply", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Reply");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "x") == 0, "embed reply send error: editor opens");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     stop_server(&g_smtp_pid);                 /* the send cannot succeed */
     REVIEW_SEND(s);
-    ASSERT(pty_wait_exit(s, 15000) == 1, "embed reply: a send error exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed reply: a send error exits with 1");
     ASSERT_SCREEN_NOT_CONTAINS(s, "\"sent\":true");
     pty_close(s);
 }
@@ -1121,18 +1119,18 @@ static void test_embed_reply_bad_arguments(void)
     const char *a[] = {"reply", "1", "--account", "nobody", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed reply bad account: opens");
-    ASSERT_WAIT_FOR(s, "Account 'nobody' not found", WAIT_MS);
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed reply: an unknown account exits with 1");
+    ASSERT_WAIT_FOR(s, "Account 'nobody' not found");
+    ASSERT(pty_wait_exit(s) == 1, "embed reply: an unknown account exits with 1");
     pty_close(s);
     const char *b[] = {"reply", "1", NULL};
     s = embed_reply_open(b);
     ASSERT(s != NULL, "embed reply no account: opens");
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed reply: no --account exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed reply: no --account exits with 1");
     pty_close(s);
     const char *c[] = {"show", "1", "--all", "--account", "testuser", NULL};
     s = embed_reply_open(c);
     ASSERT(s != NULL, "embed show --all: opens");
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed show: --all exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed show: --all exits with 1");
     pty_close(s);
 }
 
@@ -1154,18 +1152,18 @@ static void test_embed_compose_send(void)
                        "--subject", "Embedded subject", "--body-file", bf, "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed compose: opens");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Email Account");
     ASSERT_SCREEN_CONTAINS(s, "bob@example.org");
     ASSERT_SCREEN_CONTAINS(s, "Embedded subject");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK);
     ASSERT_SCREEN_CONTAINS(s, "Body from a file");
     ASSERT(pty_editor_type_and_leave(s, NULL) == 0, "embed compose: editor opens");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     REVIEW_SEND(s);
-    ASSERT(pty_wait_exit(s, 8000) == 0, "embed compose: the send ends the program with 0");
-    ASSERT_WAIT_FOR(s, "{\"sent\":true,\"id\":\"<", WAIT_MS);
+    ASSERT(pty_wait_exit(s) == 0, "embed compose: the send ends the program with 0");
+    ASSERT_WAIT_FOR(s, "{\"sent\":true,\"id\":\"<");
     ASSERT_SCREEN_CONTAINS(s, "\"cancelled\":false}");
     pty_close(s);
 }
@@ -1176,10 +1174,10 @@ static void test_embed_compose_esc_cancels(void)
     const char *a[] = {"compose", "--account", "testuser", "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed compose esc: opens");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT(pty_wait_exit(s, 5000) == 2, "embed compose: Esc exits with 2");
-    ASSERT_WAIT_FOR(s, "{\"sent\":false,\"id\":\"\",\"cancelled\":true}", WAIT_MS);
+    ASSERT(pty_wait_exit(s) == 2, "embed compose: Esc exits with 2");
+    ASSERT_WAIT_FOR(s, "{\"sent\":false,\"id\":\"\",\"cancelled\":true}");
     pty_close(s);
 }
 
@@ -1190,13 +1188,13 @@ static void test_embed_compose_send_error(void)
                        "--subject", "S", "--json", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed compose send error: opens");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_key(s, PTY_KEY_ENTER);
     ASSERT(pty_editor_type_and_leave(s, "x") == 0, "embed compose send error: editor opens");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     stop_server(&g_smtp_pid);
     REVIEW_SEND(s);
-    ASSERT(pty_wait_exit(s, 15000) == 1, "embed compose: a send error exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed compose: a send error exits with 1");
     ASSERT_SCREEN_NOT_CONTAINS(s, "\"sent\":true");
     pty_close(s);
 }
@@ -1207,24 +1205,24 @@ static void test_embed_compose_bad_arguments(void)
     const char *a[] = {"compose", "--account", "nobody", NULL};
     PtySession *s = embed_reply_open(a);
     ASSERT(s != NULL, "embed compose bad account: opens");
-    ASSERT_WAIT_FOR(s, "Account 'nobody' not found", WAIT_MS);
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed compose: an unknown account exits with 1");
+    ASSERT_WAIT_FOR(s, "Account 'nobody' not found");
+    ASSERT(pty_wait_exit(s) == 1, "embed compose: an unknown account exits with 1");
     pty_close(s);
     const char *b[] = {"compose", NULL};
     s = embed_reply_open(b);
     ASSERT(s != NULL, "embed compose no account: opens");
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed compose: no --account exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed compose: no --account exits with 1");
     pty_close(s);
     const char *c[] = {"compose", "--account", "testuser", "--body-file", "/nonexistent/none", NULL};
     s = embed_reply_open(c);
     ASSERT(s != NULL, "embed compose bad body file: opens");
-    ASSERT_WAIT_FOR(s, "cannot read --body-file", WAIT_MS);
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed compose: an unreadable body file exits with 1");
+    ASSERT_WAIT_FOR(s, "cannot read --body-file");
+    ASSERT(pty_wait_exit(s) == 1, "embed compose: an unreadable body file exits with 1");
     pty_close(s);
     const char *d[] = {"show", "1", "--to", "x@example.org", "--account", "testuser", NULL};
     s = embed_reply_open(d);
     ASSERT(s != NULL, "embed show --to: opens");
-    ASSERT(pty_wait_exit(s, 5000) == 1, "embed show: --to exits with 1");
+    ASSERT(pty_wait_exit(s) == 1, "embed show: --to exits with 1");
     pty_close(s);
 }
 

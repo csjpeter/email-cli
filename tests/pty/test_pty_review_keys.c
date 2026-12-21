@@ -18,7 +18,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "menu_keys.h"
 #include "test_scratch.h"
 #include "notice_wait.h"
@@ -39,11 +38,10 @@ int g_tests_failed = 0;
 
 #define ROWS 24
 #define COLS 80
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS 300
 #define TEST_ACCOUNT "testuser@example.com"
 #define CTRL_S "\x13"
@@ -127,16 +125,16 @@ static PtySession *inbox(void) {
     PtySession *s = pty_open(COLS, ROWS);
     if (!s) return NULL;
     if (pty_run(s, args) != 0) { pty_close(s); return NULL; }
-    if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "testuser") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
-    if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "INBOX") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -146,12 +144,12 @@ static PtySession *editor(const char *subject) {
     PtySession *s = inbox();
     if (!s) return NULL;
     pty_send_str(s, "c");
-    if (pty_wait_for(s, "New Message", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "New Message") != 0) { pty_close(s); return NULL; }
     pty_send_str(s, "alice@example.com");
     pty_send_key(s, PTY_KEY_TAB); pty_send_key(s, PTY_KEY_TAB); pty_send_key(s, PTY_KEY_TAB);
     pty_send_str(s, subject);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, PTY_EDITOR_MARK, WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, PTY_EDITOR_MARK) != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -162,7 +160,7 @@ static PtySession *review(const char *subject, const char *text) {
     if (!s) return NULL;
     if (text && text[0]) { pty_send_str(s, text); pty_keys_done(s); }
     pty_send_key(s, PTY_KEY_ESC);
-    if (pty_wait_for(s, "actions (send)", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "actions (send)") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -170,7 +168,7 @@ static PtySession *review(const char *subject, const char *text) {
 /* Leave the review: q, y. */
 static void discard(PtySession *s) {
     pty_send_str(s, "q");
-    pty_wait_for(s, "Discard draft?", WAIT_MS);
+    pty_wait_for(s, "Discard draft?");
     pty_send_str(s, "y");
     pty_keys_done(s);
 }
@@ -186,7 +184,7 @@ static void test_ed_layout(void) {
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Ctrl-S save");
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "F1 help");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -198,7 +196,7 @@ static void test_ed_help_overlay(void) {
     ASSERT(s != NULL, "ed help: opens");
     pty_send_str(s, "abc");
     pty_send_key(s, PTY_KEY_F1);
-    ASSERT_WAIT_FOR(s, "Body editor help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body editor help");
     ASSERT_SCREEN_CONTAINS(s, "Save and stay");
     ASSERT_SCREEN_CONTAINS(s, "Press d");   /* EMAIL-323: the description is behind d */
     ASSERT_SCREEN_CONTAINS(s, "Esc, then q in the review");
@@ -207,14 +205,14 @@ static void test_ed_help_overlay(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Body editor help");
     ASSERT_ROW_CONTAINS(s, 1, "abc");
     pty_send_str(s, "\x07");                    /* Ctrl-G */
-    ASSERT_WAIT_FOR(s, "Body editor help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body editor help");
     pty_send_str(s, "h");                       /* any other key changes nothing */
     pty_send_str(s, "q");
     PTY_AWAIT(s, (!pty_screen_contains(s, "Body editor help")) && (pty_row_contains(s, 1, "abc")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Body editor help");
     ASSERT_ROW_CONTAINS(s, 1, "abc");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -224,7 +222,7 @@ static void test_ed_empty_body_esc(void) {
     PtySession *s = editor("Empty");           /* 0 lines */
     ASSERT(s != NULL, "ed empty: opens");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    0 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    0 lines");
     discard(s);
     pty_close(s);
 }
@@ -252,10 +250,10 @@ static void test_ed_cursor_and_delete_keys(void) {
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_str(s, ">");
     pty_send_str(s, CTRL_S);
-    ASSERT_NOTICE(s, "saved", WAIT_MS);
+    ASSERT_NOTICE(s, "saved");
     ASSERT(draft_has("AhelZ!\n>two"), "ed cursor: Home End Left Right Up Down Delete Backspace Enter");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -269,7 +267,7 @@ static void test_ed_many_lines_paging(void) {
         snprintf(l, sizeof(l), "line%02d\r", i);
         pty_send_str(s, l);
     }
-    ASSERT_WAIT_FOR(s, "line60", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "line60");
     ASSERT_SCREEN_NOT_CONTAINS(s, "line01");
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_PGUP);   /* one page each */
     PTY_AWAIT(s, pty_screen_contains(s, "line01"));
@@ -279,7 +277,7 @@ static void test_ed_many_lines_paging(void) {
     ASSERT_SCREEN_CONTAINS(s, "line60");
     ASSERT_SCREEN_NOT_CONTAINS(s, "line01");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    60 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    60 lines");
     discard(s);
     pty_close(s);
 }
@@ -290,7 +288,7 @@ static void test_ed_ctrl_s_note(void) {
     ASSERT(s != NULL, "ed ctrl-s: opens");
     pty_send_str(s, "one");
     pty_send_str(s, CTRL_S);
-    ASSERT_NOTICE(s, "saved", WAIT_MS);
+    ASSERT_NOTICE(s, "saved");
     ASSERT(draft_has("one"), "ed ctrl-s: written");
     /* "saved" is an info: it goes to the log, never to the header (EMAIL-325) */
     ASSERT(!pty_row_contains(s, 0, "saved") && pty_row_contains(s, ROWS - 1, "Ctrl-S save"),
@@ -299,7 +297,7 @@ static void test_ed_ctrl_s_note(void) {
     PTY_AWAIT_REDRAW(s, pty_row_contains(s, ROWS - 1, "Esc save and continue"));
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc save and continue");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -310,7 +308,7 @@ static void test_ed_esc_saves_and_leaves(void) {
     ASSERT(s != NULL, "ed esc: opens");
     pty_send_str(s, "text");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    1 line", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    1 line");
     ASSERT(draft_has("text"), "ed esc: saved");
     discard(s);
     pty_close(s);
@@ -323,7 +321,7 @@ static void test_ed_ctrl_c(void) {
     pty_send_str(s, "kept");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, WAIT_MS) >= 0, "ed ctrl-c: the program quits at once");
+    ASSERT(pty_wait_exit(s) >= 0, "ed ctrl-c: the program quits at once");
     ASSERT(draft_has("kept"), "ed ctrl-c: the text was saved");
     pty_close(s);
 }
@@ -339,7 +337,7 @@ static void test_ed_unbound_keys_are_text(void) {
     ASSERT_SCREEN_CONTAINS(s, "q?:sebad");      /* no help, no menu: a letter is a letter */
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc save and continue");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -350,11 +348,11 @@ static void test_ed_resize(void) {
     ASSERT(s != NULL, "ed resize: opens");
     pty_send_str(s, "kept text");
     pty_resize(s, 60, 20);
-    ASSERT_WAIT_FOR(s, "Terminal too small", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Terminal too small");
     pty_send_key(s, PTY_KEY_ESC);               /* Esc still saves and leaves */
     pty_keys_done(s);
     pty_resize(s, 80, 24);
-    ASSERT_WAIT_FOR(s, "Body:    1 line", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    1 line");
     discard(s);
     pty_close(s);
 }
@@ -382,12 +380,12 @@ static void test_rv_e_edit_headers(void) {
     PtySession *s = review("Edit me", "x");
     ASSERT(s != NULL, "rv e: reached");
     pty_send_str(s, "e");
-    ASSERT_WAIT_FOR(s, "Edit Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Edit Message");
     ASSERT_SCREEN_CONTAINS(s, "Edit me");
     pty_send_key(s, PTY_KEY_ESC);               /* asks before it drops the edit */
-    ASSERT_WAIT_FOR(s, "Discard what was typed?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard what was typed?");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     discard(s);
     pty_close(s);
 }
@@ -397,11 +395,11 @@ static void test_rv_b_edit_body(void) {
     PtySession *s = review("Body again", "one");
     ASSERT(s != NULL, "rv b: reached");
     pty_send_str(s, "b");
-    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK, WAIT_MS);
+    ASSERT_WAIT_FOR(s, PTY_EDITOR_MARK);
     ASSERT_SCREEN_CONTAINS(s, "one");           /* the text is kept */
     pty_send_str(s, "\rtwo");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Body:    2 lines", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Body:    2 lines");
     discard(s);
     pty_close(s);
 }
@@ -425,20 +423,20 @@ static void test_rv_a_attach_prompt(void) {
     PtySession *s = review("Attach", "x");
     ASSERT(s != NULL, "rv a: reached");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);      /* the file chooser, at once */
-    ASSERT_WAIT_FOR(s, "Enter choose", WAIT_MS);        /* the status line is drawn after the title */
+    ASSERT_WAIT_FOR(s, "Add Attachment");      /* the file chooser, at once */
+    ASSERT_WAIT_FOR(s, "Enter choose");        /* the status line is drawn after the title */
     ASSERT_ROW_CONTAINS(s, ROWS - 1, "Esc cancel");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Path:");             /* no old prompt (EMAIL-309) */
     pty_send_key(s, PTY_KEY_ESC);               /* Esc cancels */
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     pty_keys_done(s);
     type_rel_to_cwd(s, g_attach);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  notes.txt");
     ASSERT_SCREEN_NOT_CONTAINS(s, "(none)");
     discard(s);
     pty_close(s);
@@ -449,7 +447,7 @@ static void test_rv_a_tab_completes(void) {
     PtySession *s = review("Complete", "x");
     ASSERT(s != NULL, "rv a tab: reached");
     pty_send_str(s, "a");
-    ASSERT_WAIT_FOR(s, "Add Attachment", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Add Attachment");
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/attachments/not", g_home);
     pty_keys_done(s);
@@ -458,7 +456,7 @@ static void test_rv_a_tab_completes(void) {
     pty_send_key(s, PTY_KEY_TAB);
     ASSERT_SCREEN_CONTAINS(s, "notes.txt");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Attach:  notes.txt", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Attach:  notes.txt");
     discard(s);
     pty_close(s);
 }
@@ -468,7 +466,7 @@ static void test_rv_colon_menu(void) {
     PtySession *s = review("Menu", "x");
     ASSERT(s != NULL, "rv menu: reached");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     ASSERT_SCREEN_CONTAINS(s, "Send");
     ASSERT_SCREEN_CONTAINS(s, "Remove an attachment");
     pty_send_key(s, PTY_KEY_ESC);               /* closes the menu only */
@@ -477,7 +475,7 @@ static void test_rv_colon_menu(void) {
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Discard draft?");
     pty_send_str(s, "-");                       /* Remove with nothing attached: nothing */
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_DOWN); pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -507,17 +505,17 @@ static void test_rv_menu_keys(void) {
     pty_keys_done(s);
     char k[2] = { rm, 0 };
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_str(s, k);
     PTY_AWAIT_REDRAW(s, (pty_screen_contains(s, "(none)")) && (pty_row_contains(s, 0, "Review: Message")));
     ASSERT_SCREEN_CONTAINS(s, "(none)");
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
     k[0] = send;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_str(s, k);
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
+    ASSERT_WAIT_FOR(s, "Yes");
     pty_send_key(s, PTY_KEY_ENTER);             /* the default is No */
     PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) &&
                  (!pty_screen_contains(s, "Message sent")) &&
@@ -526,11 +524,11 @@ static void test_rv_menu_keys(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Message sent");
     ASSERT(draft_has("x"), "rv menu keys: Enter on the default keeps the draft");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_str(s, k);
-    ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Yes");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message sent");
     pty_close(s);
 }
 
@@ -539,11 +537,11 @@ static void test_rv_send_asks_and_declines(void) {
     PtySession *s = review("Send ask", "x");
     ASSERT(s != NULL, "rv send: reached");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "alice@example.com", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "alice@example.com");
+    ASSERT_WAIT_FOR(s, "Yes");
     pty_send_key(s, PTY_KEY_ESC);               /* no sending without the yes */
     PTY_AWAIT_REDRAW(s, (pty_row_contains(s, 0, "Review: Message")) && (draft_has("x")));
     ASSERT_ROW_CONTAINS(s, 0, "Review: Message");
@@ -557,12 +555,12 @@ static void test_rv_send_yes(void) {
     PtySession *s = review("Send yes", "x");
     ASSERT(s != NULL, "rv send yes: reached");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Yes", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Yes");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message sent");
     ASSERT(!draft_has("Subject:"), "rv send yes: the draft is removed");
     pty_close(s);
 }
@@ -572,7 +570,7 @@ static void test_rv_help(void) {
     PtySession *s = review("Help", "x");
     ASSERT(s != NULL, "rv help: reached");
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Review help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review help");
     ASSERT_SCREEN_CONTAINS(s, "Press d");      /* EMAIL-323: the description is behind d */
     ASSERT_SCREEN_CONTAINS(s, "Edit headers");
     ASSERT_SCREEN_CONTAINS(s, "Edit body");
@@ -594,20 +592,20 @@ static void test_rv_discard_keys(void) {
     const char *stay[] = { "n", "N" };
     for (int i = 0; i < 2; i++) {
         pty_send_str(s, "q");
-        ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Discard draft?");
         pty_send_str(s, stay[i]);
-        ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "actions (send)");
     }
     pty_send_key(s, PTY_KEY_ESC);               /* Esc is q */
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_key(s, PTY_KEY_ESC);               /* Esc at the question: stay */
-    ASSERT_WAIT_FOR(s, "actions (send)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "actions (send)");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     ASSERT_SCREEN_CONTAINS(s, "Discard keys");
     ASSERT_SCREEN_CONTAINS(s, "alice@example.com");
     pty_send_str(s, "Y");                       /* capital Y discards */
-    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.");
     ASSERT(!draft_has("Subject:"), "rv discard: the draft is removed");
     pty_close(s);
 }
@@ -617,7 +615,7 @@ static void test_rv_ctrl_c(void) {
     PtySession *s = review("Ctrl-C", "x");
     ASSERT(s != NULL, "rv ctrl-c: reached");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, WAIT_MS) >= 0, "rv ctrl-c: the program quits at once");
+    ASSERT(pty_wait_exit(s) >= 0, "rv ctrl-c: the program quits at once");
     ASSERT(draft_has("x"), "rv ctrl-c: the draft stays");
     pty_close(s);
 }

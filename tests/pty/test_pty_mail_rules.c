@@ -26,7 +26,6 @@
 #include "ptytest.h"
 #include "pty_keys.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,11 +46,10 @@ int g_tests_failed = 0;
 
 /* ── Configuration ───────────────────────────────────────────────────── */
 
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS  600
 #define ROWS        24
 #define COLS       100
@@ -189,12 +187,12 @@ static PtySession *sync_run(const char **extra_args) {
  * manifest is still being written and flushed after it.  pty_close() sends
  * SIGTERM and, 100ms later, SIGKILL, so closing straight away can cut the
  * process off before it has written the entry the assertions look for.  The
- * old code papered over this with a fixed settle delay here and another half
+ * old code papered over this with a fixed delay here and another half
  * second in reset_all_state(); waiting for the process to actually exit is
  * both correct and faster. */
 static void sync_finish(PtySession *s) {
     if (!s) return;
-    pty_wait_exit(s, WAIT_MS);
+    pty_wait_exit(s);
     pty_close(s);
 }
 
@@ -257,7 +255,7 @@ static void test_rule_no_rules_sync_succeeds(void) {
 
     PtySession *s = sync_run(NULL);
     ASSERT(s != NULL, "no-rules sync: PTY opens");
-    ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sync complete");
     sync_finish(s);
 }
 
@@ -282,7 +280,7 @@ static void test_rule_from_glob_flags_message(void) {
 
     PtySession *s = sync_run(NULL);
     ASSERT(s != NULL, "from-glob flag: PTY opens");
-    ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sync complete");
     sync_finish(s);
 
     int flags = find_manifest_flags("Test Message");
@@ -311,7 +309,7 @@ static void test_rule_subject_glob_flags_message(void) {
 
     PtySession *s = sync_run(NULL);
     ASSERT(s != NULL, "subject-glob flag: PTY opens");
-    ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sync complete");
     sync_finish(s);
 
     int flags = find_manifest_flags("Test Message");
@@ -341,7 +339,7 @@ static void test_rule_nonmatch_no_effect(void) {
 
     PtySession *s = sync_run(NULL);
     ASSERT(s != NULL, "nonmatch rule: PTY opens");
-    ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sync complete");
     sync_finish(s);
 
     int flags = find_manifest_flags("Test Message");
@@ -374,7 +372,7 @@ static void test_rule_multiple_rules_both_apply(void) {
 
     PtySession *s = sync_run(NULL);
     ASSERT(s != NULL, "multi-rule: PTY opens");
-    ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sync complete");
     sync_finish(s);
 
     int flags = find_manifest_flags("Test Message");
@@ -403,7 +401,7 @@ static void test_rule_apply_rules_retroactive(void) {
     {
         PtySession *s = sync_run(NULL);
         ASSERT(s != NULL, "apply-rules retro: initial sync PTY opens");
-        ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Sync complete");
         sync_finish(s);
     }
 
@@ -430,8 +428,8 @@ static void test_rule_apply_rules_retroactive(void) {
         const char *args[] = {"--apply-rules", NULL};
         PtySession *s = sync_run(args);
         ASSERT(s != NULL, "apply-rules retro: --apply-rules PTY opens");
-        ASSERT_WAIT_FOR(s, "Rules applied:", WAIT_MS);
-        ASSERT_WAIT_FOR(s, "Sync complete", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Rules applied:");
+        ASSERT_WAIT_FOR(s, "Sync complete");
         sync_finish(s);
     }
 

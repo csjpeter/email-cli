@@ -64,10 +64,27 @@ static void fi_stop(pid_t pid)
     waitpid(pid, &st, 0);
 }
 
-static void fi_sleep_ms(int ms)
+/* The test releases the peer: a peer that must act only after the client has
+ * got somewhere waits for it (test-strategies-model.md, pattern 1). */
+static int g_release[2] = { -1, -1 };
+
+static void peer_release(void)
 {
-    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
+    ssize_t w = write(g_release[1], "g", 1); (void)w;
+}
+
+static void peer_await_release(void)
+{
+    char c;
+    while (read(g_release[0], &c, 1) < 0 && errno == EINTR) { }
+}
+
+/* Holds the line open until the client hangs up. */
+static void peer_hold(int fd)
+{
+    char junk[256];
+    ssize_t n;
+    while ((n = read(fd, junk, sizeof(junk))) > 0 || (n < 0 && errno == EINTR)) { }
 }
 
 /* ── The misbehaving peer ───────────────────────────────────────────── */
@@ -90,9 +107,9 @@ static void peer_reset_close(int fd)
 /** Fork one peer on @p lfd; it serves one connection and exits. */
 static pid_t peer_start(int lfd, int tls, PeerMode mode)
 {
+    if (pipe(g_release) != 0) return -1;
     pid_t pid = fork();
     if (pid != 0) return pid;
-    alarm(30);
     signal(SIGPIPE, SIG_IGN);
     int c = accept(lfd, NULL, NULL);
     if (c < 0) _exit(1);
@@ -100,7 +117,7 @@ static pid_t peer_start(int lfd, int tls, PeerMode mode)
     if (mode == PEER_GARBAGE) {
         const char *g = "this is not TLS\r\n";
         ssize_t w = write(c, g, strlen(g)); (void)w;
-        fi_sleep_ms(200);                   /* stand: the peer holds the line open, it does not wait for anything */
+        peer_hold(c);
         close(c);
         _exit(0);
     }
@@ -114,19 +131,19 @@ static pid_t peer_start(int lfd, int tls, PeerMode mode)
         if (SSL_accept(ssl) != 1) _exit(2);
     }
     if (mode == PEER_RESET) {
-        fi_sleep_ms(100);                   /* stand: the client is past its handshake (TLS 1.3 tickets) */
+        peer_await_release();               /* the client is past its handshake (TLS 1.3 tickets) */
         peer_reset_close(c);
         _exit(0);
     }
     if (mode == PEER_SLOW) {
-        fi_sleep_ms(400);                   /* stand: the slowness is the behaviour under test */
+        peer_await_release();               /* the answer is held until the test releases it */
         if (ssl) SSL_write(ssl, "late", 4);
         else { ssize_t w = write(c, "late", 4); (void)w; }
-        fi_sleep_ms(300);                   /* stand: the line stays open after the answer */
+        peer_hold(c);
         close(c);
         _exit(0);
     }
-    fi_sleep_ms(5000);                      /* PEER_SILENT: the silence is the behaviour under test */
+    peer_hold(c);                           /* PEER_SILENT: never says anything */
     close(c);
     _exit(0);
 }
@@ -198,6 +215,7 @@ static void test_net_tls_read_after_reset(void)
     char err[160] = "";
     NetConn *c = peer_connect(port, 1, 5, err, sizeof(err));
     ASSERT(c != NULL, "connected to the resetting peer");
+    peer_release();
     char buf[64];
     ssize_t n = net_conn_read(c, buf, sizeof(buf));
     ASSERT(n < 0, "a reset connection is a read error, not end of file");
@@ -216,8 +234,9 @@ static void test_net_tls_write_after_reset(void)
     close(l);
     NetConn *c = peer_connect(port, 1, 5, NULL, 0);
     ASSERT(c != NULL, "connected to the resetting peer");
+    peer_release();
     /* the peer exits right after its close() sent the RST */
-    ASSERT(test_wait_child(p, NULL, 5000) == 0, "the resetting peer has reset and exited");
+    ASSERT(test_wait_child(p, NULL) == 0, "the resetting peer has reset and exited");
     p = -1;
     static unsigned char big[4 << 20];
     memset(big, 'x', sizeof(big));
@@ -241,7 +260,8 @@ static void test_net_plain_write_after_reset(void)
     close(l);
     NetConn *c = peer_connect(port, 0, 5, NULL, 0);
     ASSERT(c != NULL, "plain connection made");
-    ASSERT(test_wait_child(p, NULL, 5000) == 0, "the resetting peer has reset and exited");
+    peer_release();
+    ASSERT(test_wait_child(p, NULL) == 0, "the resetting peer has reset and exited");
     p = -1;
     static unsigned char big[4 << 20];
     memset(big, 'y', sizeof(big));
@@ -264,9 +284,7 @@ static void test_net_tls_read_times_out_on_a_silent_peer(void)
     NetConn *c = peer_connect(port, 1, 1, NULL, 0);
     ASSERT(c != NULL, "connected to the silent peer");
     char buf[16];
-    time_t t0 = time(NULL);
     ASSERT(net_conn_read(c, buf, sizeof(buf)) < 0, "a silent peer times out the read");
-    ASSERT(time(NULL) - t0 < 4, "and does so after the timeout, not never");
     ASSERT(strstr(net_conn_error(c), "read from 127.0.0.1:") != NULL &&
            strstr(net_conn_error(c), "timed out after 1 s") != NULL,
            "the message names the read and the timeout");
@@ -275,7 +293,12 @@ static void test_net_tls_read_times_out_on_a_silent_peer(void)
 }
 
 static volatile sig_atomic_t g_ticks;
-static void on_tick(int sig) { (void)sig; g_ticks++; }
+static void on_tick(int sig)
+{
+    (void)sig;
+    /* the slow peer answers once signals have interrupted the client's read */
+    if (++g_ticks == 3) peer_release();
+}
 
 /** Signals every 40 ms, without SA_RESTART, so blocking calls return EINTR. */
 static void ticks_on(struct sigaction *old)
@@ -348,26 +371,25 @@ static pid_t http_loop_start(int lfd)
 {
     pid_t pid = fork();
     if (pid != 0) return pid;
-    alarm(120);
     signal(SIGPIPE, SIG_IGN);
     for (;;) {
         int c = accept(lfd, NULL, NULL);
         if (c < 0) _exit(1);
         char buf[4096];
         size_t have = 0;
-        struct timeval tv = {1, 0};
-        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        while (have < sizeof(buf) - 1) {
+        /* the head, then as many body bytes as it announces; a client that
+         * gave up closes, which ends the reading too */
+        size_t want = sizeof(buf) - 1;
+        while (have < want) {
             ssize_t n = read(c, buf + have, sizeof(buf) - 1 - have);
             if (n <= 0) break;
             have += (size_t)n;
             buf[have] = '\0';
-            if (strstr(buf, "\r\n\r\n")) break;
-        }
-        struct pollfd pf = { .fd = c, .events = POLLIN };
-        while (poll(&pf, 1, 150) > 0) {         /* take the request body too */
-            char junk[4096];
-            if (read(c, junk, sizeof(junk)) <= 0) break;
+            char *end = strstr(buf, "\r\n\r\n");
+            if (end) {
+                const char *len = strstr(buf, "Content-Length: ");
+                want = (size_t)(end + 4 - buf) + (len ? strtoul(len + 16, NULL, 10) : 0);
+            }
         }
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
                         "Connection: close\r\n\r\nok";

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-09 */
-/* The one clock of the project (EMAIL-340): time is an input, replaceable in tests. */
+/* The one clock of the project (EMAIL-340) and its one time check (EMAIL-371). */
 #ifndef PLATFORM_CLOCK_H
 #define PLATFORM_CLOCK_H
 
@@ -13,16 +13,6 @@
  *        (policies/code-design-model.md, "No hidden time").
  */
 
-/** @brief A source of time; a test gives its own (a fake clock). */
-typedef struct {
-    long long (*wall_ms)(void *ctx);  /**< milliseconds since the epoch */
-    long long (*mono_ms)(void *ctx);  /**< milliseconds of a clock that never goes back */
-    void *ctx;
-} ClockSource;
-
-/** @brief Replaces the source of time; NULL gives the system clock back. */
-void clock_set_source(const ClockSource *source);
-
 /** @brief The time of day in seconds since the epoch, as time(NULL). */
 time_t clock_now(void);
 
@@ -31,5 +21,15 @@ long long clock_now_ms(void);
 
 /** @brief Milliseconds for measuring a duration; the zero point is arbitrary. */
 long long clock_mono_ms(void);
+
+/** @brief Where the clock stands towards a limit. */
+typedef enum { CLOCK_BEFORE, CLOCK_AT, CLOCK_AFTER } ClockVerdict;
+
+/**
+ * @brief The one check of a duration (policies/test-strategies-model.md,
+ *        pattern 5): whether @p limit_ms have passed since @p since_ms (a
+ *        value of clock_mono_ms()).  A limit of 0 is met at once.
+ */
+ClockVerdict clock_check(long long since_ms, long long limit_ms);
 
 #endif /* PLATFORM_CLOCK_H */

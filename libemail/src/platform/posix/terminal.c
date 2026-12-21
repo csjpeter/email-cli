@@ -21,6 +21,7 @@
 #include <termios.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <time.h>
 
@@ -121,24 +122,41 @@ static void show_too_small_notice(void) {
     }
 }
 
+/* Whether something is waiting for the program: input on @p fd, or a resize
+ * held back by the caller's signal mask (the wait that follows wakes for it at
+ * once and redraws, EMAIL-344). */
+static int input_waits(int fd) {
+    struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+    if (poll(&pfd, 1, 0) != 0) return 1;
+    sigset_t held;
+    return sigpending(&held) == 0 && sigismember(&held, SIGWINCH) == 1;
+}
+
+void terminal_hold_interrupt(int hold) {
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGINT);
+    sigprocmask(hold ? SIG_BLOCK : SIG_UNBLOCK, &s, NULL);
+}
+
 void terminal_idle_mark(int fd) {
     const char *path = getenv("EMAIL_TUI_KEY_LOG");
-    if (!path || !*path) return;
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);          /* before the check, see terminal.h */
-    struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
-    if (poll(&pfd, 1, 0) != 0) return;           /* not idle: input is waiting */
-    /* A resize held back by the caller's signal mask is waiting too: the
-     * wait that follows wakes for it at once and redraws (EMAIL-344). */
-    sigset_t held;
-    if (sigpending(&held) == 0 && sigismember(&held, SIGWINCH) == 1) return;
-    fflush(stdout);
-    static unsigned long seq;
+    if (!path || !*path || input_waits(fd)) return;
+    fflush(stdout);                     /* before the lock: it may block */
     FILE *f = fopen(path, "a");
     if (!f) return;
-    fprintf(f, "idle %lu %lld\n", ++seq,
-            (long long)t.tv_sec * 1000000000LL + t.tv_nsec);
-    fclose(f);
+    /* The one who gives the input holds the lock while doing so: a record is
+     * checked and written wholly before or wholly after it (EMAIL-371). */
+    while (flock(fileno(f), LOCK_EX | LOCK_NB) != 0) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        if ((errno != EWOULDBLOCK && errno != EINTR) || poll(&pfd, 1, 1) > 0) {
+            fclose(f);
+            return;                     /* input came: not idle */
+        }
+    }
+    static unsigned long seq;
+    if (!input_waits(fd)) fprintf(f, "idle %lu\n", ++seq);
+    fclose(f);                          /* writes, then releases the lock */
 }
 
 /* Waits for input.  Returns 1 when a key is ready, 0 when the terminal was

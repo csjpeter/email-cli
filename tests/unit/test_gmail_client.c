@@ -130,7 +130,7 @@ static int make_mock_listener(int *port_out) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     /* 3-second accept() timeout so server children don't hang when the test
      * returns early due to an ASSERT failure before connecting. */
-    struct timeval acc_tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval acc_tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &acc_tv, sizeof(acc_tv));
     struct sockaddr_in addr = {0};
     addr.sin_family      = AF_INET;
@@ -338,7 +338,7 @@ static void run_mock_http_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         mock_handle_one(cfd);
         close(cfd);
@@ -381,7 +381,7 @@ static GmailClient *make_test_client(int port) {
 
 static void wait_child(pid_t pid) {
     /* Reap the mock; killed after 5 s so a test that never connected cannot hang. */
-    (void)test_wait_child(pid, NULL, 5000);
+    (void)test_wait_child(pid, NULL);
 }
 
 /* ── Tests using the mock HTTP server ─────────────────────────────── */
@@ -764,7 +764,7 @@ static void run_404_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -889,7 +889,7 @@ static void run_500_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -938,7 +938,7 @@ static void run_noraw_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -984,7 +984,7 @@ static void run_history_expired_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -1029,7 +1029,7 @@ static void run_history_503_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -1116,7 +1116,7 @@ static void run_delete_500_server(int listen_fd, int count) {
     for (int i = 0; i < count; i++) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli, &cli_len);
         if (cfd < 0) break;
-        struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buf[2048];
         mock_read_request(cfd, buf, (int)sizeof(buf));
@@ -1293,7 +1293,7 @@ static pid_t start_canned_server(int *port_out, const char *status, const char *
     if (pid == 0) {
         int cfd = accept(listen_fd, NULL, NULL);
         if (cfd >= 0) {
-            struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+            struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
             setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             char buf[8192];
             mock_read_request(cfd, buf, (int)sizeof(buf));

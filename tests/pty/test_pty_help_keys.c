@@ -19,7 +19,6 @@
 #include "ptytest.h"
 #include "pty_keys.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,11 +36,10 @@ int g_tests_failed = 0;
 #define ROWS 24
 #define COLS 80
 #define STATUS_ROW (ROWS - 1)
-#define WAIT_MS (6000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS 400
 
 static pid_t g_mock_pid = -1;
@@ -132,19 +130,19 @@ static PtySession *at_rules(int n) {
     write_rules_n(n);
     PtySession *s = tui_open();
     if (!s) return NULL;
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_str(s, "l");
-    if (pty_wait_for(s, "Rules for", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Rules for") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -154,7 +152,7 @@ static PtySession *at_form(int n) {
     PtySession *s = at_rules(n);
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Edit rule for testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Edit rule for testuser") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -195,7 +193,7 @@ static PtySession *at_accounts(void) {
     make_home("a");
     PtySession *s = tui_open();
     if (!s) return NULL;
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -204,7 +202,7 @@ static PtySession *at_folders(void) {
     PtySession *s = at_accounts();
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -216,7 +214,7 @@ static PtySession *at_list(void) {
     for (int i = 0; i < 6; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -225,7 +223,7 @@ static PtySession *at_reader(void) {
     PtySession *s = at_list();
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "From:", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "From:") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -249,7 +247,7 @@ static void help_cycle(PtySession *s, const char *title, const char *row,
     const char *inert[]   = { "x", "h", "Enter", "Tab", "F1", "?", "Left", "Right", "Del", NULL };
     for (int i = 0; closers[i]; i++) {
         press(s, "?");
-        CHECK(s, pty_wait_for(s, title, WAIT_MS) == 0, "%s: ? opens '%s'", closers[i], title);
+        CHECK(s, pty_wait_for(s, title) == 0, "%s: ? opens '%s'", closers[i], title);
         CHECK(s, pty_screen_contains(s, row), "%s: the help lists '%s'", title, row);
         CHECK(s, pty_screen_contains(s, "Press d"), "%s: the first line reminds of d", title);
         CHECK(s, pty_screen_contains(s, behind), "%s: the view stays behind", title);
@@ -270,11 +268,11 @@ static void help_cycle(PtySession *s, const char *title, const char *row,
 static void help_describe(PtySession *s, const char *title, const char *behind,
                           const char *desc, const char *col_title, const char *col_text) {
     press(s, "?");
-    CHECK(s, pty_wait_for(s, title, WAIT_MS) == 0, "%s: ? opens the page for d", title);
+    CHECK(s, pty_wait_for(s, title) == 0, "%s: ? opens the page for d", title);
     CHECK(s, pty_screen_contains(s, "Press d"), "%s: the first line reminds of d", title);
     CHECK(s, !pty_screen_contains(s, desc), "%s: the page itself carries no description", title);
     press(s, "d");
-    CHECK(s, pty_wait_for(s, desc, WAIT_MS) == 0, "%s: d shows the description '%s'", title, desc);
+    CHECK(s, pty_wait_for(s, desc) == 0, "%s: d shows the description '%s'", title, desc);
     CHECK(s, pty_screen_contains(s, " view"), "%s: the description dialog is titled '... view'", title);
     if (col_title) {
         CHECK(s, pty_screen_contains(s, col_title) && pty_screen_contains(s, col_text),
@@ -290,7 +288,7 @@ static void help_describe(PtySession *s, const char *title, const char *behind,
 static void help_scroll(PtySession *s, const char *title) {
     const char *keys[] = { "PgDn", "End", "Down", "Up", "Home", "PgUp", "j", "k", NULL };
     press(s, "?");
-    CHECK(s, pty_wait_for(s, title, WAIT_MS) == 0, "%s: opens for scrolling", title);
+    CHECK(s, pty_wait_for(s, title) == 0, "%s: opens for scrolling", title);
     for (int i = 0; keys[i]; i++) {
         press(s, keys[i]);
         CHECK(s, pty_screen_contains(s, title), "%s: %s keeps the overlay open", title, keys[i]);
@@ -303,7 +301,7 @@ static void help_scroll(PtySession *s, const char *title) {
  * it says it does nothing).  A long help is looked through with PgDn. */
 static void help_lists_backspace(PtySession *s, const char *title) {
     press(s, "?");
-    CHECK(s, pty_wait_for(s, title, WAIT_MS) == 0, "%s: opens for the Backspace row", title);
+    CHECK(s, pty_wait_for(s, title) == 0, "%s: opens for the Backspace row", title);
     int found = pty_screen_contains(s, "Backspace");
     for (int i = 0; !found && i < 6; i++) {
         press(s, "PgDn");
@@ -346,7 +344,7 @@ static void test_hk_list(void) {
     /* The list help is longer than the 80x24 screen: End shows its last rows,
      * Home the first ones again. */
     press(s, "?");
-    CHECK(s, pty_wait_for(s, "Message list help", WAIT_MS) == 0, "long help opens");
+    CHECK(s, pty_wait_for(s, "Message list help") == 0, "long help opens");
     press(s, "End");
     CHECK(s, pty_screen_contains(s, "Help") && !pty_screen_contains(s, "move the cursor down"),
           "End scrolls the long help to its last rows");

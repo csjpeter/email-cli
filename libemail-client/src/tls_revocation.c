@@ -75,7 +75,10 @@ static const char *state_dir(void)
 
 /* ── HTTP fetch (OCSP request, CRL download) ────────────────────────── */
 
-typedef struct { unsigned char *data; size_t len; int overflow; } Body;
+typedef struct {
+    unsigned char *data; size_t len; int overflow;
+    char err[128];                      /* why a fetch failed */
+} Body;
 
 static size_t body_append(void *ptr, size_t size, size_t nmemb, void *ud)
 {
@@ -95,7 +98,10 @@ static size_t body_append(void *ptr, size_t size, size_t nmemb, void *ud)
 static int http_fetch(const char *url, const unsigned char *post, size_t post_len,
                       Body *out)
 {
-    if (strncmp(url, "http://", 7) != 0) return -1;   /* OCSP and CRLs are plain HTTP */
+    if (strncmp(url, "http://", 7) != 0) {                /* OCSP and CRLs are plain HTTP */
+        snprintf(out->err, sizeof(out->err), "not an http:// address");
+        return -1;
+    }
     const char *hdr[] = { "Content-Type: application/ocsp-request", NULL };
     HttpRequest req = {
         .method = post ? "POST" : "GET", .url = url,
@@ -107,8 +113,9 @@ static int http_fetch(const char *url, const unsigned char *post, size_t post_le
     long code = 0;
     char *data = NULL;
     size_t len = 0;
-    char err[128];
-    if (http_request(&req, &code, &data, &len, err, sizeof(err)) != 0 || code != 200) {
+    out->err[0] = '\0';
+    if (http_request(&req, &code, &data, &len, out->err, sizeof(out->err)) != 0 || code != 200) {
+        if (!out->err[0]) snprintf(out->err, sizeof(out->err), "%s answered HTTP %ld", url, code);
         free(data);
         return -1;
     }
@@ -179,7 +186,7 @@ static int ocsp_check(X509 *cert, X509 *issuer, STACK_OF(X509) *chain,
         int frc = der_len > 0 ? http_fetch(url, der, (size_t)der_len, &body) : -1;
         OPENSSL_free(der);
         OCSP_REQUEST_free(req);
-        if (frc != 0) continue;
+        if (frc != 0) { snprintf(why, why_len, "no OCSP responder could be reached: %.150s", body.err); continue; }
         const unsigned char *p = body.data;
         OCSP_RESPONSE *resp = d2i_OCSP_RESPONSE(NULL, &p, (long)body.len);
         free(body.data);
@@ -351,7 +358,7 @@ static int crl_check(X509 *cert, X509 *issuer, char *why, size_t why_len)
 TlsRevStatus tls_revocation_check(X509 *cert, STACK_OF(X509) *chain,
                                   X509_STORE *store, char *why, size_t why_len)
 {
-    char w_ocsp[160] = "", w_crl[160] = "";
+    char w_ocsp[200] = "", w_crl[160] = "";
     char local[8];
     if (!why) { why = local; why_len = sizeof(local); }
     why[0] = '\0';

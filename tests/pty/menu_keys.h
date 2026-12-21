@@ -99,7 +99,7 @@ static int menu_letters_ok(const MenuRow *rows, int n) {
 #define ASSERT_MENU_LETTERS(s, screen_rows, rows, n, want, nwant, what)                    \
     do {                                                                                   \
         pty_send_str((s), "-");                                                            \
-        ASSERT_WAIT_FOR((s), "Actions", WAIT_MS);                                          \
+        ASSERT_WAIT_FOR((s), "Actions");                                          \
         pty_keys_done(s);                                                              \
         (n) = menu_read((s), (rows), (screen_rows));                                       \
         if ((n) != (nwant) + 0 && (n) != -2) menu_dump((rows), (n));                       \

@@ -23,7 +23,6 @@
 #include "ptytest.h"
 #include "pty_keys.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include "pty_editor.h"
 
@@ -42,11 +41,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
-    pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
+    pty_wait_for((s), "Yes"); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -68,11 +67,10 @@ static pid_t g_smtp_pid = -1;
 static int   g_imap_port = 0;   /* both ports are picked by the kernel */
 static int   g_smtp_port = 0;
 
-#define WAIT_MS (8000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS   400
 #define ROWS 24
 #define COLS 120
@@ -194,10 +192,10 @@ static PtySession *tui_open_to_folders(void) {
     write_config();
     PtySession *s = tui_run();
     if (!s) return NULL;
-    if (pty_wait_for(s, "testuser", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "testuser") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Folders", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Folders") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -210,10 +208,10 @@ static PtySession *tui_open_to_inbox(void) {
     if (!s) return NULL;
     pty_send_key(s, PTY_KEY_HOME);
     for (int i = 0; i < 6; i++) { pty_send_key(s, PTY_KEY_DOWN); pty_keys_done(s); }
-    if (pty_wait_for(s, "INBOX", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "INBOX") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -285,7 +283,7 @@ static void test_successful_send_saves_locally(void) {
 
     /* Press 'c' to open compose dialog */
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     /* Fill To: field and Tab to Subject */
@@ -300,11 +298,11 @@ static void test_successful_send_saves_locally(void) {
     /* US-85: the post-compose review screen replaced the old "Send? [y/n]"
      * prompt; 's' sends from there. */
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Message sent.", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "Message sent.");
+    ASSERT_WAIT_FOR(s, "Saved locally");
     pty_keys_done(s);
     ASSERT_SEND_SCREEN_WHOLE(s, "Saved locally.");
     ASSERT_ROW_CONTAINS(s, 3, "  Message sent.");
@@ -327,7 +325,7 @@ static void test_failed_send_saves_to_drafts(void) {
     ASSERT(s != NULL, "TC-SL-02: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
 
     pty_send_str(s, "recipient@example.com");
@@ -341,10 +339,10 @@ static void test_failed_send_saves_to_drafts(void) {
     /* US-85: the post-compose review screen replaced the old "Send? [y/n]"
      * prompt; 's' sends from there. */
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Sending", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Saved to Drafts", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Sending");
+    ASSERT_WAIT_FOR(s, "Saved to Drafts");
     pty_keys_done(s);
     ASSERT_SEND_SCREEN_WHOLE(s, "Saved to Drafts");
     ASSERT_ROW_CONTAINS(s, 3, "  Send failed. Saving to Drafts...");
@@ -367,7 +365,7 @@ static void test_sync_uploads_pending_and_clears_queue(void) {
     ASSERT(s != NULL, "TC-SL-03 setup: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
     pty_send_str(s, "recipient@example.com");
     pty_send_key(s, PTY_KEY_TAB);
@@ -378,9 +376,9 @@ static void test_sync_uploads_pending_and_clears_queue(void) {
     /* US-85: the post-compose review screen replaced the old "Send? [y/n]"
      * prompt; 's' sends from there. */
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Saved locally");
     pty_close(s);
 
     ASSERT(pending_has_folder("Sent"), "TC-SL-03 setup: Sent entry queued before sync");
@@ -388,7 +386,7 @@ static void test_sync_uploads_pending_and_clears_queue(void) {
     /* Run email-sync to upload the pending message */
     PtySession *ss = sync_run(NULL);
     ASSERT(ss != NULL, "TC-SL-03: email-sync started");
-    ASSERT_WAIT_FOR(ss, "uploaded", WAIT_MS);
+    ASSERT_WAIT_FOR(ss, "uploaded");
     pty_close(ss);
 
     /* Queue should now be empty */
@@ -407,7 +405,7 @@ static void test_pending_queue_survives_restart(void) {
     ASSERT(s != NULL, "TC-SL-04 setup: reached inbox");
 
     pty_send_str(s, "c");
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_keys_done(s);
     pty_send_str(s, "recipient@example.com");
     pty_send_key(s, PTY_KEY_TAB);
@@ -418,9 +416,9 @@ static void test_pending_queue_survives_restart(void) {
     /* US-85: the post-compose review screen replaced the old "Send? [y/n]"
      * prompt; 's' sends from there. */
     ASSERT(pty_editor_type_and_leave(s, "Test body") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Saved locally");
     pty_close(s);
 
     ASSERT(pending_has_folder("Sent"), "TC-SL-04: Sent entry in queue after send");

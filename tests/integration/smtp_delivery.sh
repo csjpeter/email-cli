@@ -72,6 +72,13 @@ CFG
 chmod 0600 ~/.config/email-cli/accounts/$1/config.ini"
 }
 mkcfg sender@mail.example.org mail.example.org 465 || { fail "1.2 config written"; exit 1; }
+# shellcheck source=../common/wait.sh
+. "$SCRIPT_DIR/../common/wait.sh"
+box_holds() {
+    BOX=$(testenv_exec cat /var/mail/rcpt)
+    printf '%s' "$BOX" | grep -q -- "$1"
+}
+
 CFGTXT=$(testenv_exec su sender -c 'cat ~/.config/email-cli/accounts/sender@mail.example.org/config.ini')
 check_not_contains "1.2 verification is on (no SSL_NO_VERIFY)" "SSL_NO_VERIFY" "$CFGTXT"
 
@@ -82,12 +89,7 @@ echo "$OUT"
 [ "$RC" -eq 0 ] && ok "2.1 send exits 0" || fail "2.1 send exits 0 (status $RC)"
 check_contains "2.2 send reports success" "Message sent" "$OUT"
 
-BOX=""
-for _ in $(seq 1 30); do
-    BOX=$(testenv_exec cat /var/mail/rcpt)
-    printf '%s' "$BOX" | grep -q "hello-itest-body" && break
-    sleep 1
-done
+wait_for box_holds "hello-itest-body"
 check_contains "2.3 the message is in the mailbox"      "hello-itest-body"            "$BOX"
 check_contains "2.4 Subject header arrived"             "^Subject: ITEST plain"       "$BOX"
 check_contains "2.5 To header arrived"                  "^To: .*rcpt@mail.example.org" "$BOX"
@@ -99,12 +101,7 @@ OUT=$(testenv_exec su sender -c 'email-cli --account sender@mail.example.org -q 
 RC=$?
 echo "$OUT"
 [ "$RC" -eq 0 ] && ok "3.1 send with attachment exits 0" || fail "3.1 send with attachment exits 0 (status $RC)"
-BOX=""
-for _ in $(seq 1 30); do
-    BOX=$(testenv_exec cat /var/mail/rcpt)
-    printf '%s' "$BOX" | grep -q "ITEST attach" && break
-    sleep 1
-done
+wait_for box_holds "ITEST attach"
 check_contains "3.2 the attachment message arrived"     "^Subject: ITEST attach"      "$BOX"
 check_contains "3.3 it carries the file name"           "filename=\"note.txt\""     "$BOX"
 # "hello-attachment" in base64

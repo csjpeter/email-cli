@@ -17,6 +17,7 @@
 #include <pthread.h>
 #include <arpa/inet.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -80,9 +81,13 @@ static int no_child_runs(void *arg)
     return r < 0;                             /* ECHILD: none at all */
 }
 
-int test_children_left(int ms)
+int test_children_left(void)
 {
-    if (test_wait_until(no_child_runs, NULL, ms) == 0) return 0;
+    while (!no_child_runs(NULL) && !test_hang_over()) {
+        struct timespec ts = {0, TEST_POLL_MS * 1000L * 1000L};
+        nanosleep(&ts, NULL);   /* the poll interval, not a guess at a duration */
+    }
+    if (no_child_runs(NULL)) return 0;
     DIR *d = opendir("/proc");
     if (!d) { perror("/proc"); return 1; }
     int left = 0;
@@ -110,7 +115,8 @@ int test_children_left(int ms)
 static void check_children_at_exit(void)
 {
     if (g_guard != getpid()) return;
-    if (test_children_left(2000) == 0) return;
+    test_hang_begin();
+    if (test_children_left() == 0) return;
     fflush(NULL);
     _exit(EXIT_FAILURE);
 }
@@ -287,7 +293,6 @@ pid_t test_spawn_mock(const char *bin, const char *prefix, int want_port,
     static int seq;
     char portfile[PATH_MAX], logfile[PATH_MAX], var[128], num[16];
     int n = ++seq;
-    if (require_quiet_machine("the start of a mock server") != 0) return -1;
     snprintf(portfile, sizeof(portfile), "%s/mock-%s-%d.port",
              test_scratch_dir(), prefix, n);
     snprintf(logfile, sizeof(logfile), "%s/mock-%s-%d.log",
@@ -319,25 +324,20 @@ pid_t test_spawn_mock(const char *bin, const char *prefix, int want_port,
     }
 
     struct mock_up m = { portfile, pid, 0, 0 };
-    if (test_wait_until(mock_published, &m, 10000) == 0) {
-        if (m.exited) {
-            char log[2048] = "";
-            (void)read_file(logfile, log, sizeof(log));
-            fprintf(stderr, "test_spawn_mock: %s exited before it listened:\n%s\n",
-                    bin, log);
-            return -1;
-        }
-        if (port_out) *port_out = m.port;
-        int slot = g_nmock_logs % MAX_MOCK_LOGS;
-        g_mock_logs[slot].pid = pid;
-        snprintf(g_mock_logs[slot].path, PATH_MAX, "%s", logfile);
-        g_nmock_logs++;
-        return pid;
+    test_wait_until(mock_published, &m);
+    if (m.exited) {
+        char log[2048] = "";
+        (void)read_file(logfile, log, sizeof(log));
+        fprintf(stderr, "test_spawn_mock: %s exited before it listened:\n%s\n",
+                bin, log);
+        return -1;
     }
-    fprintf(stderr, "test_spawn_mock: %s did not publish a port in 10 s\n", bin);
-    kill(pid, SIGKILL);
-    waitpid(pid, NULL, 0);
-    return -1;
+    if (port_out) *port_out = m.port;
+    int slot = g_nmock_logs % MAX_MOCK_LOGS;
+    g_mock_logs[slot].pid = pid;
+    snprintf(g_mock_logs[slot].path, PATH_MAX, "%s", logfile);
+    g_nmock_logs++;
+    return pid;
 }
 
 const char *test_mock_log(pid_t pid)
@@ -367,12 +367,6 @@ static int log_reached(void *arg)
     return test_log_count(w->path, w->needle) >= w->want;
 }
 
-int test_log_wait(const char *path, const char *needle, int want, int ms)
-{
-    struct log_want w = { path, needle, want };
-    return test_wait_until(log_reached, &w, ms);
-}
-
 static long long now_ms(void)
 {
     struct timespec ts;
@@ -380,15 +374,57 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-int test_wait_until(int (*cond)(void *arg), void *arg, int ms)
+/* The one hang limit: the end of the running test, in now_ms() time. */
+static long long g_hang_at;
+
+void test_hang_begin(void)
 {
-    long long end = now_ms() + ms;
-    for (;;) {
-        if (cond(arg)) return 0;
-        if (now_ms() >= end) return -1;
-        struct timespec ts = {0, TEST_POLL_MS * 1000L * 1000L};
-        nanosleep(&ts, NULL);   /* the poll interval, not a guess at a duration */
+    g_hang_at = now_ms() + (long long)g_test_alarm_s * 1000;
+}
+
+int test_hang_left_ms(void)
+{
+    if (!g_hang_at) test_hang_begin();     /* a wait outside RUN_TEST */
+    long long left = g_hang_at - now_ms();
+    if (left < 1) return 1;
+    return left > INT_MAX ? INT_MAX : (int)left;
+}
+
+int test_hang_over(void)
+{
+    if (!g_hang_at) test_hang_begin();
+    return now_ms() >= g_hang_at;
+}
+
+void test_hang(const char *file, int line, const char *what)
+{
+    fflush(stdout);
+    fprintf(stderr, "HANG %s:%d: waited up to the hang limit of a test (%d s) for: %s\n",
+            file, line, g_test_alarm_s, what);
+    exit(EXIT_FAILURE);                    /* atexit: what was started is stopped */
+}
+
+static void poll_step(void)
+{
+    struct timespec ts = {0, TEST_POLL_MS * 1000L * 1000L};
+    nanosleep(&ts, NULL);   /* the poll interval, not a guess at a duration */
+}
+
+int test_wait_until_(int (*cond)(void *arg), void *arg, const char *what, TestAt at)
+{
+    while (!cond(arg)) {
+        if (test_hang_over()) test_hang(at.file, at.line, what);
+        poll_step();
     }
+    return 0;
+}
+
+int test_log_wait_(const char *path, const char *needle, int want, TestAt at)
+{
+    struct log_want w = { path, needle, want };
+    char what[PATH_MAX + 256];
+    snprintf(what, sizeof(what), "%d line(s) with \"%s\" in %s", want, needle, path);
+    return test_wait_until_(log_reached, &w, what, at);
 }
 
 struct child_want { pid_t pid; int *status; };
@@ -403,19 +439,23 @@ static int child_exited(void *arg)
     return 1;
 }
 
-int test_wait_child(pid_t pid, int *status, int ms)
+int test_wait_child_(pid_t pid, int *status, const char *file, int line)
 {
     if (pid <= 0) return -1;
     struct child_want c = { pid, status };
     /* ECHILD: a SIGCHLD handler of the code under test (bg_sync_sigchld)
      * reaped it already, so it has exited; its status is unknown then. */
-    if (test_wait_until(child_exited, &c, ms) == 0) return 0;
-    fprintf(stderr, "test_wait_child: pid %d still runs after %d ms: killed\n",
-            (int)pid, ms);
-    kill(pid, SIGKILL);
-    int st = 0;
-    if (waitpid(pid, &st, 0) == pid && status) *status = st;
-    return 1;
+    while (!child_exited(&c)) {
+        if (test_hang_over()) {
+            char what[64];
+            kill(pid, SIGKILL);
+            waitpid(pid, NULL, 0);
+            snprintf(what, sizeof(what), "the exit of child %d (killed)", (int)pid);
+            test_hang(file, line, what);
+        }
+        poll_step();
+    }
+    return 0;
 }
 
 static int port_accepts(void *arg)
@@ -432,9 +472,11 @@ static int port_accepts(void *arg)
     return ok;
 }
 
-int test_wait_port(int port, int ms)
+int test_wait_port_(int port, const char *file, int line)
 {
-    return test_wait_until(port_accepts, &port, ms);
+    char what[64];
+    snprintf(what, sizeof(what), "a listener on 127.0.0.1:%d", port);
+    return test_wait_until_(port_accepts, &port, what, (TestAt){ file, line });
 }
 
 static int file_exists(void *arg)
@@ -442,9 +484,9 @@ static int file_exists(void *arg)
     return access((const char *)arg, F_OK) == 0;
 }
 
-int test_wait_file(const char *path, int ms)
+int test_wait_file_(const char *path, const char *file, int line)
 {
-    return test_wait_until(file_exists, (void *)path, ms);
+    return test_wait_until_(file_exists, (void *)path, path, (TestAt){ file, line });
 }
 
 static int proc_sleeps(void *arg)
@@ -456,9 +498,33 @@ static int proc_sleeps(void *arg)
     return rp && rp[1] == ' ' && rp[2] == 'S';
 }
 
-int test_wait_sleeping(pid_t pid, int ms)
+int test_wait_sleeping_(pid_t pid, const char *file, int line)
 {
-    return test_wait_until(proc_sleeps, &pid, ms);
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    if (access(path, R_OK) != 0) return -1;
+    return test_wait_until_(proc_sleeps, &pid, "the process to sleep in a wait for input", (TestAt){ file, line });
+}
+
+/* Sleeping in a call, or exited and not yet reaped. */
+static int proc_idle(void *arg)
+{
+    pid_t pid = *(const pid_t *)arg;
+    if (proc_sleeps(arg)) return 1;
+    siginfo_t si;
+    memset(&si, 0, sizeof(si));
+    if (waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT) != 0)
+        return errno == ECHILD;                    /* already reaped */
+    return si.si_pid == pid;
+}
+
+void test_stop_mock_(pid_t pid, const char *file, int line)
+{
+    if (pid <= 0) return;
+    (void)test_wait_until_(proc_idle, &pid, "the mock to wait for a further client", (TestAt){ file, line });
+    if (kill(pid, SIGTERM) != 0 && errno != ESRCH)
+        fprintf(stderr, "%s:%d: kill of mock %d: %s\n", file, line, (int)pid, strerror(errno));
+    (void)test_wait_child_(pid, NULL, file, line);
 }
 
 int test_unused_port(void)
@@ -477,47 +543,48 @@ int test_unused_port(void)
     return port;
 }
 
-long long test_now_ns(void)
+int test_key_log_lock(const char *path)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) { fprintf(stderr, "key log %s: %s\n", path, strerror(errno)); return -1; }
+    while (flock(fd, LOCK_EX) != 0 && errno == EINTR) { }
+    return fd;
 }
 
-long long test_key_log_last(const char *path)
+long test_key_log_size(const char *path)
 {
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;                       /* the program has not got there yet */
-    char tail[128];
-    if (fseek(f, -(long)(sizeof tail - 1), SEEK_END) != 0) rewind(f);
-    size_t n = fread(tail, 1, sizeof tail - 1, f);
-    fclose(f);
-    tail[n] = '\0';
-    long long ns = 0;
-    for (char *p = strstr(tail, "idle "); p; p = strstr(p + 5, "idle ")) {
-        unsigned long seq;
-        long long v;
-        if (strchr(p, '\n') && sscanf(p, "idle %lu %lld", &seq, &v) == 2) ns = v;
+    struct stat st;
+    return stat(path, &st) == 0 ? (long)st.st_size : 0;
+}
+
+long test_key_log_unlock(int fd)
+{
+    struct stat st;
+    long size = fd >= 0 && fstat(fd, &st) == 0 ? (long)st.st_size : 0;
+    if (fd >= 0) {
+        flock(fd, LOCK_UN);                 /* also for a copy a fork made */
+        close(fd);
     }
-    return ns;
+    return size;
 }
 
-typedef struct { const char *path; long long after; } KeyLogWait;
+typedef struct { const char *path; long size; } KeyLogWait;
 
 static int key_log_passed(void *arg)
 {
     const KeyLogWait *w = arg;
-    return test_key_log_last(w->path) > w->after;
+    return test_key_log_size(w->path) > w->size;
 }
 
-int test_key_log_wait(const char *path, long long after_ns, int ms)
+int test_key_log_wait_(const char *path, long size, const char *file, int line)
 {
-    KeyLogWait w = { path, after_ns };
-    return test_wait_until(key_log_passed, &w, ms);
+    KeyLogWait w = { path, size };
+    return test_wait_until_(key_log_passed, &w, "a later idle record of the program's key log",
+                            (TestAt){ file, line });
 }
 
 int g_test_depth;
-int g_test_alarm_s = 900;
+int g_test_alarm_s = 300;
 int g_sub_selected;
 
 static timer_t g_ceiling;
@@ -534,11 +601,12 @@ void test_ceiling_start(int seconds)
     struct sigevent ev;
     struct itimerspec its;
     test_ceiling_stop();
+    test_hang_begin();
     memset(&ev, 0, sizeof ev);
     memset(&its, 0, sizeof its);
     ev.sigev_notify = SIGEV_SIGNAL;
     ev.sigev_signo = SIGRTMIN;     /* default action: ends the process */
-    its.it_value.tv_sec = seconds;
+    its.it_value.tv_sec = seconds + seconds / 10 + 1;  /* a wait names its event first */
     if (timer_create(CLOCK_MONOTONIC, &ev, &g_ceiling) != 0 ||
         timer_settime(g_ceiling, 0, &its, NULL) != 0) {
         perror("test ceiling");
@@ -554,61 +622,6 @@ int test_sub_selected(const char *name)
     if (fnmatch(f, name, 0) != 0) return 0;
     g_sub_selected++;
     return 1;
-}
-
-int test_wait_scale(void)
-{
-    const char *e = getenv("EMAIL_TEST_WAIT_SCALE");
-    int n = e ? atoi(e) : 1;
-    return n > 0 ? n : 1;
-}
-
-/* The 1-minute load wanted below: more than this per core is a machine that is
- * oversubscribed (a gate with its workers stays at about one per core). */
-static double quiet_limit(void)
-{
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    return (cores > 0 ? cores : 1) * 2.0;
-}
-
-static int machine_is_quiet(void *arg)
-{
-    double *load = arg;
-    const char *path = getenv("EMAIL_TEST_LOADAVG");
-    FILE *f = fopen(path ? path : "/proc/loadavg", "r");
-    if (!f || fscanf(f, "%lf", load) != 1) *load = 0;   /* unknown passes */
-    if (f) fclose(f);
-    return *load <= quiet_limit();
-}
-
-static long monotonic_s(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (long)t.tv_sec;
-}
-
-int wait_for_quiet_machine(const char *why, int max_ms)
-{
-    double load = 0;
-    long t0 = monotonic_s();
-    int quiet = machine_is_quiet(&load);
-    fprintf(stderr, "%s a quiet machine before %s: load %.2f, wanted below %.2f\n",
-            quiet ? "found" : "waiting for", why, load, quiet_limit());
-    if (!quiet) quiet = test_wait_until(machine_is_quiet, &load, max_ms) == 0;
-    if (quiet)
-        fprintf(stderr, "quiet after %ld s: load %.2f, going on\n", monotonic_s() - t0, load);
-    else
-        fprintf(stderr, "machine overloaded: load %.2f, wanted below %.2f (%s, after %ld s)\n",
-                load, quiet_limit(), why, monotonic_s() - t0);
-    return quiet ? 0 : -1;
-}
-
-int require_quiet_machine(const char *why)
-{
-    double load = 0;
-    if (machine_is_quiet(&load)) return 0;      /* nothing held back, nothing logged */
-    return wait_for_quiet_machine(why, QUIET_WAIT_MS);
 }
 
 int test_selected(const char *name)

@@ -13,7 +13,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "test_scratch.h"
 #include "pty_editor.h"
 #include <stdio.h>
@@ -31,11 +30,11 @@
 /* EMAIL-175: sending is in the review screen's '-' menu (row 0) and asks
  * first, naming the recipients; removing the last attachment is row 2. */
 #define REVIEW_SEND(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_ENTER); \
-    pty_wait_for((s), "Yes", 8000); pty_send_str((s), "y"); } while (0)
+    pty_wait_for((s), "Yes"); pty_send_str((s), "y"); } while (0)
 #define REVIEW_UNATTACH(s) do { pty_send_str((s), "-"); \
-    pty_wait_for((s), "Actions", 8000); pty_keys_done(s); \
+    pty_wait_for((s), "Actions"); pty_keys_done(s); \
     pty_send_key((s), PTY_KEY_DOWN); pty_send_key((s), PTY_KEY_DOWN); \
     pty_send_key((s), PTY_KEY_ENTER); } while (0)
 
@@ -43,11 +42,10 @@
 
 #define COLS 120
 #define ROWS  50
-#define WAIT_MS (4000 * wait_scale())
 /* A positive screen assertion waits for the text (EMAIL-224): under ASan or
  * Valgrind the program redraws slowly, and a read in between sees half a screen. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS 300
 
 static int  g_tests_run    = 0;
@@ -178,7 +176,7 @@ static void test_help_compose(void) {
     const char *a[] = {"compose", "--help", NULL};
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help compose: opens");
-    ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Usage: email-tui");
     ASSERT_SCREEN_CONTAINS(s, "To");
     ASSERT_SCREEN_CONTAINS(s, "Subject");
     pty_close(s);
@@ -188,7 +186,7 @@ static void test_help_send(void) {
     const char *a[] = {"send", "--help", NULL};
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help send: opens");
-    ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Usage: email-tui");
     ASSERT_SCREEN_CONTAINS(s, "--to");
     ASSERT_SCREEN_CONTAINS(s, "--subject");
     ASSERT_SCREEN_CONTAINS(s, "--body");
@@ -199,7 +197,7 @@ static void test_help_reply(void) {
     const char *a[] = {"reply", "--help", NULL};
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "help reply: opens");
-    ASSERT_WAIT_FOR(s, "Usage: email-tui", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Usage: email-tui");
     ASSERT_SCREEN_CONTAINS(s, "<uid>");
     pty_close(s);
 }
@@ -211,7 +209,7 @@ static void test_send_missing_to(void) {
     const char *a[] = {"--batch", "send", "--subject", "Hi", "--body", "Hello", NULL};
     PtySession *s = tui_open_size(120, 50, a);
     ASSERT(s != NULL, "send missing to: opens");
-    ASSERT_WAIT_FOR(s, "required", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "required");
     pty_close(s);
 }
 
@@ -225,7 +223,7 @@ static void test_send_batch_ok(void) {
         NULL};
     PtySession *s = tui_run(a);
     ASSERT(s != NULL, "batch send: opens");
-    ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message sent");
     pty_close(s);
 }
 
@@ -257,7 +255,7 @@ static void test_send_no_smtp_config(void) {
     ASSERT(s != NULL, "no smtp cfg: opens");
     /* Should still attempt; derives SMTP from IMAP host */
     /* We just check it exits (doesn't hang) */
-    pty_keys_done(s);
+    pty_wait_exit(s);
     pty_close(s);
 }
 
@@ -271,7 +269,7 @@ static void test_send_no_smtp_config(void) {
 /* The compose subcommand: the dialog collects the headers, the body editor
  * (EMAIL-87) the text, and the review screen follows. */
 static void compose_fill_dialog(PtySession *s, const char *to, const char *subject) {
-    ASSERT_WAIT_FOR(s, "New Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "New Message");
     pty_send_str(s, to);
     pty_send_key(s, PTY_KEY_TAB);   /* To → Cc */
     pty_send_key(s, PTY_KEY_TAB);   /* Cc → Bcc */
@@ -292,11 +290,11 @@ static void test_compose_abort_no_to(void) {
      * "Aborted"; discarding there is what ends the compose. */
     compose_fill_dialog(s, "recipient@example.com", "Abort test");
     ASSERT(pty_editor_type_and_leave(s, NULL) == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.");
     pty_close(s);
 }
 
@@ -311,9 +309,9 @@ static void test_compose_editor_send(void) {
     ASSERT(s != NULL, "compose editor send: opens");
     compose_fill_dialog(s, "recipient@example.com", "PTY test subject");
     ASSERT(pty_editor_type_and_leave(s, "Hello from editor mock test") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Message sent", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message sent");
     pty_close(s);
 }
 
@@ -328,11 +326,11 @@ static void test_compose_confirm_cancel(void) {
     ASSERT(s != NULL, "compose confirm cancel: opens");
     compose_fill_dialog(s, "recipient@example.com", "Cancelled test subject");
     ASSERT(pty_editor_type_and_leave(s, "Body of cancelled message") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     pty_send_str(s, "q");
-    ASSERT_WAIT_FOR(s, "Discard draft?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Discard draft?");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Cancelled. Draft discarded.");
     pty_close(s);
 }
 
@@ -345,7 +343,7 @@ static void test_reply_missing_uid(void) {
     const char *a[] = {"--batch", "reply", NULL};
     PtySession *s = tui_run(a);
     ASSERT(s != NULL, "reply missing uid: opens");
-    ASSERT_WAIT_FOR(s, "requires", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "requires");
     pty_close(s);
 }
 
@@ -361,9 +359,9 @@ static void test_compose_sent_folder(void) {
     ASSERT(s != NULL, "compose sent folder: opens");
     compose_fill_dialog(s, "recipient@example.com", "Sent folder test");
     ASSERT(pty_editor_type_and_leave(s, "Body for sent folder test") == 0, "body editor opens");
-    ASSERT_WAIT_FOR(s, "Review: Message", WAIT_MS * 2);
+    ASSERT_WAIT_FOR(s, "Review: Message");
     REVIEW_SEND(s);
-    ASSERT_WAIT_FOR(s, "Saved locally", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Saved locally");
     pty_close(s);
 }
 
@@ -378,7 +376,7 @@ static void test_config_show(void) {
     const char *a[] = {"config", "show", NULL};
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "config show: opens");
-    ASSERT_WAIT_FOR(s, "IMAP", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP");
     ASSERT_SCREEN_CONTAINS(s, "testuser");
     ASSERT_SCREEN_CONTAINS(s, "INBOX");
     pty_close(s);
@@ -391,7 +389,7 @@ static void test_config_help(void) {
     const char *a[] = {"config", "--help", NULL};
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config help: opens");
-    ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Usage: email-cli");
     ASSERT_SCREEN_CONTAINS(s, "imap");
     ASSERT_SCREEN_CONTAINS(s, "smtp");
     ASSERT_SCREEN_CONTAINS(s, "account");
@@ -405,7 +403,7 @@ static void test_config_imap_help(void) {
     const char *a[] = {"config", "imap", "--help", NULL};
     PtySession *s = cli_open_size(120, 50, a);
     ASSERT(s != NULL, "config imap help: opens");
-    ASSERT_WAIT_FOR(s, "Usage: email-cli", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Usage: email-cli");
     ASSERT_SCREEN_CONTAINS(s, "imap");
     pty_close(s);
 }
@@ -452,11 +450,11 @@ static PtySession *open_password_prompt(void) {
     const char *a[] = {"config", "imap", NULL};
     PtySession *s = cli_run(a);
     if (!s) return NULL;
-    if (pty_wait_for(s, "IMAP Host", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "IMAP Host") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "IMAP Username", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "IMAP Username") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "IMAP Password", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "IMAP Password") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -475,10 +473,10 @@ static void test_password_masked_echo(void) {
     ASSERT_SCREEN_CONTAINS(s, "*********");
     ASSERT_SCREEN_NOT_CONTAINS(s, "newsecret");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password updated (9 characters)", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Default Folder", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password updated (9 characters)");
+    ASSERT_WAIT_FOR(s, "Default Folder");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "IMAP configuration saved", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP configuration saved");
     pty_close(s);
 
     char cfgbuf[4096];
@@ -498,7 +496,7 @@ static void test_password_backspace(void) {
     pty_send_key(s, PTY_KEY_BACK);
     pty_send_str(s, "d");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password updated (4 characters)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password updated (4 characters)");
     pty_close(s);
 }
 
@@ -512,10 +510,10 @@ static void test_password_arrow_discarded(void) {
     pty_send_key(s, PTY_KEY_UP);
     pty_send_str(s, "cd");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password updated (4 characters)", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Default Folder", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password updated (4 characters)");
+    ASSERT_WAIT_FOR(s, "Default Folder");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "IMAP configuration saved", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP configuration saved");
     pty_close(s);
 
     char cfgbuf[4096];
@@ -530,10 +528,10 @@ static void test_password_unchanged(void) {
     PtySession *s = open_password_prompt();
     ASSERT(s != NULL, "password unchanged: prompt reached");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password unchanged", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Default Folder", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password unchanged");
+    ASSERT_WAIT_FOR(s, "Default Folder");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "IMAP configuration saved", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP configuration saved");
     pty_close(s);
 }
 
@@ -549,7 +547,7 @@ static void test_password_ctrl_c_cancels(void) {
     pty_send_str(s, "half");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT_WAIT_FOR(s, "Cancelled", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Cancelled");
     PTY_AWAIT(s, !pty_screen_contains(s, "Check logs"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Check logs");
     pty_close(s);
@@ -569,14 +567,14 @@ static void test_password_typeahead_discarded(void) {
     const char *a[] = {"config", "imap", NULL};
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "password typeahead: opens");
-    ASSERT_WAIT_FOR(s, "IMAP Host", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP Host");
     /* Everything at once: host, username, and a password behind them. */
     pty_send_str(s, "\r\rtypedahead\r");
-    ASSERT_WAIT_FOR(s, "IMAP Password", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "IMAP Password");
     PTY_AWAIT(s, !pty_screen_contains(s, "**********"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "**********");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password unchanged", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password unchanged");
     pty_close(s);
 }
 
@@ -591,8 +589,8 @@ static void test_config_password_only(void) {
     const char *a[] = {"config", "password", NULL};
     PtySession *s = cli_run(a);
     ASSERT(s != NULL, "config password: opens");
-    ASSERT_WAIT_FOR(s, "Password for testuser", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "New password", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Password for testuser");
+    ASSERT_WAIT_FOR(s, "New password");
     PTY_AWAIT(s, (!pty_screen_contains(s, "IMAP Host")) &&
                  (!pty_screen_contains(s, "Default Folder")));
     /* The whole point: none of the other fields are in the way. */
@@ -603,11 +601,11 @@ static void test_config_password_only(void) {
     ASSERT_SCREEN_CONTAINS(s, "*********");
     ASSERT_SCREEN_NOT_CONTAINS(s, "onlypass1");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "password updated (9 characters)", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Password saved", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "password updated (9 characters)");
+    ASSERT_WAIT_FOR(s, "Password saved");
     /* No server is running here, so the check must say so rather than
      * claiming the new password works. */
-    ASSERT_WAIT_FOR(s, "Checking the connection", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Checking the connection");
     pty_close(s);
 
     char cfgbuf[4096];

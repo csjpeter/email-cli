@@ -24,7 +24,7 @@
 /* Wait for child with 5-second timeout, then SIGKILL. */
 static void wait_child(pid_t pid) {
     /* Reap the mock; killed after 5 s so a test that never connected cannot hang. */
-    (void)test_wait_child(pid, NULL, 5000);
+    (void)test_wait_child(pid, NULL);
 }
 
 static void run_mock_token_server_expect(int port, const char *response,
@@ -65,13 +65,15 @@ static int file_has_data(void *arg) {
     return stat((const char *)arg, &st) == 0 && st.st_size > 0;
 }
 
-/* One scan of the redirect range: 1 when a listener took and answered the request. */
+/* One scan of the redirect range: 1 when a listener took the request and
+ * answered it; an empty request (a stray connection), 1 once the listener has
+ * closed it.  The socket timeouts only end one try at a foreign listener. */
 static int redirect_scan(void *arg) {
     const char *request = arg;
     for (int port = REDIRECT_PORT_FIRST; port <= REDIRECT_PORT_LAST; port++) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) continue;
-        struct timeval tv = {1, 0};
+        struct timeval tv = {.tv_sec = g_test_alarm_s, .tv_usec = 0};
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -82,7 +84,11 @@ static int redirect_scan(void *arg) {
 
         if (connect(fd, (struct sockaddr *)&ca, sizeof(ca)) == 0) {
             ssize_t w = write(fd, request, strlen(request));
-            if (w == (ssize_t)strlen(request)) {
+            if (!*request) {
+                char c;
+                shutdown(fd, SHUT_WR);
+                if (read(fd, &c, 1) == 0) { close(fd); return 1; }
+            } else if (w == (ssize_t)strlen(request)) {
                 char buf[512];
                 ssize_t r = read(fd, buf, sizeof(buf));
                 if (r > 0) { close(fd); return 1; }   /* answered: this was it */
@@ -93,12 +99,12 @@ static int redirect_scan(void *arg) {
     return 0;
 }
 
-static int redirect_deliver(const char *request, int deadline_ms) {
-    return test_wait_until(redirect_scan, (void *)request, deadline_ms) == 0 ? 0 : 1;
+static int redirect_deliver(const char *request) {
+    return test_wait_until(redirect_scan, (void *)request) == 0 ? 0 : 1;
 }
 
-static void redirect_child(const char *request, int deadline_ms) {
-    _exit(redirect_deliver(request, deadline_ms));
+static void redirect_child(const char *request) {
+    _exit(redirect_deliver(request));
 }
 
 /** The state every loopback test redirect carries (Config::gmail_oauth_state). */
@@ -183,8 +189,6 @@ static void test_auth_code_extraction(void) {
     int opt = 1;
     ASSERT(setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == 0,
            "SO_REUSEADDR set");
-    struct timeval tv = {5, 0};
-    setsockopt(listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
@@ -251,8 +255,6 @@ static void test_auth_code_denied(void) {
     int opt = 1;
     ASSERT(setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == 0,
            "SO_REUSEADDR set");
-    struct timeval tv = {5, 0};
-    setsockopt(listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
@@ -423,18 +425,16 @@ static void test_device_flow_no_credentials(void) {
     Config cfg = {0};
     cfg.gmail_oauth_state = TEST_STATE;
     cfg.gmail_no_builtin_credentials = 1;
-    time_t t0 = time(NULL);
     int rc = authorize_run(&cfg, 0, NULL);
-    time_t elapsed = time(NULL) - t0;
 
     ASSERT(rc == -1, "device_flow: no client_id returns -1");
     ASSERT(strstr(g_auth_ui.error, "credentials are not configured") != NULL,
            "no client_id: the reason is returned");
     ASSERT(g_auth_shown == 0 && g_auth_stderr[0] == '\0',
            "no client_id: nothing shown, nothing printed");
-    /* The point of the branch is that it refuses *before* waiting for anyone:
-     * a -1 that arrives after the accept timeout is not the same answer. */
-    ASSERT(elapsed < 5, "device_flow: no client_id refuses without waiting");
+    /* It refused *before* waiting for anyone: the reason is the missing
+     * credentials, not the end of the wait for the redirect. */
+    ASSERT(strstr(g_auth_ui.error, "timed out") == NULL, "device_flow: no client_id refuses without waiting");
 }
 
 static void test_device_flow_access_denied(void) {
@@ -449,7 +449,7 @@ static void test_device_flow_access_denied(void) {
     pid_t pid = fork();
     if (pid == 0)
         redirect_child("GET /callback?error=access_denied&state=" TEST_STATE " HTTP/1.1\r\n"
-                       "Host: localhost\r\n\r\n", 5000);   /* never returns */
+                       "Host: localhost\r\n\r\n");   /* never returns */
 
     int rc = authorize_run(&cfg, 0, NULL);
 
@@ -489,8 +489,6 @@ static void run_mock_token_server_expect(int port, const char *response,
     (void)port;   /* the listener was bound by mock_listen() before the fork */
     int srv = g_mock_listen_fd;
     if (srv < 0) _exit(1);
-    struct timeval tv = {5, 0};
-    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_in cli = {0};
     socklen_t cli_len = sizeof(cli);
     int conn = accept(srv, (struct sockaddr *)&cli, &cli_len);
@@ -654,7 +652,7 @@ static void test_device_flow_full_mock(void) {
     pid_t br_pid = fork();
     if (br_pid == 0)
         redirect_child("GET /callback?code=full_test_code&scope=x&state=" TEST_STATE " HTTP/1.1\r\n"
-                       "Host: localhost\r\n\r\n", 5000);   /* never returns */
+                       "Host: localhost\r\n\r\n");   /* never returns */
 
     int rc = authorize_run(&cfg, 0, NULL);
 
@@ -693,7 +691,7 @@ static void test_device_flow_with_code(void) {
     pid_t pid = fork();
     if (pid == 0)
         redirect_child("GET /callback?code=test_code_exchange&scope=x&state=" TEST_STATE " HTTP/1.1\r\n"
-                       "Host: localhost\r\n\r\n", 5000);   /* never returns */
+                       "Host: localhost\r\n\r\n");   /* never returns */
 
     int rc = authorize_run(&cfg, 0, NULL);
 
@@ -845,7 +843,7 @@ static void test_open_browser_runs_no_shell(void) {
     char url[512];
     snprintf(url, sizeof(url), "http://x/?a=x';touch %s/pwned;'", dir);
     gmail_login_open_browser(url);
-    (void)test_wait_until(file_has_data, (void *)rec, 5000);   /* the stub wrote the URL */
+    (void)test_wait_until(file_has_data, (void *)rec);   /* the stub wrote the URL */
     setenv("PATH", oldpath, 1);
     free(oldpath);
     free(cwd);
@@ -1015,23 +1013,36 @@ static void test_authorize_all_loopback_ports_busy(void) {
 static volatile sig_atomic_t g_auth_ticks;
 static void auth_tick(int sig) { (void)sig; g_auth_ticks++; }
 
-static void test_authorize_waiting_for_the_redirect_is_interrupted(void) {
-    struct sigaction sa, old;
+/* As email-tui does it: SIGINT blocked until the library waits (EMAIL-371). */
+static void auth_int_begin(struct sigaction *old, sigset_t *before) {
+    struct sigaction sa;
+    sigset_t block;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = auth_tick;
     sigemptyset(&sa.sa_mask);
     g_auth_ticks = 0;
-    sigaction(SIGALRM, &sa, &old);
-    struct itimerval it = { {0, 0}, {0, 300000} };
-    setitimer(ITIMER_REAL, &it, NULL);
+    sigaction(SIGINT, &sa, old);
+    sigemptyset(&block);
+    sigaddset(&block, SIGINT);
+    sigprocmask(SIG_BLOCK, &block, before);
+}
+
+static void auth_int_end(const struct sigaction *old, const sigset_t *before) {
+    sigprocmask(SIG_SETMASK, before, NULL);
+    sigaction(SIGINT, old, NULL);
+}
+
+static void test_authorize_waiting_for_the_redirect_is_interrupted(void) {
+    struct sigaction old;
+    sigset_t before;
+    auth_int_begin(&old, &before);
+    raise(SIGINT);      /* a Ctrl-C from before the wait is not lost */
 
     Config cfg;
     fi_cfg(&cfg);
     int rc = authorize_run(&cfg, 0, NULL);
 
-    struct itimerval off = { {0, 0}, {0, 0} };
-    setitimer(ITIMER_REAL, &off, NULL);
-    sigaction(SIGALRM, &old, NULL);
+    auth_int_end(&old, &before);
     ASSERT(g_auth_ticks > 0, "the signal arrived while waiting for the redirect");
     ASSERT(rc == -1, "a wait that ends without a connection fails the authorization");
     ASSERT(strstr(g_auth_ui.error, "timed out") != NULL, "and says the code did not come");
@@ -1040,24 +1051,22 @@ static void test_authorize_waiting_for_the_redirect_is_interrupted(void) {
 
 static void test_authorize_redirect_connection_without_a_request(void) {
     /* EMAIL-302: a connection that sends nothing is a stray; it is ignored and
-     * the listener keeps waiting (here until the repeating timer interrupts
-     * the accept). */
+     * the listener keeps waiting (here until Ctrl-C, sent once the stray has
+     * been closed). */
+    struct sigaction old;
+    sigset_t before;
+    auth_int_begin(&old, &before);
+    pid_t parent = getpid();
     pid_t pid = fork();
-    if (pid == 0) redirect_child("", 4000);
-    struct sigaction sa, old;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = auth_tick;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGALRM, &sa, &old);
-    struct itimerval it = { {0, 500000}, {2, 0} };
-    setitimer(ITIMER_REAL, &it, NULL);
+    if (pid == 0) {
+        if (redirect_deliver("") != 0) _exit(1);
+        kill(parent, SIGINT);
+        _exit(0);
+    }
     Config cfg;
     fi_cfg(&cfg);
     int rc = authorize_run(&cfg, 0, NULL);
-    struct itimerval off = { {0, 0}, {0, 0} };
-    setitimer(ITIMER_REAL, &off, NULL);
-    sigaction(SIGALRM, &old, NULL);
-    kill(pid, SIGKILL);
+    auth_int_end(&old, &before);
     wait_child(pid);
     ASSERT(rc == -1, "a wait that only sees a silent connection ends without a code");
     ASSERT(strstr(g_auth_ui.error, "timed out") != NULL,
@@ -1224,7 +1233,7 @@ static void test_gmail_login_loopback_mode(void) {
     char url[64];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/token", mock_port);
     pid_t br = fork();
-    if (br == 0) redirect_child("GET /callback?code=LOOPED&state=" TEST_STATE " HTTP/1.1\r\n\r\n", 8000);
+    if (br == 0) redirect_child("GET /callback?code=LOOPED&state=" TEST_STATE " HTTP/1.1\r\n\r\n");
     Config cfg;
     fi_cfg(&cfg);
     cfg.gmail_token_url = url;
@@ -1300,9 +1309,9 @@ static void stray_then_valid_child(void) {
         "GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n",
     };
     for (size_t i = 0; i < sizeof(strays) / sizeof(strays[0]); i++)
-        if (redirect_deliver(strays[i], 5000) != 0) _exit(1);
+        if (redirect_deliver(strays[i]) != 0) _exit(1);
     _exit(redirect_deliver("GET /callback?code=good_code&state=" TEST_STATE
-                           " HTTP/1.1\r\nHost: localhost\r\n\r\n", 5000));
+                           " HTTP/1.1\r\nHost: localhost\r\n\r\n"));
 }
 
 static void test_loopback_ignores_strays_and_sends_verifier(void) {

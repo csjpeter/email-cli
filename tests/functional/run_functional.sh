@@ -8,6 +8,7 @@
 # Tests account isolation, CLI correctness, and multi-account scenarios.
 
 set -e
+exec </dev/null   # no call of the suite waits for the runner's input (EMAIL-371)
 
 usage() {
     cat <<'USAGE'
@@ -137,7 +138,7 @@ alloc_port() {
     exit 1
 }
 
-# wait_listen PORTVAR...: wait (at most 10 s per port) until a mock started in
+# wait_listen PORTVAR...: wait until a mock started in
 # the background listens on the port named by each variable.  Replaces the
 # fixed "sleep N after starting the mock" (EMAIL-321): fast when the mock is
 # up at once, steady when the machine is loaded.  A timeout is reported on
@@ -145,20 +146,18 @@ alloc_port() {
 wait_listen() {
     local v
     for v in "$@"; do
-        wait_for 10 port_listens "${!v}" ||
-            echo "wait_listen: nothing listens on port ${!v} ($v) after 10 s" >&2
+        wait_for port_listens "${!v}"
     done
     return 0
 }
 
-# wait_closed PORTVAR...: wait (at most 10 s per port) until nothing listens
+# wait_closed PORTVAR...: wait until nothing listens
 # on the port named by each variable, e.g. after a mock was killed and before
 # another one takes its port (EMAIL-321).
 wait_closed() {
     local v
     for v in "$@"; do
-        wait_for 10 port_closed "${!v}" ||
-            echo "wait_closed: port ${!v} ($v) still listens after 10 s" >&2
+        wait_for port_closed "${!v}"
     done
     return 0
 }
@@ -6129,19 +6128,21 @@ check "94.1 the mock started" "^yes$" "$ALIVE94"
 CLIENTS94=""
 for i in $(seq 1 15); do
     printf 'a1 LOGIN u p\r\na2 SELECT INBOX\r\na3 FETCH 1:* (FLAGS)\r\na4 FETCH 1:* (BODY[HEADER])\r\n' \
-        | timeout 3 openssl s_client -quiet -connect 127.0.0.1:$P94 >>"$LOG94.clients" 2>&1 &
+        | openssl s_client -quiet -connect 127.0.0.1:$P94 >"$LOG94.client$i" 2>&1 &
     CLIENTS94="$CLIENTS94 $!"
 done
+i=0
 for c in $CLIENTS94; do
-    # Status 124 (timeout) is the expected end of such a client.
+    i=$((i + 1))
+    wait_for grep -q 'FETCH' "$LOG94.client$i"
+    if kill -0 "$c"; then kill "$c"; fi
     wait "$c" && W94=0 || W94=$?
 done
 # No grace period (EMAIL-324): the mock is alive now, and the greeting below is
 # the later positive signal that it went on serving after the cut-off clients.
 kill -0 "$PID94" && ALIVE94=yes || ALIVE94=no
 check "94.2 the mock is still running" "^yes$" "$ALIVE94"
-# s_client may be ended by the timeout (status 124); the greeting is what counts.
-GREET94=$( (printf 'a1 LOGOUT\r\n' | timeout 5 openssl s_client -quiet -connect 127.0.0.1:$P94) 2>&1 ) \
+GREET94=$( (printf 'a1 LOGOUT\r\n' | "$IDLE" openssl s_client -quiet -connect 127.0.0.1:$P94) 2>&1 ) \
     && G94=0 || G94=$?
 check "94.3 and still answers a new client" "OK" "$GREET94"
 kill "$PID94"
@@ -6186,9 +6187,9 @@ for kind97 in gmail smtp; do
     check "97.1 first $kind97 mock is up" "^yes$" "$A97UP"
     check "97.2 $kind97 mock listens on loopback only" "127.0.0.1:$P97 " "$(ss -ltn)"
     check_not "97.3 $kind97 mock is not on all interfaces" "0.0.0.0:$P97 " "$(ss -ltn)"
-    # In the foreground under a timeout: a mock that binds anyway runs until
-    # the timeout kills it (status 124); one that refuses exits by itself.
-    (cd "$PROJECT_ROOT/build" && env "$ENV97" timeout 3 "$BIN97") >"$LOG97.b.log" 2>&1 \
+    # In the foreground under the idle limit: a mock that binds anyway runs
+    # until that kills it (status 124); one that refuses exits by itself.
+    (cd "$PROJECT_ROOT/build" && env "$ENV97" "$IDLE" "$BIN97") >"$LOG97.b.log" 2>&1 \
         && B97RC=0 || B97RC=$?
     check "97.4 second $kind97 mock on the same port exits by itself" "^[1-9][0-9]*$" "$B97RC"
     check_not "97.5 it was not left running until the timeout" "^124$" "$B97RC"
@@ -6406,7 +6407,7 @@ for kind100 in imap gmail smtp; do
     (cd "$PROJECT_ROOT/build" && env -u ${PFX100}_PORT "${PFX100}_PORT_FILE=$PF100B" \
         "$BIN100") >"$WORK_DIR/mock100-$kind100-b.log" 2>&1 &
     PID100B=$!
-    wait_for 5 test -s "$PF100A" && wait_for 5 test -s "$PF100B" ||
+    wait_for test -s "$PF100A" && wait_for test -s "$PF100B" ||
         echo "  [100] a $kind100 mock published no port in 5 s" >&2
     check "100.1 $kind100 mock publishes its port" "^[0-9][0-9]*$" "$(cat "$PF100A" 2>&1)"
     PORT100A=$(cat "$PF100A"); PORT100B=$(cat "$PF100B")
@@ -6569,7 +6570,7 @@ F113_OUT="$H_F113/loopback.out"
  export GMAIL_API_BASE_URL="http://localhost:$GMAIL113_PORT/gmail/v1/users/me"
  "$IDLE" "$BIN_DIR/email-cli" config reauth --no-browser </dev/null >"$F113_OUT" 2>&1) &
 F113_PID=$!
-wait_for 10 grep -q "Waiting for authorization" "$F113_OUT" ||
+wait_for grep -q "Waiting for authorization" "$F113_OUT" ||
     echo "  [113] no prompt in 10 s; the program printed: $(cat "$F113_OUT")" >&2
 F113_FWD_PORT=$(sed -n 's/.*ssh -L \([0-9]*\):localhost.*/\1/p' "$F113_OUT" | head -1)
 F113_STATE=$(sed -n 's/.*[?&]state=\([A-Za-z0-9_-]*\).*/\1/p' "$F113_OUT" | head -1)
@@ -6577,21 +6578,20 @@ F113_STATE=$(sed -n 's/.*[?&]state=\([A-Za-z0-9_-]*\).*/\1/p' "$F113_OUT" | head
 # code) is answered with an error and ignored; the listener keeps waiting.
 # One request to the loopback listener; a connection the listener reset before
 # it answered (a race with the previous request closing) is tried again.
+f113_try() {
+    local reply
+    # A subshell: a failed redirection of exec must not end the whole run.
+    # The status of the subshell (1, or 141 when the write met a closed
+    # socket) is a refused try, not the end of the run under set -e.
+    reply=$( exec 7<>"/dev/tcp/127.0.0.1/${F113_FWD_PORT:-0}" || exit 1
+             printf 'GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n' "$1" >&7 || exit 1
+             IFS= read -r -t "$WAIT_HANG_S" line <&7
+             printf '%s' "$line" ) || reply=""
+    [ -n "$reply" ] && F113_REPLY_LINE="$reply"
+}
 f113_request() {
-    local path="$1" reply="" try
     F113_REPLY_LINE=""
-    for try in 1 2 3 4 5; do
-        # A subshell: a failed redirection of exec must not end the whole run.
-        # The status of the subshell (1, or 141 when the write met a closed
-        # socket) is a refused try, not the end of the run under set -e.
-        reply=$( exec 7<>"/dev/tcp/127.0.0.1/${F113_FWD_PORT:-0}" || exit 1
-                 printf 'GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n' "$path" >&7 || exit 1
-                 IFS= read -r -t 10 line <&7
-                 printf '%s' "$line" ) || reply=""
-        if [ -n "$reply" ]; then F113_REPLY_LINE="$reply"; return 0; fi
-        sleep 0.3   # back-off of a bounded retry (5 requests), not a wait: each try is a new request
-    done
-    return 1
+    wait_for f113_try "$1"
 }
 # The refused request is shown with what the program printed, never ends the
 # run silently: the checks below then fail with their own names.
@@ -6602,7 +6602,7 @@ f113_request_shown() {
 f113_listening() {
     local hex
     hex=$(printf '%04X' "${F113_FWD_PORT:-0}")
-    wait_for 5 grep -q -E "^ *[0-9]+: 0100007F:$hex 00000000:0000 0A " /proc/net/tcp
+    wait_for grep -q -E "^ *[0-9]+: 0100007F:$hex 00000000:0000 0A " /proc/net/tcp
 }
 f113_listening || echo "  [113] nothing listens on 127.0.0.1:${F113_FWD_PORT:-?}; the program printed: $(cat "$F113_OUT")"
 f113_request_shown "/callback?code=evil";                  F113_STRAY1="$F113_REPLY_LINE"
@@ -6633,7 +6633,7 @@ F113_OUT="$H_F113/browser.out"
  export GMAIL_API_BASE_URL="http://localhost:$GMAIL113_PORT/gmail/v1/users/me"
  "$IDLE" "$BIN_DIR/email-cli" config reauth </dev/null >"$F113_OUT" 2>&1) &
 F113_PID=$!
-wait_for 10 test -e "$H_F113/bin/browser-started" ||
+wait_for test -e "$H_F113/bin/browser-started" ||
     echo "  [113] the browser was not started in 10 s; the program printed: $(cat "$F113_OUT")" >&2
 F113_FWD_PORT=$(sed -n 's/.*ssh -L \([0-9]*\):localhost.*/\1/p' "$F113_OUT" | head -1)
 F113_STATE=$(sed -n 's/.*[?&]state=\([A-Za-z0-9_-]*\).*/\1/p' "$H_F113/bin/browser-started" | head -1)
@@ -8162,7 +8162,7 @@ check "164.2 idle_run: both streams arrive, in order" "^out|err|$" "$(printf '%s
 RC=0; OUT=$(IDLE_RUN_IDLE_S=1 "$IDLE" tail -f /dev/null 2>&1) || RC=$?
 check "164.3 idle_run: a silent program is killed" "^124$" "$RC"
 check "164.4 idle_run: and the limit is named" "killed tail: idle limit" "$OUT"
-RC=0; OUT=$(IDLE_RUN_CEILING_S=1 EMAIL_TEST_WAIT_SCALE=1 "$IDLE" yes 2>&1 >/dev/null) || RC=$?
+RC=0; OUT=$(IDLE_RUN_IDLE_S=100000 IDLE_RUN_CEILING_S=1 "$IDLE" yes 2>&1 >/dev/null) || RC=$?
 check "164.5 idle_run: a program that never ends meets the ceiling" "ceiling limit" "$OUT"
 
 # cli_exec records an unexpected status; this phase takes its own records back

@@ -29,7 +29,6 @@
 #include "pty_keys.h"
 #include "pty_await.h"
 #include "pty_assert.h"
-#include "wait_scale.h"
 #include "menu_keys.h"
 #include "test_scratch.h"
 #include "notice_wait.h"
@@ -60,13 +59,12 @@ int g_tests_failed = 0;
 #define GMAIL_TOP_MSG    "Message 5"
 /* Bottom-most message (lowest UID) */
 #define GMAIL_BOT_MSG    "Message 1"
-#define WAIT_MS (8000 * wait_scale())
 /* A positive screen assertion waits for the text instead of reading the screen
  * at once (EMAIL-224).  The programs draw a screen in several writes, and under
  * ASan or Valgrind they are slow enough for a read in between; a text that is
  * already there costs nothing. */
 #undef ASSERT_SCREEN_CONTAINS
-#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text, WAIT_MS)
+#define ASSERT_SCREEN_CONTAINS(s, text) ASSERT_WAIT_FOR(s, text)
 #define SETTLE_MS 700
 #define ROWS 30
 #define COLS 120
@@ -89,7 +87,7 @@ static int feedback_has(PtySession *s, const char *t) {
 
 static void gm_menu_pick(PtySession *s, int row) {
     pty_send_str(s, "-");
-    pty_wait_for(s, "Actions", WAIT_MS);
+    pty_wait_for(s, "Actions");
     pty_keys_done(s);
     for (int i = 0; i < row; i++) pty_send_key(s, PTY_KEY_DOWN);
     pty_send_key(s, PTY_KEY_ENTER);
@@ -100,7 +98,7 @@ static void gm_rm_label(PtySession *s)  { gm_menu_pick(s, GM_MENU_RM_LABEL); }
 /* 'd', then Yes to the dialog that names the message. */
 static void gm_trash(PtySession *s) {
     pty_send_str(s, "d");
-    pty_wait_for(s, "Yes", WAIT_MS);      /* the dialog names the message */
+    pty_wait_for(s, "Yes");      /* the dialog names the message */
     pty_send_str(s, "y");
 }
 
@@ -266,7 +264,7 @@ static int find_row(PtySession *s, const char *text) {
 static int navigate_to_inbox(PtySession *s) {
     notice_clear();                     /* this session's log only */
     /* Step 1: account selector */
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Email Accounts") != 0) {
         printf("  [FAIL] navigate_to_inbox: timed out waiting for \"Email Accounts\"\n");
         return -1;
     }
@@ -274,7 +272,7 @@ static int navigate_to_inbox(PtySession *s) {
     pty_send_key(s, PTY_KEY_ENTER);  /* open the Gmail account */
 
     /* Step 2: label browser (INBOX pre-selected via EMAIL_FOLDER=INBOX) */
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Labels") != 0) {
         printf("  [FAIL] navigate_to_inbox: timed out waiting for \"Labels\"\n");
         return -1;
     }
@@ -282,7 +280,7 @@ static int navigate_to_inbox(PtySession *s) {
     pty_send_key(s, PTY_KEY_ENTER);  /* open INBOX */
 
     /* Step 3: message list (cursor starts at top = highest UID = GMAIL_TOP_MSG) */
-    if (pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS) != 0) {
+    if (pty_wait_for(s, GMAIL_TOP_MSG) != 0) {
         printf("  [FAIL] navigate_to_inbox: timed out waiting for \"%s\"\n",
                GMAIL_TOP_MSG);
         return -1;
@@ -299,13 +297,13 @@ static int navigate_to_inbox(PtySession *s) {
  * Trash is always the last entry in the label browser (PTY_KEY_END).
  */
 static int navigate_to_trash(PtySession *s) {
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Email Accounts") != 0) {
         printf("  [FAIL] navigate_to_trash: timed out at \"Email Accounts\"\n");
         return -1;
     }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Labels") != 0) {
         printf("  [FAIL] navigate_to_trash: timed out at \"Labels\"\n");
         return -1;
     }
@@ -504,7 +502,7 @@ static void test_d_key_toggle_undo(void) {
 
     /* Refresh — row must survive (label was restored) */
     pty_send_str(s, "U");
-    pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+    pty_wait_for(s, GMAIL_TOP_MSG);
     PTY_AWAIT(s, pty_screen_contains(s, GMAIL_TOP_MSG));
     ASSERT(pty_screen_contains(s, GMAIL_TOP_MSG),
            "d-undo: " GMAIL_TOP_MSG " visible after refresh (undo preserved)");
@@ -527,7 +525,7 @@ static void test_label_picker_shows_unread(void) {
     ASSERT(navigate_to_inbox(s) == 0, "picker-unread: navigate_to_inbox");
 
     pty_send_str(s, "t");       /* open label picker */
-    pty_wait_for(s, "Toggle Labels", WAIT_MS);
+    pty_wait_for(s, "Toggle Labels");
 
     ASSERT_SCREEN_CONTAINS(s, "UNREAD");
 
@@ -547,7 +545,7 @@ static void test_label_picker_esc_discards_enter_applies(void) {
     ASSERT(navigate_to_inbox(s) == 0, "picker-esc: navigate_to_inbox");
 
     pty_send_str(s, "t");
-    pty_wait_for(s, "Toggle Labels", WAIT_MS);
+    pty_wait_for(s, "Toggle Labels");
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_DOWN);              /* UNREAD -> INBOX */
     pty_send_str(s, " ");                       /* untick INBOX */
@@ -559,7 +557,7 @@ static void test_label_picker_esc_discards_enter_applies(void) {
            "picker-esc: Esc changes no label");
 
     pty_send_str(s, "t");                       /* the label is still there */
-    pty_wait_for(s, "Toggle Labels", WAIT_MS);
+    pty_wait_for(s, "Toggle Labels");
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, " ");
@@ -583,13 +581,13 @@ static PtySession *open_label_browser(void) {
     PtySession *s = pty_open(COLS, ROWS);
     if (!s) return NULL;
     if (pty_run(s, args) != 0 ||
-        pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) {
+        pty_wait_for(s, "Email Accounts") != 0) {
         pty_close(s);
         return NULL;
     }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Labels") != 0) {
         pty_close(s);
         return NULL;
     }
@@ -601,19 +599,19 @@ static void test_label_browser_search_prompt_and_scopes(void) {
     PtySession *s = open_label_browser();
     ASSERT(s != NULL, "label browser: reaches the label list");
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [Subject]:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]:");
     pty_send_str(s, "abc");
     ASSERT_SCREEN_CONTAINS(s, "Search [Subject]: abc");
     pty_send_key(s, PTY_KEY_BACK);                 /* Backspace removes one */
     ASSERT_SCREEN_CONTAINS(s, "Search [Subject]: ab");
     pty_send_key(s, PTY_KEY_TAB);                  /* Tab cycles the scope */
-    ASSERT_WAIT_FOR(s, "Search [From]:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [From]:");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [To]:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [To]:");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [Body]:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Body]:");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [Subject]:", WAIT_MS);   /* wraps around */
+    ASSERT_WAIT_FOR(s, "Search [Subject]:");   /* wraps around */
     pty_send_key(s, PTY_KEY_ESC);                  /* cancel: back in the browser */
     ASSERT_SCREEN_CONTAINS(s, "Labels");
     pty_send_key(s, PTY_KEY_ESC);
@@ -624,11 +622,11 @@ static void test_label_browser_search_runs(void) {
     PtySession *s = open_label_browser();
     ASSERT(s != NULL, "label browser: reaches the label list");
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [Subject]:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]:");
     pty_send_str(s, "Message");
     pty_send_key(s, PTY_KEY_ENTER);
     /* A search is a listing of the cached messages that match. */
-    ASSERT_WAIT_FOR(s, "message", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message");
     ASSERT_SCREEN_CONTAINS(s, "Search");
     pty_send_key(s, PTY_KEY_ESC);
     pty_send_key(s, PTY_KEY_ESC);
@@ -649,7 +647,7 @@ static void test_label_browser_create_label_prompt(void) {
     PtySession *s = open_label_browser();
     ASSERT(s != NULL, "label browser: reaches the label list");
     gm_menu_pick(s, 0);                            /* Create a label... */
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_str(s, "PtyMade");
     ASSERT_SCREEN_CONTAINS(s, "New label name: PtyMade");
     pty_send_key(s, PTY_KEY_ESC);                  /* cancel: nothing is created */
@@ -665,7 +663,7 @@ static void test_label_browser_create_label_confirmed(void) {
     ASSERT(s != NULL, "label browser: reaches the label list");
     int posts_before = mock_log_count("POST /gmail/v1/users/me/labels");
     gm_menu_pick(s, 0);                            /* Create a label... */
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_str(s, "PtyMade");
     pty_send_key(s, PTY_KEY_ENTER);
     /* The mock answers every create with its own fixed label name, so the typed
@@ -721,14 +719,14 @@ static void test_label_browser_delete_label_uses_id(void) {
            "label delete: cursor on Empty Label");
 
     gm_menu_pick(s, 1);                            /* Delete the label */
-    ASSERT_WAIT_FOR(s, "Delete the label Empty Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Empty Label");
     pty_send_str(s, "n");                          /* declined */
     PTY_AWAIT_REDRAW(s, mock_log_count("DELETE ") == 0);
     ASSERT(mock_log_count("DELETE ") == 0,
            "label delete: No sends no DELETE request");
 
     gm_menu_pick(s, 1);
-    ASSERT_WAIT_FOR(s, "Delete the label Empty Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Empty Label");
     pty_send_str(s, "y");
     PTY_AWAIT(s, (mock_log_count("DELETE /gmail/v1/users/me/labels/Label_Empty1") == 1) &&
                  (mock_log_count("labels/Empty") == 0));
@@ -755,9 +753,9 @@ static void test_label_browser_delete_failure_is_shown(void) {
         pty_keys_done(s);
     }
     gm_menu_pick(s, 1);
-    ASSERT_WAIT_FOR(s, "Delete the label Fail Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Fail Label");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Could not delete the label Fail Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Could not delete the label Fail Label");
     ASSERT(mock_log_count("DELETE /gmail/v1/users/me/labels/Label_Fail1") == 1,
            "label delete fail: the DELETE was sent for the id");
     pty_send_key(s, PTY_KEY_ESC);
@@ -770,10 +768,10 @@ static void test_label_browser_create_failure_is_shown(void) {
     ASSERT(s != NULL, "label create fail: reaches the label list");
     if (!s) return;
     gm_menu_pick(s, 0);                            /* Create a label... */
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_str(s, "FailNew");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Could not create the label FailNew", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Could not create the label FailNew");
     ASSERT_SCREEN_CONTAINS(s, "Labels");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -809,12 +807,12 @@ static void test_label_browser_empty_can_create(void) {
     if (!s) return;
     ASSERT_SCREEN_NOT_CONTAINS(s, "Work");
     gm_menu_pick(s, 0);
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_str(s, "FailNew");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Could not create the label FailNew", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Could not create the label FailNew");
     gm_menu_pick(s, 0);
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_str(s, "PtyFirst");
     pty_send_key(s, PTY_KEY_ENTER);
     PTY_AWAIT(s, mock_log_count("POST /gmail/v1/users/me/labels") >= posts_before + 2);
@@ -875,7 +873,7 @@ static void test_archive_removes_from_inbox(void) {
     gm_archive(s);
     pty_keys_done(s);
     pty_send_str(s, "U");
-    pty_wait_for(s, GMAIL_BOT_MSG, WAIT_MS);  /* wait for list to reload */
+    pty_wait_for(s, GMAIL_BOT_MSG);  /* wait for list to reload */
     PTY_AWAIT(s, (!pty_screen_contains(s, GMAIL_TOP_MSG)) &&
                  (pty_screen_contains(s, GMAIL_BOT_MSG)));
 
@@ -912,7 +910,7 @@ static void test_archive_message_in_archive_view(void) {
 
     /* Go back to label browser */
     pty_send_key(s, PTY_KEY_BACK);
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) {
+    if (pty_wait_for(s, "Labels") != 0) {
         printf("  [FAIL] arch-view: timed out waiting for Labels screen\n");
         pty_close(s); g_tests_failed++; return;
     }
@@ -920,7 +918,7 @@ static void test_archive_message_in_archive_view(void) {
 
     /* Navigate to Archive (End → Trash, Up×2 → Archive) */
     navigate_labels_to_archive(s);
-    pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+    pty_wait_for(s, GMAIL_TOP_MSG);
     PTY_AWAIT(s, pty_screen_contains(s, GMAIL_TOP_MSG));
 
     ASSERT(pty_screen_contains(s, GMAIL_TOP_MSG),
@@ -954,12 +952,12 @@ static void test_label_picker_unarchive(void) {
 
     /* Back to labels */
     pty_send_key(s, PTY_KEY_BACK);
-    pty_wait_for(s, "Labels", WAIT_MS);
+    pty_wait_for(s, "Labels");
     pty_keys_done(s);
 
     /* Navigate to Archive */
     navigate_labels_to_archive(s);
-    pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+    pty_wait_for(s, GMAIL_TOP_MSG);
     PTY_AWAIT(s, pty_screen_contains(s, GMAIL_TOP_MSG));
 
     ASSERT(pty_screen_contains(s, GMAIL_TOP_MSG),
@@ -967,7 +965,7 @@ static void test_label_picker_unarchive(void) {
 
     /* Open label picker, add INBOX (INBOX is 2nd item: UNREAD is first, Down once) */
     pty_send_str(s, "t");
-    pty_wait_for(s, "Toggle Labels", WAIT_MS);
+    pty_wait_for(s, "Toggle Labels");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_DOWN);  /* cursor → INBOX */
     pty_send_str(s, " "); /* toggle INBOX on (Space ticks) */
@@ -1034,10 +1032,10 @@ static void test_labels_up_at_top_is_noop(void) {
     if (!s) return;
     ASSERT(pty_run(s, args) == 0, "lbl-up: pty_run");
 
-    ASSERT(pty_wait_for(s, "Email Accounts", WAIT_MS) == 0, "lbl-up: accounts screen");
+    ASSERT(pty_wait_for(s, "Email Accounts") == 0, "lbl-up: accounts screen");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT(pty_wait_for(s, "Labels", WAIT_MS) == 0, "lbl-up: label browser");
+    ASSERT(pty_wait_for(s, "Labels") == 0, "lbl-up: label browser");
     pty_keys_done(s);
 
     /* Go to the first selectable row, then keep pressing Up (auto-repeat). */
@@ -1120,7 +1118,7 @@ static void test_u_key_row_has_strikethrough(void) {
         ASSERT(pty_run(s, args) == 0, "u-strike: pty_run (s2)");
         ASSERT(navigate_to_trash(s) == 0, "u-strike: navigate_to_trash");
 
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
 
         int row_before = find_row(s, GMAIL_TOP_MSG);
@@ -1173,7 +1171,7 @@ static void test_u_key_row_gone_after_refresh(void) {
         ASSERT(pty_run(s, args) == 0, "u-gone: pty_run (s2)");
         ASSERT(navigate_to_trash(s) == 0, "u-gone: navigate_to_trash");
 
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         pty_keys_done(s);
 
         gm_restore(s);
@@ -1216,8 +1214,7 @@ static void test_d_key_row_gone_after_refresh(void) {
     /* Move cursor to the bottom of the list (GMAIL_BOT_MSG = "Message 1").
      * The End key sets cursor = show_count - 1. */
     pty_send_key(s, PTY_KEY_END);
-    ASSERT(pty_wait_for(s, GMAIL_BOT_MSG, WAIT_MS) >= 0 ||
-           find_row(s, GMAIL_BOT_MSG) >= 0,
+    ASSERT(pty_wait_for(s, GMAIL_BOT_MSG) == 0,
            "d-gone: cursor moved to " GMAIL_BOT_MSG);
     PTY_AWAIT(s, find_row(s, GMAIL_BOT_MSG) >= 0);
 
@@ -1233,7 +1230,7 @@ static void test_d_key_row_gone_after_refresh(void) {
     pty_send_str(s, "U");
 
     /* Wait for the refreshed list to appear (another message still present) */
-    pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+    pty_wait_for(s, GMAIL_TOP_MSG);
     PTY_AWAIT(s, !pty_screen_contains(s, GMAIL_BOT_MSG));
 
     /* GMAIL_BOT_MSG was in INBOX (the current label).  After removing the
@@ -1379,12 +1376,12 @@ static void test_a_in_archive_no_strikethrough(void) {
         ASSERT(pty_run(s, args) == 0, "a-noop: pty_run s2");
 
         /* Navigate to Archive view */
-        pty_wait_for(s, "Accounts", WAIT_MS);
+        pty_wait_for(s, "Accounts");
         pty_send_key(s, PTY_KEY_ENTER); /* into Labels */
-        pty_wait_for(s, "Labels", WAIT_MS);
+        pty_wait_for(s, "Labels");
         pty_keys_done(s);
         navigate_labels_to_archive(s);
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
 
         int row = find_row(s, GMAIL_TOP_MSG);
@@ -1393,7 +1390,7 @@ static void test_a_in_archive_no_strikethrough(void) {
         /* The message is archived already: the menu does not offer Archive
          * (EMAIL-206), so there is nothing to press and no marker appears. */
         pty_send_str(s, "-");
-        pty_wait_for(s, "Actions", WAIT_MS);
+        pty_wait_for(s, "Actions");
         PTY_AWAIT(s, !pty_screen_contains(s, "Archive - remove every label"));
         ASSERT_SCREEN_NOT_CONTAINS(s, "Archive - remove every label");
         pty_send_key(s, PTY_KEY_ESC);
@@ -1443,12 +1440,12 @@ static void test_label_picker_unarchive_green_fg(void) {
         if (!s) return;
         ASSERT(pty_run(s, args) == 0, "unarch-green: pty_run s2");
 
-        pty_wait_for(s, "Accounts", WAIT_MS);
+        pty_wait_for(s, "Accounts");
         pty_send_key(s, PTY_KEY_ENTER);
-        pty_wait_for(s, "Labels", WAIT_MS);
+        pty_wait_for(s, "Labels");
         pty_keys_done(s);
         navigate_labels_to_archive(s);
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
 
         int row = find_row(s, GMAIL_TOP_MSG);
@@ -1456,7 +1453,7 @@ static void test_label_picker_unarchive_green_fg(void) {
 
         /* Open label picker, Down → INBOX, Space to tick, Enter to apply */
         pty_send_str(s, "t");
-        pty_wait_for(s, "Toggle Labels", WAIT_MS);
+        pty_wait_for(s, "Toggle Labels");
         pty_keys_done(s);
         pty_send_key(s, PTY_KEY_DOWN);   /* UNREAD → INBOX */
         pty_send_str(s, " ");  /* add INBOX (Space ticks) */
@@ -1510,7 +1507,7 @@ static void test_label_picker_untrash_green_fg(void) {
         if (!s) return;
         ASSERT(pty_run(s, args) == 0, "untrash-green: pty_run s2");
         ASSERT(navigate_to_trash(s) == 0, "untrash-green: navigate_to_trash");
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
 
         int row = find_row(s, GMAIL_TOP_MSG);
@@ -1518,7 +1515,7 @@ static void test_label_picker_untrash_green_fg(void) {
 
         /* Open label picker, Down → INBOX, Space to tick, Enter to apply */
         pty_send_str(s, "t");
-        pty_wait_for(s, "Toggle Labels", WAIT_MS);
+        pty_wait_for(s, "Toggle Labels");
         pty_keys_done(s);
         pty_send_key(s, PTY_KEY_DOWN);   /* UNREAD → INBOX */
         pty_send_str(s, " ");  /* add INBOX (Space ticks) */
@@ -1576,7 +1573,7 @@ static void test_D_permanent_delete_in_trash_view(void) {
         if (!s) return;
         ASSERT(pty_run(s, args) == 0, "D-perm: pty_run s2");
         ASSERT(navigate_to_trash(s) == 0, "D-perm: navigate_to_trash");
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
 
         int row = find_row(s, GMAIL_TOP_MSG);
@@ -1626,15 +1623,15 @@ static void test_delete_in_trash_asks_for_good(void) {
     if (!s) return;
     ASSERT(pty_run(s, args) == 0, "perm-ask: pty_run s2");
     ASSERT(navigate_to_trash(s) == 0, "perm-ask: navigate_to_trash");
-    pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+    pty_wait_for(s, GMAIL_TOP_MSG);
     pty_keys_done(s);
 
     /* List: the question names "for good"; 'n' deletes nothing. */
     pty_send_str(s, "d");
-    ASSERT(pty_wait_for(s, "for good", WAIT_MS) == 0,
+    ASSERT(pty_wait_for(s, "for good") == 0,
            "perm-ask: list question says 'for good'");
     pty_send_str(s, "n");
-    ASSERT(notice_wait("Not deleted", WAIT_MS),
+    ASSERT(notice_wait(s, "Not deleted"),
            "perm-ask: list 'n' answers 'Not deleted'");
     PTY_AWAIT(s, find_row(s, GMAIL_TOP_MSG) >= 0);
     int row = find_row(s, GMAIL_TOP_MSG);
@@ -1647,10 +1644,10 @@ static void test_delete_in_trash_asks_for_good(void) {
     pty_send_key(s, PTY_KEY_ENTER);
     pty_keys_done(s);
     pty_send_str(s, "d");
-    ASSERT(pty_wait_for(s, "for good", WAIT_MS) == 0,
+    ASSERT(pty_wait_for(s, "for good") == 0,
            "perm-ask: reader question says 'for good'");
     pty_send_str(s, "n");
-    ASSERT(notice_wait("Not deleted", WAIT_MS),
+    ASSERT(notice_wait(s, "Not deleted"),
            "perm-ask: reader 'n' answers 'Not deleted'");
 
     pty_send_key(s, PTY_KEY_ESC);
@@ -1806,15 +1803,15 @@ static void test_feedback_a_noop(void) {
         ASSERT(s != NULL, "fb-anoop: pty_open s2");
         if (!s) return;
         ASSERT(pty_run(s, args) == 0, "fb-anoop: pty_run s2");
-        pty_wait_for(s, "Accounts", WAIT_MS);
+        pty_wait_for(s, "Accounts");
         pty_send_key(s, PTY_KEY_ENTER);
-        pty_wait_for(s, "Labels", WAIT_MS);
+        pty_wait_for(s, "Labels");
         pty_keys_done(s);
         navigate_labels_to_archive(s);
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         pty_keys_done(s);
         pty_send_str(s, "-");
-        pty_wait_for(s, "Actions", WAIT_MS);
+        pty_wait_for(s, "Actions");
         PTY_AWAIT(s, !pty_screen_contains(s, "Archive - remove every label"));
         ASSERT_SCREEN_NOT_CONTAINS(s, "Archive - remove every label");   /* EMAIL-206 */
         pty_send_key(s, PTY_KEY_ESC);
@@ -1945,7 +1942,7 @@ static void test_feedback_u_restore(void) {
         if (!s) return;
         ASSERT(pty_run(s, args) == 0, "fb-u: pty_run s2");
         ASSERT(navigate_to_trash(s) == 0, "fb-u: navigate_to_trash");
-        pty_wait_for(s, GMAIL_TOP_MSG, WAIT_MS);
+        pty_wait_for(s, GMAIL_TOP_MSG);
         pty_keys_done(s);
         gm_restore(s);   /* restore from trash */
         pty_keys_done(s);
@@ -1967,7 +1964,7 @@ static void test_feedback_t_label_added(void) {
     ASSERT(navigate_to_inbox(s) == 0, "fb-t: navigate_to_inbox");
     /* Open label picker, navigate to STARRED (Down×2), tick it, Enter applies */
     pty_send_str(s, "t");
-    pty_wait_for(s, "Toggle Labels", WAIT_MS);
+    pty_wait_for(s, "Toggle Labels");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_DOWN);  /* UNREAD → INBOX */
     pty_send_key(s, PTY_KEY_DOWN);  /* INBOX  → STARRED */
@@ -2233,7 +2230,7 @@ static void test_keys_d_asks_default_no(void) {
     ASSERT(pty_run(s, args) == 0, "d-asks: pty_run");
     ASSERT(navigate_to_inbox(s) == 0, "d-asks: navigate_to_inbox");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash");
     ASSERT_SCREEN_CONTAINS(s, GMAIL_TOP_MSG);       /* the subject is named */
     pty_send_key(s, PTY_KEY_ENTER);                 /* Enter on the default */
     PTY_AWAIT(s, (!pty_screen_contains(s, "to Trash")) && (find_row(s, GMAIL_TOP_MSG) >= 0));
@@ -2244,9 +2241,9 @@ static void test_keys_d_asks_default_no(void) {
         ASSERT(strcmp(pty_cell_text(s, row, 1), " ") == 0, "d-asks: no pending mark");
     ASSERT(!feedback_has(s, "Moved to Trash"), "d-asks: nothing moved");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
 }
@@ -2289,7 +2286,7 @@ static void test_keys_gmail_menu(void) {
     ASSERT(pty_run(s, args) == 0, "menu: pty_run");
     ASSERT(navigate_to_inbox(s) == 0, "menu: navigate_to_inbox");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     PTY_AWAIT(s, (pty_screen_contains(s, "Archive")) &&
                  (!pty_screen_contains(s, "Restore from Trash")) &&
                  (pty_screen_contains(s, "Remove this label")) &&
@@ -2318,7 +2315,7 @@ static void test_keys_label_delete_asks(void) {
     pty_send_str(s, "k");                     /* Inbox is a system label: Work (EMAIL-218) */
     pty_keys_done(s);
     gm_menu_pick(s, 1);                       /* Delete the label */
-    ASSERT_WAIT_FOR(s, "on the server?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "on the server?");
     pty_send_key(s, PTY_KEY_ENTER);           /* the default is No */
     PTY_AWAIT(s, (!pty_screen_contains(s, "on the server?")) && (pty_screen_contains(s, "Labels")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "on the server?");
@@ -2356,8 +2353,8 @@ static void test_keys_junk_toggle_gmail(void) {
     ASSERT(row >= 0, "junk gmail: " GMAIL_TOP_MSG " present");
 
     pty_send_str(s, "!");
-    ASSERT_NOTICE(s, "Marked as junk", WAIT_MS);
-    ASSERT(test_log_wait(log, "\"addLabelIds\":[\"SPAM\"]", 1, WAIT_MS) == 0,
+    ASSERT_NOTICE(s, "Marked as junk");
+    ASSERT(test_log_wait(log, "\"addLabelIds\":[\"SPAM\"]", 1) == 0,
            "junk gmail: modify request adds SPAM");
     ASSERT(test_log_count(log, "\"removeLabelIds\":[\"INBOX\"]") == 1,
            "junk gmail: modify request removes INBOX");
@@ -2370,8 +2367,8 @@ static void test_keys_junk_toggle_gmail(void) {
     }
 
     pty_send_str(s, "!");
-    ASSERT_NOTICE(s, "Marked as not-junk", WAIT_MS);
-    ASSERT(test_log_wait(log, "\"addLabelIds\":[\"INBOX\"]", 1, WAIT_MS) == 0,
+    ASSERT_NOTICE(s, "Marked as not-junk");
+    ASSERT(test_log_wait(log, "\"addLabelIds\":[\"INBOX\"]", 1) == 0,
            "junk gmail: modify request adds INBOX back");
     ASSERT(test_log_count(log, "\"removeLabelIds\":[\"SPAM\"]") == 1,
            "junk gmail: modify request removes SPAM");
@@ -2392,23 +2389,23 @@ static void test_keys_reader(void) {
     ASSERT(pty_run(s, args) == 0, "reader: pty_run");
     ASSERT(navigate_to_inbox(s) == 0, "reader: navigate_to_inbox");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "From:");
     pty_keys_done(s);
     pty_send_str(s, "*");
-    ASSERT_NOTICE(s, "tarred", WAIT_MS);
+    ASSERT_NOTICE(s, "tarred");
     pty_send_str(s, "n");
     pty_keys_done(s);
     pty_send_str(s, "a");
     pty_keys_done(s);
     ASSERT(!notice_has("Archived"), "the log has no: Archived");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash");
     pty_send_key(s, PTY_KEY_ENTER);                 /* No */
     PTY_AWAIT(s, (!pty_screen_contains(s, "to Trash")) && (pty_screen_contains(s, "From:")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "to Trash");
     ASSERT_SCREEN_CONTAINS(s, "From:");             /* still reading */
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Message reader (Gmail) help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message reader (Gmail) help");
     pty_send_key(s, PTY_KEY_ESC);
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -2462,7 +2459,7 @@ static PtySession *open_accounts(void) {
     PtySession *s = pty_open(COLS, ROWS);
     if (!s) return NULL;
     if (pty_run(s, args) != 0) { pty_close(s); return NULL; }
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -2474,7 +2471,7 @@ static void test_reauth_menu_offers_the_renewal(void) {
     if (!s) return;
     ASSERT_SCREEN_CONTAINS(s, "actions");               /* the hint names the menu */
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Renew the authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Renew the authorization");
     ASSERT_SCREEN_CONTAINS(s, "Actions");
     pty_send_key(s, PTY_KEY_ESC);                       /* closing it changes nothing */
     PTY_AWAIT(s, (!pty_screen_contains(s, "Renew the authorization")) &&
@@ -2484,7 +2481,7 @@ static void test_reauth_menu_offers_the_renewal(void) {
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     ASSERT(ini_has("GMAIL_REFRESH_TOKEN=fake_refresh"), "reauth: token untouched");
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Actions of a Gmail account", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions of a Gmail account");
     pty_send_key(s, PTY_KEY_ESC);
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
@@ -2496,18 +2493,18 @@ static void test_reauth_paste_renews_the_token(void) {
     ASSERT(s != NULL, "reauth paste: accounts screen");
     if (!s) return;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Renew the authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Renew the authorization");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);   /* EMAIL-225: it asks first */
+    ASSERT_WAIT_FOR(s, "The saved token is");   /* EMAIL-225: it asks first */
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Renew the Gmail authorization of", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "paste the redirect address", WAIT_MS);   /* the title is drawn before the text */
+    ASSERT_WAIT_FOR(s, "Renew the Gmail authorization of");
+    ASSERT_WAIT_FOR(s, "paste the redirect address");   /* the title is drawn before the text */
     pty_send_str(s, "p");
-    ASSERT_WAIT_FOR(s, "Open this address in a browser", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "Paste the address", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Open this address in a browser");
+    ASSERT_WAIT_FOR(s, "Paste the address");
     pty_send_str(s, "http://localhost:8089/callback?code=good&scope=x");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Gmail authorization renewed.", WAIT_MS);
+    ASSERT_NOTICE(s, "Gmail authorization renewed.");
     PTY_AWAIT(s, (pty_screen_contains(s, "Email Accounts")) &&
                  (ini_has("GMAIL_REFRESH_TOKEN=mock-refresh")));
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
@@ -2522,19 +2519,19 @@ static void test_reauth_refused_code_changes_nothing(void) {
     ASSERT(s != NULL, "reauth refused: accounts screen");
     if (!s) return;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Renew the authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Renew the authorization");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);   /* EMAIL-225: it asks first */
+    ASSERT_WAIT_FOR(s, "The saved token is");   /* EMAIL-225: it asks first */
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Choose:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Choose:");
     pty_send_str(s, "p");
-    ASSERT_WAIT_FOR(s, "Paste the address", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Paste the address");
     pty_send_str(s, "http://localhost:8089/callback?code=bad");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Press any key to return to accounts", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Press any key to return to accounts");
     ASSERT_SCREEN_CONTAINS(s, "Error:");                 /* why, not hidden */
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Authorization was not completed", WAIT_MS);
+    ASSERT_NOTICE(s, "Authorization was not completed");
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     ASSERT(ini_has("GMAIL_REFRESH_TOKEN=fake_refresh"), "reauth refused: token unchanged");
     pty_send_key(s, PTY_KEY_ESC);
@@ -2547,26 +2544,21 @@ static void test_reauth_wait_is_announced_and_cancellable(void) {
     ASSERT(s != NULL, "reauth wait: accounts screen");
     if (!s) return;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Renew the authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Renew the authorization");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);   /* EMAIL-225: it asks first */
+    ASSERT_WAIT_FOR(s, "The saved token is");   /* EMAIL-225: it asks first */
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Choose:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Choose:");
     pty_send_str(s, "l");                                /* no browser is started */
-    ASSERT_WAIT_FOR(s, "Waiting for Google", WAIT_MS);   /* the screen says why it waits */
-    ASSERT_WAIT_FOR(s, "Waiting for authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Waiting for Google");   /* the screen says why it waits */
+    ASSERT_WAIT_FOR(s, "Waiting for authorization");
     ASSERT_SCREEN_CONTAINS(s, "Ctrl-C cancels");
-    /* Ctrl-C ends the wait, not the program.  The text is shown just before the
-     * program blocks in accept(); a Ctrl-C that lands in that gap is lost, as it
-     * is for a person, who presses it again: so does the test (EMAIL-224, a
-     * slow program under Valgrind shows the gap). */
-    for (int tries = 0; tries < 8; tries++) {
-        pty_send_key(s, PTY_KEY_CTRL_C);
-        if (pty_wait_for(s, "Press any key to return to accounts", 1500) == 0) break;
-    }
-    ASSERT_WAIT_FOR(s, "Press any key to return to accounts", WAIT_MS);
+    /* Ctrl-C ends the wait, not the program; once is enough, also when it
+     * comes before the program's wait began (EMAIL-371). */
+    pty_send_key(s, PTY_KEY_CTRL_C);
+    ASSERT_WAIT_FOR(s, "Press any key to return to accounts");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Cancelled", WAIT_MS);
+    ASSERT_NOTICE(s, "Cancelled");
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     ASSERT(ini_has("GMAIL_REFRESH_TOKEN=fake_refresh"), "reauth wait: token unchanged");
     pty_send_key(s, PTY_KEY_ESC);
@@ -2579,13 +2571,13 @@ static void test_reauth_choice_can_be_left(void) {
     ASSERT(s != NULL, "reauth esc: accounts screen");
     if (!s) return;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Renew the authorization", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Renew the authorization");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);   /* EMAIL-225: it asks first */
+    ASSERT_WAIT_FOR(s, "The saved token is");   /* EMAIL-225: it asks first */
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Choose:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Choose:");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_NOTICE(s, "Cancelled", WAIT_MS);
+    ASSERT_NOTICE(s, "Cancelled");
     ASSERT_SCREEN_CONTAINS(s, "Email Accounts");
     ASSERT(ini_has("GMAIL_REFRESH_TOKEN=fake_refresh"), "reauth esc: token unchanged");
     pty_send_key(s, PTY_KEY_ESC);
@@ -2601,7 +2593,7 @@ static void test_reauth_choice_can_be_left(void) {
 static void gm_menu_letter(PtySession *s, char letter) {
     char k[2] = { letter, 0 };
     pty_send_str(s, "-");
-    pty_wait_for(s, "Actions", WAIT_MS);
+    pty_wait_for(s, "Actions");
     pty_keys_done(s);
     pty_send_str(s, k);
 }
@@ -2630,7 +2622,7 @@ static void test_menu_keys_gmail_list(void) {
     PtyKey no[] = { PTY_KEY_ENTER, PTY_KEY_ESC };
     for (int i = 0; i < 2; i++) {
         gm_menu_letter(s, del);
-        ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "to Trash");
         ASSERT_SCREEN_CONTAINS(s, GMAIL_TOP_MSG);
         pty_send_key(s, no[i]);
         PTY_AWAIT(s, !pty_screen_contains(s, "to Trash"));
@@ -2638,24 +2630,24 @@ static void test_menu_keys_gmail_list(void) {
         ASSERT(!feedback_has(s, "Moved to Trash"), "menu keys gmail list: nothing moved");
     }
     gm_menu_letter(s, sync);
-    ASSERT_WAIT_FOR(s, "Start a background sync", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Start a background sync");
     pty_send_key(s, PTY_KEY_ENTER);
     PTY_AWAIT(s, (!pty_screen_contains(s, "Start a background sync")) &&
                  (!pty_screen_contains(s, "syncing")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Start a background sync");
     ASSERT_SCREEN_NOT_CONTAINS(s, "syncing");
     gm_menu_letter(s, sync);
-    ASSERT_WAIT_FOR(s, "Start a background sync", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Start a background sync");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "syncing", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "syncing");
     pty_keys_done(s);
     gm_menu_letter(s, del);
-    ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     pty_keys_done(s);
     gm_menu_letter(s, arch);
-    ASSERT_NOTICE(s, "Archived", WAIT_MS);
+    ASSERT_NOTICE(s, "Archived");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
 }
@@ -2670,7 +2662,7 @@ static void test_menu_keys_gmail_reader(void) {
     ASSERT(pty_run(s, args) == 0, "menu keys gmail reader: pty_run");
     ASSERT(navigate_to_inbox(s) == 0, "menu keys gmail reader: navigate_to_inbox");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "From:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "From:");
     pty_keys_done(s);
     MenuRow rows[MENU_MAX_ROWS];
     int n = 0;
@@ -2682,13 +2674,13 @@ static void test_menu_keys_gmail_reader(void) {
     pty_send_key(s, PTY_KEY_ESC);
     pty_keys_done(s);
     gm_menu_letter(s, del);
-    ASSERT_WAIT_FOR(s, "to Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash");
     pty_send_key(s, PTY_KEY_ENTER);
     PTY_AWAIT(s, (!pty_screen_contains(s, "to Trash")) && (pty_screen_contains(s, "From:")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "to Trash");
     ASSERT_SCREEN_CONTAINS(s, "From:");
     gm_menu_letter(s, arch);                         /* routine: the letter archives */
-    ASSERT_NOTICE(s, "Archived", WAIT_MS);
+    ASSERT_NOTICE(s, "Archived");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
 }
@@ -2728,21 +2720,21 @@ static void test_menu_keys_labels(void) {
     pty_keys_done(s);
     int deletes = lb_requests("DELETE /gmail/v1/users/me/labels/Label_Empty1");
     gm_menu_letter(s, del);
-    ASSERT_WAIT_FOR(s, "Delete the label Empty Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Empty Label");
     pty_send_key(s, PTY_KEY_ENTER);                  /* the default is No */
     PTY_AWAIT(s, !pty_screen_contains(s, "on the server?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "on the server?");
     ASSERT(lb_requests("DELETE /gmail/v1/users/me/labels/Label_Empty1") == deletes,
            "menu keys labels: Enter on the default deleted nothing");
     gm_menu_letter(s, del);
-    ASSERT_WAIT_FOR(s, "Delete the label Empty Label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Empty Label");
     pty_send_str(s, "y");
     pty_keys_done(s);
     ASSERT(lb_requests("DELETE /gmail/v1/users/me/labels/Label_Empty1") == deletes + 1,
            "menu keys labels: y deletes the label");
     /* routine-class rare entry: Create asks for a name, Esc does nothing */
     gm_menu_letter(s, create);
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_key(s, PTY_KEY_ESC);
     PTY_AWAIT(s, !pty_screen_contains(s, "New label name:"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "New label name:");
@@ -2767,7 +2759,7 @@ static void test_menu_keys_accounts(void) {
     PtyKey no[] = { PTY_KEY_ENTER, PTY_KEY_ESC };
     for (int i = 0; i < 2; i++) {
         gm_menu_letter(s, renew);
-        ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "The saved token is");
         ASSERT_SCREEN_CONTAINS(s, GMAIL_TEST_EMAIL);
         pty_send_key(s, no[i]);
         PTY_AWAIT(s, (!pty_screen_contains(s, "The saved token is")) &&
@@ -2779,11 +2771,11 @@ static void test_menu_keys_accounts(void) {
     }
     ASSERT(ini_has("GMAIL_REFRESH_TOKEN=fake_refresh"), "menu keys accounts: token untouched");
     gm_menu_letter(s, renew);
-    ASSERT_WAIT_FOR(s, "The saved token is", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "The saved token is");
     pty_send_str(s, "y");
-    ASSERT_WAIT_FOR(s, "Choose:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Choose:");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_NOTICE(s, "Cancelled", WAIT_MS);
+    ASSERT_NOTICE(s, "Cancelled");
     pty_send_key(s, PTY_KEY_ESC);
     pty_close(s);
 }
@@ -2821,9 +2813,9 @@ static PtySession *gk_open(const char *which) {
     const char *args[] = { g_tui_bin, NULL };
     PtySession *s = pty_open(80, 24);
     if (!s || pty_run(s, args) != 0) { if (s) pty_close(s); return NULL; }
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Labels") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     if (strcmp(which, "work") == 0) pty_send_key(s, PTY_KEY_UP);
     else if (strcmp(which, "unread") == 0) pty_send_key(s, PTY_KEY_HOME);
@@ -2833,7 +2825,7 @@ static PtySession *gk_open(const char *which) {
     }
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "message(s) in") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -2851,25 +2843,23 @@ static const char *gk_cursor_row(PtySession *s, char *buf, size_t size) {
 
 static int gk_step(PtySession *s, PtyKey key, const char *pos) {
     pty_send_key(s, key);
-    return pty_wait_for(s, pos, WAIT_MS) == 0;
+    return pty_wait_for(s, pos) == 0;
 }
 
 static int gk_char(PtySession *s, const char *k, const char *pos) {
     pty_send_str(s, k);
-    return pty_wait_for(s, pos, WAIT_MS) == 0;
+    return pty_wait_for(s, pos) == 0;
 }
 
 /** Leaves a compose dialog opened from the list (Esc, and y when it asks). */
 static int gk_dialog_and_back(PtySession *s, const char *text) {
-    if (pty_wait_for(s, text, WAIT_MS) != 0) return 0;
+    if (pty_wait_for(s, text) != 0) return 0;
     pty_send_key(s, PTY_KEY_ESC);
-    for (int ms = 0; ms < WAIT_MS; ms += 100) {
-        pty_keys_done(s);
-        if (pty_screen_contains(s, "Discard what was typed?")) { pty_send_str(s, "y"); break; }
-        if (pty_screen_contains(s, "message(s) in") && !pty_screen_contains(s, text)) break;
-    }
+    PTY_AWAIT(s, pty_screen_contains(s, "Discard what was typed?") ||
+                 (pty_screen_contains(s, "message(s) in") && !pty_screen_contains(s, text)));
+    if (pty_screen_contains(s, "Discard what was typed?")) pty_send_str(s, "y");
     /* A cancel returns to the list at once, with no pause (EMAIL-222). */
-    if (pty_wait_for(s, "message(s) in", WAIT_MS) != 0) return 0;
+    if (pty_wait_for(s, "message(s) in") != 0) return 0;
     pty_keys_done(s);
     return !pty_screen_contains(s, "Press any key to return");
 }
@@ -2877,14 +2867,14 @@ static int gk_dialog_and_back(PtySession *s, const char *text) {
 /** Quits the program with ctrl-c and closes the session. */
 static void gk_quit(PtySession *s) {
     pty_send_key(s, PTY_KEY_CTRL_C);
-    pty_wait_exit(s, 5000);
+    pty_wait_exit(s);
     pty_close(s);
 }
 
 /** Opens the '-' menu and returns 1 when it lists @p name. */
 static int gk_menu_lists(PtySession *s, const char *name) {
     pty_send_str(s, "-");
-    if (pty_wait_for(s, "Actions", WAIT_MS) != 0) return 0;
+    if (pty_wait_for(s, "Actions") != 0) return 0;
     pty_keys_done(s);
     return pty_screen_contains(s, name);
 }
@@ -2897,7 +2887,7 @@ static int gk_menu_down(PtySession *s, int n) {
         char want[16];
         snprintf(want, sizeof(want), "[%d/", i + 2);
         pty_send_key(s, PTY_KEY_DOWN);
-        if (pty_wait_for(s, want, WAIT_MS) != 0) return 0;
+        if (pty_wait_for(s, want) != 0) return 0;
     }
     return 1;
 }
@@ -2956,29 +2946,29 @@ static void test_gk_back_keys(void) {
         else if (i == 2) pty_send_key(s, PTY_KEY_BACK);
         else if (i == 3) pty_send_key(s, PTY_KEY_LEFT);
         else pty_send_str(s, "h");
-        ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Labels");
         pty_keys_done(s);
         pty_send_key(s, PTY_KEY_ENTER);                 /* the cursor is on Inbox again */
-        ASSERT_WAIT_FOR(s, "message(s) in INBOX", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "message(s) in INBOX");
         pty_keys_done(s);
     }
     /* With marks, Left and h drop the marks first, as Esc does. */
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "[1 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1 marked]");
     pty_send_key(s, PTY_KEY_LEFT);
     PTY_AWAIT(s, (!pty_screen_contains(s, "marked]")) &&
                  (pty_screen_contains(s, "message(s) in INBOX")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     ASSERT_SCREEN_CONTAINS(s, "message(s) in INBOX");
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "[1 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1 marked]");
     pty_send_str(s, "h");
     PTY_AWAIT(s, (!pty_screen_contains(s, "marked]")) &&
                  (pty_screen_contains(s, "message(s) in INBOX")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     ASSERT_SCREEN_CONTAINS(s, "message(s) in INBOX");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "gmail list back: ctrl-c quits at once");
+    ASSERT(pty_wait_exit(s) == 0, "gmail list back: ctrl-c quits at once");
     pty_close(s);
 }
 
@@ -2998,7 +2988,7 @@ static void test_gk_marks(void) {
     PTY_AWAIT(s, !pty_screen_contains(s, "marked]"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     pty_send_str(s, "  ");
-    ASSERT_WAIT_FOR(s, "[2 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[2 marked]");
     pty_send_key(s, PTY_KEY_ESC);
     PTY_AWAIT(s, (!pty_screen_contains(s, "marked]")) &&
                  (pty_screen_contains(s, "message(s) in INBOX")));
@@ -3007,14 +2997,14 @@ static void test_gk_marks(void) {
     /* A registry key acts on both marked rows. */
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_str(s, "  ");
-    ASSERT_WAIT_FOR(s, "[2 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[2 marked]");
     pty_send_str(s, "*");
-    ASSERT_NOTICE(s, "2 message(s) starred", WAIT_MS);
+    ASSERT_NOTICE(s, "2 message(s) starred");
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     /* On the last row Space marks without stepping. */
     ASSERT(gk_step(s, PTY_KEY_END, "[45/45]"), "gmail list marks: End");
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "[1 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1 marked]");
     PTY_AWAIT(s, pty_screen_contains(s, "[45/45]"));
     ASSERT_SCREEN_CONTAINS(s, "[45/45]");
     gk_quit(s);
@@ -3031,11 +3021,11 @@ static void test_gk_enter_opens_reader(void) {
     ASSERT(gk_char(s, "j", "[3/45]"), "gmail list enter: j");
     for (int i = 0; i < 3; i++) {
         pty_send_key(s, PTY_KEY_ENTER);
-        ASSERT_WAIT_FOR(s, "Subject: Message 38", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Subject: Message 38");
         if (i == 0) pty_send_key(s, PTY_KEY_ESC);
         else if (i == 1) pty_send_str(s, "q");
         else pty_send_key(s, PTY_KEY_BACK);
-        ASSERT_WAIT_FOR(s, "message(s) in INBOX", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "message(s) in INBOX");
         ASSERT_SCREEN_CONTAINS(s, "[3/45]");
     }
     gk_quit(s);
@@ -3064,12 +3054,12 @@ static void test_gk_compose_refresh_rules(void) {
     ASSERT_SCREEN_CONTAINS(s, "[2/45]");
     ASSERT(gk_char(s, "j", "[3/45]"), "gmail list compose: j");
     pty_send_str(s, "U");
-    ASSERT_WAIT_FOR(s, "of 45 message(s)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "of 45 message(s)");
     ASSERT_SCREEN_CONTAINS(s, "[3/45]");
     pty_send_str(s, "l");
-    ASSERT_WAIT_FOR(s, "Rules for", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Rules for");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "message(s) in INBOX", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "message(s) in INBOX");
     PTY_AWAIT(s, pty_screen_contains(s, "[3/45]"));
     ASSERT_SCREEN_CONTAINS(s, "[3/45]");
     gk_quit(s);
@@ -3083,29 +3073,29 @@ static void test_gk_filter(void) {
     ASSERT(s != NULL, "gmail list filter: opens");
     if (!s) return;
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Filter [", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Filter [");
     pty_send_str(s, "3");
-    ASSERT_WAIT_FOR(s, "Showing 14 of 45", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Showing 14 of 45");
     ASSERT_SCREEN_CONTAINS(s, "[1/14]");
     pty_send_str(s, "h");                              /* text, not Left */
-    ASSERT_WAIT_FOR(s, "Showing 0 of 45", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Showing 0 of 45");
     PTY_AWAIT(s, (pty_screen_contains(s, "Filter [")) && (!pty_screen_contains(s, "/45]")));
     ASSERT_SCREEN_CONTAINS(s, "Filter [");
     ASSERT_SCREEN_NOT_CONTAINS(s, "/45]");
     pty_send_key(s, PTY_KEY_BACK);                     /* edits the text */
-    ASSERT_WAIT_FOR(s, "Showing 14 of 45", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Showing 14 of 45");
     pty_send_key(s, PTY_KEY_ENTER);                    /* commit */
     ASSERT(gk_step(s, PTY_KEY_END, "[14/14]"), "gmail list filter: End is the last shown row");
     ASSERT(gk_char(s, "g", "[1/14]"), "gmail list filter: g");
     ASSERT(gk_char(s, "j", "[2/14]"), "gmail list filter: j");
     pty_send_key(s, PTY_KEY_ESC);                      /* clears the filter */
-    ASSERT_WAIT_FOR(s, "of 45 message(s)", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "[1/45]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "of 45 message(s)");
+    ASSERT_WAIT_FOR(s, "[1/45]");
     /* No match: nothing to open, answer, delete or mark. */
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Filter [", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Filter [");
     pty_send_str(s, "zzzz");
-    ASSERT_WAIT_FOR(s, "Showing 0 of 45", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Showing 0 of 45");
     pty_send_key(s, PTY_KEY_ENTER);
     pty_keys_done(s);
     const char *keys[] = { "\r", "r", "A", "F", "d", " ", "t", "*", NULL };
@@ -3127,7 +3117,7 @@ static void test_gk_filter(void) {
         ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     }
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "of 45 message(s)", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "of 45 message(s)");
     gk_quit(s);
 }
 
@@ -3140,36 +3130,36 @@ static void test_gk_delete(void) {
     if (!s) return;
     ASSERT(gk_char(s, "j", "[2/45]"), "gmail list delete: j");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     ASSERT_SCREEN_CONTAINS(s, "Message 39");
     pty_send_key(s, PTY_KEY_ENTER);                    /* the default is No */
     PTY_AWAIT(s, !pty_screen_contains(s, "to Trash?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "to Trash?");
-    ASSERT_NOTICE(s, "Not deleted", WAIT_MS);
+    ASSERT_NOTICE(s, "Not deleted");
     pty_send_key(s, PTY_KEY_DELETE);
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_str(s, "n");
     PTY_AWAIT(s, !pty_screen_contains(s, "to Trash?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "to Trash?");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_key(s, PTY_KEY_ESC);                      /* Esc is No */
     PTY_AWAIT(s, (!pty_screen_contains(s, "to Trash?")) &&
                  (pty_screen_contains(s, "of 45 message(s)")));
     ASSERT_SCREEN_NOT_CONTAINS(s, "to Trash?");
     ASSERT_SCREEN_CONTAINS(s, "of 45 message(s)");
     pty_send_key(s, PTY_KEY_DELETE);
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     ASSERT_SCREEN_CONTAINS(s, "[2/45]");
     ASSERT(pty_cell_text(s, 5, 1)[0] == 'D', "gmail list delete: the row is marked D until the next list");
     /* Two marked rows: one question for both. */
     pty_send_key(s, PTY_KEY_HOME);
     pty_send_str(s, "  ");
-    ASSERT_WAIT_FOR(s, "[2 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[2 marked]");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "Move 2 marked messages to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Move 2 marked messages to Trash?");
     pty_send_str(s, "n");
     PTY_AWAIT(s, pty_screen_contains(s, "[2 marked]"));
     ASSERT_SCREEN_CONTAINS(s, "[2 marked]");           /* declined: the marks stay */
@@ -3186,25 +3176,25 @@ static void test_gk_registry_keys(void) {
     ASSERT(gk_char(s, "j", "[2/45]"), "gmail list registry: j");
     char row[256];
     pty_send_str(s, "*");
-    ASSERT_NOTICE(s, "Starred", WAIT_MS);
+    ASSERT_NOTICE(s, "Starred");
     ASSERT(strstr(gk_cursor_row(s, row, sizeof row), "N\xe2\x98\x85") != NULL,
            "gmail list registry: * shows the star");
     pty_send_str(s, "*");
-    ASSERT_NOTICE(s, "Unstarred", WAIT_MS);
+    ASSERT_NOTICE(s, "Unstarred");
     pty_send_str(s, "+");
-    ASSERT_NOTICE(s, "Marked as read", WAIT_MS);
+    ASSERT_NOTICE(s, "Marked as read");
     ASSERT(strstr(gk_cursor_row(s, row, sizeof row), " ------ ") != NULL,
            "gmail list registry: + clears the unread letter");
     pty_send_str(s, "+");
-    ASSERT_NOTICE(s, "Marked as unread", WAIT_MS);
+    ASSERT_NOTICE(s, "Marked as unread");
     ASSERT(strstr(gk_cursor_row(s, row, sizeof row), " N----- ") != NULL,
            "gmail list registry: + toggles back to unread");
     pty_send_str(s, "!");
-    ASSERT_NOTICE(s, "Marked as junk", WAIT_MS);
+    ASSERT_NOTICE(s, "Marked as junk");
     ASSERT(strstr(gk_cursor_row(s, row, sizeof row), " J----- ") != NULL,
            "gmail list registry: ! shows the junk letter");
     pty_send_str(s, "!");
-    ASSERT_NOTICE(s, "Marked as not-junk", WAIT_MS);
+    ASSERT_NOTICE(s, "Marked as not-junk");
     gk_quit(s);
 }
 
@@ -3246,7 +3236,7 @@ static void test_gk_help(void) {
     ASSERT(gk_char(s, "j", "[2/45]"), "gmail list help: j");
     for (int i = 0; i < 3; i++) {
         pty_send_str(s, "?");
-        ASSERT_WAIT_FOR(s, "Message list (Gmail) help", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Message list (Gmail) help");
         ASSERT_SCREEN_CONTAINS(s, "Down - move the cursor down");
         ASSERT_SCREEN_CONTAINS(s, "First message - also g");
         pty_send_str(s, "x");                           /* changes nothing */
@@ -3276,7 +3266,7 @@ static void test_gk_t_picker(void) {
     if (!s) return;
     ASSERT(gk_char(s, "j", "[2/45]"), "gmail list t: j");
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");
     pty_send_key(s, PTY_KEY_ESC);
     PTY_AWAIT(s, (!pty_screen_contains(s, "Toggle Labels")) && (pty_screen_contains(s, "[2/45]")));
@@ -3299,23 +3289,23 @@ static void test_gk_menu_by_view(void) {
     ASSERT_SCREEN_NOT_CONTAINS(s, "Restore from Trash");
     gk_menu_close(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     /* A search result is no label. */
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [");
     pty_send_str(s, "5");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "in Search:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "in Search:");
     ASSERT(gk_menu_lists(s, "Archive"), "gmail list menu: a search lists Archive");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Remove this label");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Restore from Trash");
     gk_menu_close(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     pty_send_key(s, PTY_KEY_END);                       /* Trash */
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Trash");
     pty_keys_done(s);
     gk_quit(s);
     /* The Trash and the Archive have rows only after something is put there. */
@@ -3323,30 +3313,30 @@ static void test_gk_menu_by_view(void) {
     ASSERT(s != NULL, "gmail list menu: reopens");
     if (!s) return;
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     pty_send_str(s, "j");
     ASSERT(gk_menu_lists(s, "Archive"), "gmail list menu: Inbox lists Archive");
     ASSERT(gk_menu_down(s, 8), "the menu cursor moves down 8 rows");
     pty_send_key(s, PTY_KEY_ENTER);                     /* Archive */
-    ASSERT_NOTICE(s, "Archived", WAIT_MS);
+    ASSERT_NOTICE(s, "Archived");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     pty_send_key(s, PTY_KEY_END);                       /* Trash */
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Trash");
     ASSERT(gk_menu_lists(s, "Restore from Trash"), "gmail list menu: Trash lists Restore");
     ASSERT_SCREEN_CONTAINS(s, "Archive");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Remove this label");
     gk_menu_close(s);
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     for (int i = 0; i < 2; i++) pty_send_key(s, PTY_KEY_UP);   /* Archive */
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "in Archive", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "in Archive");
     ASSERT(gk_menu_lists(s, "Add a label..."), "gmail list menu: Archive lists the label actions");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Archive -");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Restore from Trash");
@@ -3363,15 +3353,15 @@ static void test_gk_trash_view(void) {
     ASSERT(s != NULL, "gmail trash: opens");
     if (!s) return;
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     pty_send_key(s, PTY_KEY_END);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "in Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "in Trash");
     PTY_AWAIT(s, (pty_row_contains(s, 0, "auto-delete: 30 days")) &&
                  (pty_screen_contains(s, "d del")) &&
                  (pty_screen_contains(s, "[1/1]")));
@@ -3379,17 +3369,17 @@ static void test_gk_trash_view(void) {
     ASSERT_SCREEN_CONTAINS(s, "d del");
     ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "for good?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "for good?");
     ASSERT_SCREEN_CONTAINS(s, "Message 40");
     pty_send_key(s, PTY_KEY_ENTER);                     /* the default is No */
     PTY_AWAIT(s, !pty_screen_contains(s, "for good?"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "for good?");
-    ASSERT_NOTICE(s, "Not deleted", WAIT_MS);
+    ASSERT_NOTICE(s, "Not deleted");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Restore from Trash", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Restore from Trash");
     ASSERT(gk_menu_down(s, 9), "the menu cursor moves down 9 rows");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Restored to Inbox", WAIT_MS);
+    ASSERT_NOTICE(s, "Restored to Inbox");
     ASSERT(pty_cell_text(s, 4, 1)[0] == 'u', "gmail trash: the restored row is marked u");
     gk_quit(s);
 }
@@ -3404,16 +3394,16 @@ static void test_gk_label_and_archive_views(void) {
     ASSERT_SCREEN_CONTAINS(s, "of 5 message(s) in Work");
     ASSERT_SCREEN_CONTAINS(s, "[1/5]");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Remove this label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Remove this label");
     ASSERT(gk_menu_down(s, 9), "the menu cursor moves down 9 rows");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Label removed: Work", WAIT_MS);
+    ASSERT_NOTICE(s, "Label removed: Work");
     ASSERT(pty_cell_text(s, 4, 1)[0] == 'd', "gmail label view: the row is marked d");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Remove this label", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Remove this label");
     ASSERT(gk_menu_down(s, 9), "the menu cursor moves down 9 rows");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Undo: Work restored", WAIT_MS);
+    ASSERT_NOTICE(s, "Undo: Work restored");
     gk_quit(s);
 }
 
@@ -3440,24 +3430,24 @@ static void test_gk_empty_views(void) {
                !pty_screen_contains(s, "Toggle Labels"), what);
     }
     pty_send_str(s, "?");
-    ASSERT_WAIT_FOR(s, "Message list (Gmail) help", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message list (Gmail) help");
     pty_send_key(s, PTY_KEY_ESC);
     PTY_AWAIT(s, !pty_screen_contains(s, "(Gmail) help"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Message list help");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Start a sync", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Start a sync");
     ASSERT_SCREEN_CONTAINS(s, "Restore from Trash");
     gk_menu_close(s);
     pty_send_key(s, PTY_KEY_LEFT);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);              /* Left goes back here too */
+    ASSERT_WAIT_FOR(s, "Labels");              /* Left goes back here too */
     pty_send_key(s, PTY_KEY_UP);
     pty_send_key(s, PTY_KEY_UP);
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "in Archive", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "in Archive");
     ASSERT_SCREEN_CONTAINS(s, "The Archive action of the - menu files a message here.");
     pty_send_key(s, PTY_KEY_BACK);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     gk_quit(s);
 }
 
@@ -3480,18 +3470,18 @@ static void test_gk_one_message(void) {
         ASSERT_SCREEN_CONTAINS(s, "[1/1]");
     }
     pty_send_str(s, " ");
-    ASSERT_WAIT_FOR(s, "[1 marked]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1 marked]");
     /* the header and the status line are drawn apart: wait, do not sample */
-    ASSERT_WAIT_FOR(s, "[1/1]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1/1]");
     pty_send_str(s, "x");
     PTY_AWAIT(s, !pty_screen_contains(s, "marked]"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "marked]");
     pty_send_str(s, "d");
-    ASSERT_WAIT_FOR(s, "to Trash?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "to Trash?");
     pty_send_str(s, "y");
-    ASSERT_NOTICE(s, "Moved to Trash", WAIT_MS);
+    ASSERT_NOTICE(s, "Moved to Trash");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
     gk_quit(s);
 }
 
@@ -3544,9 +3534,9 @@ static PtySession *lb_open(void) {
     const char *args[] = { g_tui_bin, NULL };
     PtySession *s = pty_open(80, 24);
     if (!s || pty_run(s, args) != 0) { if (s) pty_close(s); return NULL; }
-    if (pty_wait_for(s, "Email Accounts", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Email Accounts") != 0) { pty_close(s); return NULL; }
     pty_send_key(s, PTY_KEY_ENTER);
-    if (pty_wait_for(s, "Labels", WAIT_MS) != 0) { pty_close(s); return NULL; }
+    if (pty_wait_for(s, "Labels") != 0) { pty_close(s); return NULL; }
     pty_keys_done(s);
     return s;
 }
@@ -3598,12 +3588,12 @@ static void test_lb_navigation(void) {
     /* Enter opens the label under the cursor, Esc returns to its row */
     ASSERT(gk_char(s, "j", "[3/14]"), "label browser nav: j to Flagged");
     for (int i = 0; i < 4; i++) pty_send_key(s, PTY_KEY_DOWN);
-    ASSERT(pty_wait_for(s, "[7/14]", WAIT_MS) == 0, "label browser nav: Work");
+    ASSERT(pty_wait_for(s, "[7/14]") == 0, "label browser nav: Work");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "of 5 message(s) in Work", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "of 5 message(s) in Work");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Labels", WAIT_MS);
-    ASSERT_WAIT_FOR(s, "[7/14]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Labels");
+    ASSERT_WAIT_FOR(s, "[7/14]");
     gk_quit(s);
 
     /* 50 rows: the pages are 19 rows, the window follows the cursor */
@@ -3644,13 +3634,13 @@ static void test_lb_back_keys(void) {
         }
         char what[64];
         snprintf(what, sizeof what, "label browser back: key %d goes back", i);
-        ASSERT(pty_wait_for(s, "Email Accounts", WAIT_MS) == 0, what);
+        ASSERT(pty_wait_for(s, "Email Accounts") == 0, what);
         pty_send_key(s, PTY_KEY_ENTER);
-        ASSERT(pty_wait_for(s, "Labels", WAIT_MS) == 0, "label browser back: Enter again");
+        ASSERT(pty_wait_for(s, "Labels") == 0, "label browser back: Enter again");
         pty_keys_done(s);
     }
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label browser back: ctrl-c quits at once");
+    ASSERT(pty_wait_exit(s) == 0, "label browser back: ctrl-c quits at once");
     pty_close(s);
 }
 
@@ -3701,7 +3691,7 @@ static void test_lb_help_and_status(void) {
     ASSERT_CELL_ATTR(s, 23, 2, PTY_ATTR_REVERSE);
     for (int i = 0; i < 3; i++) {
         pty_send_str(s, "?");
-        ASSERT_WAIT_FOR(s, "Label browser help", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Label browser help");
         PTY_AWAIT(s, (pty_screen_contains(s, "Press d")) &&
                      (pty_screen_contains(s, "First label - also g")) &&
                      (pty_screen_contains(s, "Last label - also G")) &&
@@ -3723,7 +3713,7 @@ static void test_lb_help_and_status(void) {
     }
     /* a resize redraws at once, the status line on the new last row */
     pty_resize(s, 100, 30);
-    ASSERT(pty_wait_for(s, "Esc/q/BS accounts", WAIT_MS) == 0, "label browser: resize redraws");
+    ASSERT(pty_wait_for(s, "Esc/q/BS accounts") == 0, "label browser: resize redraws");
     PTY_AWAIT(s, (pty_row_contains(s, 29, "Esc/q/BS accounts")) &&
                  (pty_screen_contains(s, "[9/14]")));
     ASSERT_ROW_CONTAINS(s, 29, "Esc/q/BS accounts");
@@ -3743,57 +3733,57 @@ static void test_lb_search(void) {
     ASSERT(s != NULL, "label browser search: opens");
     if (!s) return;
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [Subject]: _", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: _");
     ASSERT_ROW_CONTAINS(s, 23, "Enter search");
     ASSERT_ROW_CONTAINS(s, 23, "Tab scope");
     ASSERT_ROW_CONTAINS(s, 23, "Esc cancel");
     ASSERT(!pty_row_contains(s, 23, "Esc/q/BS"), "label browser search: not the browser's hints");
     pty_send_str(s, "qjtg");                            /* letters, not keys */
-    ASSERT_WAIT_FOR(s, "Search [Subject]: qjtg_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: qjtg_");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [From]: qjtg_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [From]: qjtg_");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [To]: qjtg_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [To]: qjtg_");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [Body]: qjtg_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Body]: qjtg_");
     pty_send_key(s, PTY_KEY_TAB);
-    ASSERT_WAIT_FOR(s, "Search [Subject]: qjtg_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: qjtg_");
     pty_send_key(s, PTY_KEY_BACK);
-    ASSERT_WAIT_FOR(s, "Search [Subject]: qjt_", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: qjt_");
     pty_send_key(s, PTY_KEY_ESC);                       /* cancels, stays */
-    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Search [");
     ASSERT_SCREEN_CONTAINS(s, "[9/14]");
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [Subject]: _", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: _");
     pty_send_key(s, PTY_KEY_BACK);                      /* nothing to delete */
     pty_send_key(s, PTY_KEY_ENTER);                     /* empty: cancels */
-    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Search [");
     /* a result: Esc, q and Backspace return to the row the search started from */
     for (int i = 0; i < 3; i++) {
         pty_send_key(s, PTY_KEY_END);
-        ASSERT(pty_wait_for(s, "[14/14]", WAIT_MS) == 0, "label browser search: End");
+        ASSERT(pty_wait_for(s, "[14/14]") == 0, "label browser search: End");
         pty_send_str(s, "/");
-        ASSERT_WAIT_FOR(s, "Search [Subject]: _", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Search [Subject]: _");
         pty_send_str(s, "Message");
         pty_send_key(s, PTY_KEY_ENTER);
-        ASSERT_WAIT_FOR(s, "message(s) in Search: \"Message\"", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "message(s) in Search: \"Message\"");
         if (i == 0) pty_send_key(s, PTY_KEY_ESC);
         else if (i == 1) pty_send_str(s, "q");
         else pty_send_key(s, PTY_KEY_BACK);
-        ASSERT_WAIT_FOR(s, "Esc/q/BS accounts", WAIT_MS);
-        ASSERT(pty_wait_for(s, "[14/14]", WAIT_MS) == 0,
+        ASSERT_WAIT_FOR(s, "Esc/q/BS accounts");
+        ASSERT(pty_wait_for(s, "[14/14]") == 0,
                "label browser search: back on the row of the search (EMAIL-216)");
         pty_send_key(s, PTY_KEY_HOME);
-        pty_wait_for(s, "[2/14]", WAIT_MS);
+        pty_wait_for(s, "[2/14]");
     }
     /* ctrl-c in the prompt quits */
     pty_send_str(s, "/");
-    ASSERT_WAIT_FOR(s, "Search [Subject]: _", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Search [Subject]: _");
     pty_send_str(s, "abc");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label browser search: ctrl-c in the prompt quits at once");
+    ASSERT(pty_wait_exit(s) == 0, "label browser search: ctrl-c in the prompt quits at once");
     pty_close(s);
 }
 
@@ -3809,7 +3799,7 @@ static void test_lb_menu(void) {
     if (!s) return;
     /* on a system label (Inbox) the menu creates only */
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     PTY_AWAIT(s, (pty_screen_contains(s, "Create a label...")) &&
                  (!pty_screen_contains(s, "Delete the label")) &&
                  (pty_row_contains(s, 23, "j/k select")) &&
@@ -3835,16 +3825,16 @@ static void test_lb_menu(void) {
         ASSERT_SCREEN_CONTAINS(s, "[9/14]");
         ASSERT_ROW_CONTAINS(s, 23, "Esc/q/BS accounts");
         pty_send_str(s, "-");
-        ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Actions");
         pty_keys_done(s);
     }
     pty_send_key(s, PTY_KEY_ESC);
     pty_keys_done(s);
     /* on a label of the user's own: both entries, g and G move in the menu */
     pty_send_str(s, "k");
-    ASSERT(pty_wait_for(s, "[7/14]", WAIT_MS) == 0, "label browser menu: k to Work");
+    ASSERT(pty_wait_for(s, "[7/14]") == 0, "label browser menu: k to Work");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     PTY_AWAIT(s, (pty_screen_contains(s, "Create a label...")) &&
                  (pty_screen_contains(s, "Delete the label")) &&
                  (pty_row_contains(s, 23, "[1/2]")));
@@ -3859,7 +3849,7 @@ static void test_lb_menu(void) {
     ASSERT_ROW_CONTAINS(s, 23, "[1/2]");
     pty_send_key(s, PTY_KEY_END);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Delete the label Work on the server?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Work on the server?");
     PTY_AWAIT(s, (pty_row_contains(s, 23, "y yes")) &&
                  (pty_row_contains(s, 23, "n no")) &&
                  (pty_row_contains(s, 23, "Esc/q/BS cancel")));
@@ -3877,31 +3867,31 @@ static void test_lb_menu(void) {
         ASSERT(lb_requests("DELETE ") == deletes, "label browser menu: nothing was deleted");
         if (i < 2) {
             pty_send_str(s, "-");
-            ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+            ASSERT_WAIT_FOR(s, "Actions");
             pty_send_key(s, PTY_KEY_END);
             pty_send_key(s, PTY_KEY_ENTER);
-            ASSERT_WAIT_FOR(s, "Delete the label Work on the server?", WAIT_MS);
+            ASSERT_WAIT_FOR(s, "Delete the label Work on the server?");
         }
     }
     /* the label-name prompt: its own hints; Esc cancels; ctrl-c quits */
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_key(s, PTY_KEY_ENTER);                     /* Create a label... */
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     PTY_AWAIT(s, (pty_row_contains(s, 23, "Enter create")) &&
                  (pty_row_contains(s, 23, "Esc cancel")));
     ASSERT_ROW_CONTAINS(s, 23, "Enter create");
     ASSERT_ROW_CONTAINS(s, 23, "Esc cancel");
     pty_send_str(s, "q");                               /* text, not a key */
-    ASSERT_WAIT_FOR(s, "New label name: q", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name: q");
     pty_send_key(s, PTY_KEY_ESC);
-    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Esc/q/BS accounts");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "New label name:", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "New label name:");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label browser menu: ctrl-c in the label-name prompt quits");
+    ASSERT(pty_wait_exit(s) == 0, "label browser menu: ctrl-c in the label-name prompt quits");
     pty_close(s);
 
     /* ctrl-c in the menu and in the confirmation quits */
@@ -3909,22 +3899,22 @@ static void test_lb_menu(void) {
     ASSERT(s != NULL, "label browser menu: opens again");
     if (!s) return;
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label browser menu: ctrl-c in the menu quits");
+    ASSERT(pty_wait_exit(s) == 0, "label browser menu: ctrl-c in the menu quits");
     pty_close(s);
     s = lb_open();
     ASSERT(s != NULL, "label browser menu: opens a third time");
     if (!s) return;
     pty_send_str(s, "k");
-    pty_wait_for(s, "[7/14]", WAIT_MS);
+    pty_wait_for(s, "[7/14]");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     pty_send_key(s, PTY_KEY_END);
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Delete the label Work on the server?", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Delete the label Work on the server?");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label browser menu: ctrl-c in the confirmation quits");
+    ASSERT(pty_wait_exit(s) == 0, "label browser menu: ctrl-c in the confirmation quits");
     ASSERT(lb_requests("DELETE ") == deletes, "label browser menu: ctrl-c deleted nothing");
     pty_close(s);
 }
@@ -3945,7 +3935,7 @@ static void test_lb_no_user_labels(void) {
     ASSERT(gk_char(s, "G", "[10/10]"), "label browser empty: G");
     ASSERT(gk_char(s, "g", "[2/10]"), "label browser empty: g");
     pty_send_str(s, "-");
-    ASSERT_WAIT_FOR(s, "Actions", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Actions");
     PTY_AWAIT(s, (pty_screen_contains(s, "Create a label...")) &&
                  (!pty_screen_contains(s, "Delete the label")));
     ASSERT_SCREEN_CONTAINS(s, "Create a label...");
@@ -3966,7 +3956,7 @@ static void test_lp_keys(void) {
     if (!s) return;
     ASSERT(gk_char(s, "j", "[2/45]"), "label picker: j");
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     PTY_AWAIT(s, (pty_screen_contains(s, "[x] UNREAD")) &&
                  (pty_screen_contains(s, "[x] INBOX")) &&
                  (pty_row_contains(s, 23, "j/k select")) &&
@@ -3985,31 +3975,31 @@ static void test_lp_keys(void) {
     ASSERT_CELL_ATTR(s, 23, 2, PTY_ATTR_REVERSE);
     /* movement: 5 system labels, then Empty Label, Fail Label, Personal, Work */
     pty_send_str(s, "j");
-    ASSERT_WAIT_FOR(s, "[2/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[2/9]");
     pty_send_key(s, PTY_KEY_DOWN);
-    ASSERT_WAIT_FOR(s, "[3/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[3/9]");
     pty_send_str(s, "k");
-    ASSERT_WAIT_FOR(s, "[2/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[2/9]");
     pty_send_key(s, PTY_KEY_UP);
-    ASSERT_WAIT_FOR(s, "[1/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1/9]");
     pty_send_key(s, PTY_KEY_UP);                        /* stops at the first */
     PTY_AWAIT(s, pty_row_contains(s, 23, "[1/9]"));
     ASSERT_ROW_CONTAINS(s, 23, "[1/9]");
     pty_send_str(s, "G");
-    ASSERT_WAIT_FOR(s, "[9/9]", WAIT_MS);             /* EMAIL-212 */
+    ASSERT_WAIT_FOR(s, "[9/9]");             /* EMAIL-212 */
     pty_send_key(s, PTY_KEY_DOWN);                      /* stops at the last */
     PTY_AWAIT(s, pty_row_contains(s, 23, "[9/9]"));
     ASSERT_ROW_CONTAINS(s, 23, "[9/9]");
     pty_send_str(s, "g");
-    ASSERT_WAIT_FOR(s, "[1/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1/9]");
     pty_send_key(s, PTY_KEY_END);
-    ASSERT_WAIT_FOR(s, "[9/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[9/9]");
     pty_send_key(s, PTY_KEY_HOME);
-    ASSERT_WAIT_FOR(s, "[1/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1/9]");
     pty_send_key(s, PTY_KEY_PGDN);                      /* libtuikit 2: a page is 7 rows */
-    ASSERT_WAIT_FOR(s, "[8/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[8/9]");
     pty_send_key(s, PTY_KEY_PGUP);
-    ASSERT_WAIT_FOR(s, "[1/9]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[1/9]");
     /* unbound keys change nothing */
     pty_send_str(s, "xz");
     pty_send_key(s, PTY_KEY_TAB);
@@ -4032,7 +4022,7 @@ static void test_lp_keys(void) {
     /* Backspace and Esc discard too */
     for (int i = 0; i < 2; i++) {
         pty_send_str(s, "t");
-        ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+        ASSERT_WAIT_FOR(s, "Toggle Labels");
         PTY_AWAIT(s, pty_screen_contains(s, "[x] INBOX"));
         ASSERT_SCREEN_CONTAINS(s, "[x] INBOX");         /* nothing was applied */
         pty_send_key(s, PTY_KEY_DOWN);
@@ -4045,26 +4035,26 @@ static void test_lp_keys(void) {
     }
     /* Enter applies the ticked set */
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     pty_keys_done(s);
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, " ");
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_NOTICE(s, "Label removed: INBOX", WAIT_MS);
+    ASSERT_NOTICE(s, "Label removed: INBOX");
     ASSERT_SCREEN_NOT_CONTAINS(s, "Toggle Labels");
     /* Enter with nothing changed applies nothing */
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     pty_send_key(s, PTY_KEY_ENTER);
     PTY_AWAIT(s, !pty_screen_contains(s, "Toggle Labels"));
     ASSERT_SCREEN_NOT_CONTAINS(s, "Toggle Labels");
     /* ctrl-c quits at once and applies nothing */
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     pty_send_key(s, PTY_KEY_DOWN);
     pty_send_str(s, " ");
     pty_send_key(s, PTY_KEY_CTRL_C);
-    ASSERT(pty_wait_exit(s, 5000) == 0, "label picker: ctrl-c quits at once (EMAIL-219)");
+    ASSERT(pty_wait_exit(s) == 0, "label picker: ctrl-c quits at once (EMAIL-219)");
     pty_close(s);
 }
 
@@ -4077,7 +4067,7 @@ static void test_lp_order(void) {
     ASSERT(s != NULL, "label picker order: opens");
     if (!s) return;
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     PTY_AWAIT(s, pty_row_contains(s, 23, "[1/45]"));
     ASSERT_ROW_CONTAINS(s, 23, "[1/45]");
     int r_unread = -1, r_lab01 = -1, r_lab02 = -1, r_lab03 = -1;
@@ -4090,7 +4080,7 @@ static void test_lp_order(void) {
     ASSERT(r_unread >= 0 && r_lab01 == r_unread + 5 && r_lab02 == r_lab01 + 1 && r_lab03 == r_lab02 + 1,
            "label picker order: UNREAD INBOX STARRED SENT DRAFTS, then Lab01 Lab02 Lab03 ...");
     pty_send_key(s, PTY_KEY_END);
-    ASSERT_WAIT_FOR(s, "[45/45]", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "[45/45]");
     PTY_AWAIT(s, pty_screen_contains(s, "Work"));
     ASSERT_SCREEN_CONTAINS(s, "Work");                  /* the long list scrolled */
     pty_send_key(s, PTY_KEY_ESC);
@@ -4106,10 +4096,10 @@ static void test_lp_reader(void) {
     ASSERT(s != NULL, "label picker reader: opens");
     if (!s) return;
     pty_send_key(s, PTY_KEY_ENTER);
-    ASSERT_WAIT_FOR(s, "Message 40", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Message 40");
     pty_keys_done(s);
     pty_send_str(s, "t");
-    ASSERT_WAIT_FOR(s, "Toggle Labels", WAIT_MS);
+    ASSERT_WAIT_FOR(s, "Toggle Labels");
     PTY_AWAIT(s, pty_row_contains(s, 23, "Esc/q/BS cancel"));
     ASSERT_ROW_CONTAINS(s, 23, "Esc/q/BS cancel");
     pty_send_str(s, "q");

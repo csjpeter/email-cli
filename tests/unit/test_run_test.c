@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (c) 2026 Peter Csaszar (Császár Péter) */
 /* Created: 2026-12-02 */
-/* Tests of RUN_TEST itself and of the wait for a quiet machine (EMAIL-326). */
+/* Tests of RUN_TEST itself and of the hang limit of a test (EMAIL-326, EMAIL-371). */
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +41,7 @@ static int run_in_child(const char *name, void (*fn)(void), const char *sub,
         _exit(0);
     }
     int status = 0;
-    test_wait_child(pid, &status, 20000);
+    test_wait_child(pid, &status);
     FILE *f = fopen(path, "r");
     size_t n = f ? fread(out, 1, size - 1, f) : 0;
     out[n] = '\0';
@@ -75,52 +75,27 @@ static void test_rt_ceiling_survives_own_alarm(void) {
            "the ceiling of RUN_TEST ends a hung test that used alarm() itself");
 }
 
-static int quiet_with_load(const char *load, char *log, size_t size) {
-    const char *lf = TP("loadavg"), *err = TP("quiet.err");
-    FILE *f = fopen(lf, "w");
-    if (!f) return -2;
-    fputs(load, f);
-    fclose(f);
-    fflush(stderr);
-    int saved = dup(2);
-    if (!freopen(err, "w", stderr)) return -2;
-    setenv("EMAIL_TEST_LOADAVG", lf, 1);
-    int rc = wait_for_quiet_machine("a timing test", 50);
-    unsetenv("EMAIL_TEST_LOADAVG");
-    fflush(stderr);
-    dup2(saved, 2);
-    close(saved);
-    f = fopen(err, "r");
-    size_t n = f ? fread(log, 1, size - 1, f) : 0;
-    log[n] = '\0';
-    if (f) fclose(f);
-    return rc;
+static int rt_never(void *arg) { (void)arg; return 0; }
+static void rt_waits_for_nothing(void) {
+    if (!freopen(TP("hang.err"), "w", stderr)) _exit(3);
+    test_wait_until(rt_never, NULL);
 }
 
-static int lines(const char *s) {
-    int n = 0;
-    for (; *s; s++) n += *s == '\n';
-    return n;
-}
-
-static void test_rt_quiet_machine(void) {
-    char log[1024];
-    ASSERT(quiet_with_load("0.00 0 0 1/1 1\n", log, sizeof log) == 0, "an idle machine is quiet");
-    ASSERT(lines(log) == 2 && strstr(log, "before a timing test") != NULL,
-           "two log lines say why and how it went on");
-    ASSERT(quiet_with_load("9999.00 0 0 1/1 1\n", log, sizeof log) == -1,
-           "a busy machine is reported after the limit");
-    ASSERT(lines(log) == 2 && strstr(log, "waiting") != NULL, "and the log says it waited");
-    ASSERT(strstr(log, "machine overloaded: load 9999.00, wanted below ") != NULL,
-           "the failure says the load and the level wanted");
-    ASSERT(quiet_with_load("0.00 0 0 1/1 1\n", log, sizeof log) == 0 &&
-           strstr(log, "wanted below ") != NULL && strstr(log, "quiet after 0 s: load 0.00") != NULL,
-           "the log lines say the level wanted and how long it waited");
+/* A wait has no limit of its own: the hang limit of the test ends it and the
+ * message names what was waited for. */
+static void test_rt_hang_names_the_event(void) {
+    char out[2048], err[2048] = "";
+    int status = run_in_child("rt_waits", rt_waits_for_nothing, NULL, out, sizeof out);
+    FILE *f = fopen(TP("hang.err"), "r");
+    if (f) { size_t n = fread(err, 1, sizeof err - 1, f); err[n] = '\0'; fclose(f); }
+    ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE, "a hang fails the program");
+    ASSERT(strstr(err, "HANG ") != NULL && strstr(err, "test_run_test.c") != NULL &&
+           strstr(err, "rt_never(NULL)") != NULL, "and names the place and the event");
 }
 
 void test_run_test(void) {
     RUN_TEST(test_rt_pass_fail_lines);
     RUN_TEST(test_rt_suite_test_name);
     RUN_TEST(test_rt_ceiling_survives_own_alarm);
-    RUN_TEST(test_rt_quiet_machine);
+    RUN_TEST(test_rt_hang_names_the_event);
 }

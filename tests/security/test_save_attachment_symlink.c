@@ -68,6 +68,7 @@ static void test_symlink_destination_refused(void) {
     unlink(link); unlink(victim); unlink(plain); rmdir(dir);
 }
 
+/* Run from test_security_contacts_forging(): the runner main is at its length limit. */
 void test_security_save_attachment_symlink(void) {
     RUN_TEST(test_symlink_destination_refused);
 }

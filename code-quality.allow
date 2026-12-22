@@ -369,7 +369,6 @@ flawfinder	libemail/src/core/logger.c	strlen	8	past the check when the list was 
 flawfinder	libemail/src/core/logger.c	vfprintf	1	past the check when the list was made
 flawfinder	libemail/src/core/logger.c	vsnprintf	1	past the check when the list was made
 flawfinder	libemail/src/core/mime_util.c	char	14	past the check when the list was made
-flawfinder	libemail/src/core/mime_util.c	fopen	1	past the check when the list was made
 flawfinder	libemail/src/core/mime_util.c	memcpy	2	past the check when the list was made
 flawfinder	libemail/src/core/mime_util.c	strlen	21	past the check when the list was made
 flawfinder	libemail/src/core/mime_util.h	char	1	past the check when the list was made

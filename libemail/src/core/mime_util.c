@@ -849,7 +849,7 @@ int mime_save_attachment(const MimeAttachment *att, const char *dest_path) {
      * e-mail, so a planted link would redirect the write) and write only to a regular file.
      * O_NONBLOCK keeps a planted FIFO from blocking the open; the file is truncated only
      * after the type check. */
-    int fd = open(dest_path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0666);
+    int fd = open(dest_path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0666); /* flawfinder: ignore (symlink and type checked here) */
     if (fd < 0) {
         if (errno == ELOOP) errno = EEXIST;   /* a symlink: refused, the path stays untouched */
         return -1;

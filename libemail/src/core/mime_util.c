@@ -13,6 +13,9 @@
 #include <time.h>
 #include "charset.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* ── Header extraction ──────────────────────────────────────────────── */
 
@@ -842,8 +845,24 @@ void mime_free_attachments(MimeAttachment *list, int count) {
 
 int mime_save_attachment(const MimeAttachment *att, const char *dest_path) {
     if (!att || !dest_path || !att->data) return -1;
-    RAII_FILE FILE *f = fopen(dest_path, "wb");
-    if (!f) return -1;
+    /* EMAIL-375: never follow a symlink at the destination (the file name comes from the
+     * e-mail, so a planted link would redirect the write) and write only to a regular file.
+     * O_NONBLOCK keeps a planted FIFO from blocking the open; the file is truncated only
+     * after the type check. */
+    int fd = open(dest_path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0666);
+    if (fd < 0) {
+        if (errno == ELOOP) errno = EEXIST;   /* a symlink: refused, the path stays untouched */
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || ftruncate(fd, 0) != 0) {
+        int e = errno ? errno : EEXIST;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    RAII_FILE FILE *f = fdopen(fd, "wb");
+    if (!f) { int e = errno; close(fd); errno = e; return -1; }
     /* Write the full decoded buffer; for base64 the NUL terminator is not
      * part of the content — use att->size if accurate, else strlen fallback. */
     size_t n = att->size > 0 ? att->size : strlen((char *)att->data);

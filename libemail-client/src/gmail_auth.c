@@ -262,9 +262,14 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
             ui_error(ui, "Did not receive the authorization code (timed out)");
             return NULL;
         }
-        /* A silent stray must not hold the login: bound the read. */
-        struct timeval rtv = {5, 0};
-        setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+        /* A silent or trickling stray must not hold the login (EMAIL-379):
+         * the whole request head has one limit, never past the login
+         * deadline; a peer that exceeds it is closed and the listener goes on. */
+        long long head_start = clock_mono_ms();
+        long long head_limit = 5000;
+        if ((long long)(deadline - clock_now()) * 1000 < head_limit)
+            head_limit = (long long)(deadline - clock_now()) * 1000;
+        if (head_limit < 0) head_limit = 0;
 
         /* Read the whole request head (up to the blank line): a close() with
          * unread input sends a reset, and the browser would then lose the
@@ -272,6 +277,14 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
         char req[4096] = {0};
         size_t got = 0;
         while (got < sizeof(req) - 1 && !strstr(req, "\r\n\r\n")) {
+            long long spent = clock_mono_ms() - head_start;
+            if (clock_check(head_start, head_limit) != CLOCK_BEFORE) {
+                got = 0;                         /* too slow: treat as a stray */
+                break;
+            }
+            struct pollfd cp = { .fd = conn, .events = POLLIN };
+            int pr = poll(&cp, 1, (int)(head_limit - spent));
+            if (pr <= 0) { got = 0; break; }
             ssize_t n = read(conn, req + got, sizeof(req) - 1 - got);
             if (n <= 0) break;
             got += (size_t)n;

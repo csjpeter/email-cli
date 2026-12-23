@@ -241,13 +241,13 @@ void hdr_record_parse(char *text, HdrRecord *rec) {
     rec->fields  = n;
 }
 
-char *hdr_record_format(const char *from, const char *subject, const char *date,
-                        const char *labels, int flags) {
-    char *rec = NULL;
-    if (asprintf(&rec, "%s\t%s\t%s\t%s\t%d", from ? from : "", subject ? subject : "",
-                 date ? date : "", labels ? labels : "", flags) == -1)
+char *hdr_record_format(const HdrRecord *r) {
+    char *text = NULL;
+    if (asprintf(&text, "%s\t%s\t%s\t%s\t%d", r->from ? r->from : "",
+                 r->subject ? r->subject : "", r->date ? r->date : "",
+                 r->labels ? r->labels : "", r->flags) == -1)
         return NULL;
-    return rec;
+    return text;
 }
 
 int local_hdr_update_flags(const char *folder, const char *uid, int new_flags) {
@@ -257,7 +257,8 @@ int local_hdr_update_flags(const char *folder, const char *uid, int new_flags) {
     HdrRecord r;
     hdr_record_parse(hdr, &r);
     if (r.fields < 2) { free(hdr); return -1; }   /* not a record */
-    char *updated = hdr_record_format(r.from, r.subject, r.date, r.labels, new_flags);
+    r.flags = new_flags;
+    char *updated = hdr_record_format(&r);
     free(hdr);
     if (!updated) return -1;
 
@@ -339,7 +340,9 @@ int local_hdr_update_labels(const char *folder, const char *uid,
         if (strcmp(labels[i], "UNREAD")  == 0) new_flags |= MSG_FLAG_UNSEEN;
         if (strcmp(labels[i], "STARRED") == 0) new_flags |= MSG_FLAG_FLAGGED;
     }
-    char *updated = hdr_record_format(rec.from, rec.subject, rec.date, new_lbl, new_flags);
+    rec.labels = new_lbl;
+    rec.flags  = new_flags;
+    char *updated = hdr_record_format(&rec);
     free(lbl_copy);
     free(labels);
     free(new_lbl);
@@ -1204,62 +1207,66 @@ static int local_search_gmail(const char *query, int scope,
 
 typedef struct { const char *query; int scope; SearchResult *results; int count; int cap; } TextWalk;
 
+/* Does the message match the query in the scope: 0 subject, 1 from, 2 To, else the body. */
+static int entry_matches(const char *folder, const ManifestEntry *me,
+                         const char *query, int scope) {
+    if (scope == 0) return strcasestr(me->subject ? me->subject : "", query) != NULL;
+    if (scope == 1) return strcasestr(me->from ? me->from : "", query) != NULL;
+    int match = 0;
+    if (scope == 2) {
+        char *hdr = local_hdr_load(folder, me->uid);
+        char *to_raw = hdr ? mime_get_header(hdr, "To") : NULL;
+        if (to_raw) match = strcasestr(to_raw, query) != NULL;
+        free(to_raw);
+        free(hdr);
+        return match;
+    }
+    /* Body scope: search the *decoded* text, not the stored file.
+     * Matching the raw .eml only ever finds ASCII inside
+     * unencoded parts: a base64 body is opaque, and in a
+     * non-UTF-8 message the accented words are stored in their
+     * original charset, so a UTF-8 query can never match them.
+     * mime_get_text_body() applies transfer-decoding, charset
+     * conversion and HTML rendering — the same text `show`
+     * displays, which is what the user is searching for. */
+    char *raw = local_msg_load(folder, me->uid);
+    if (raw) {
+        char *text = mime_get_text_body(raw);
+        match = strcasestr(text ? text : raw, query) != NULL;
+        free(text);
+        free(raw);
+    }
+    return match;
+}
+
+/* Appends the result of one matching entry; -1 when out of memory. */
+static int text_result_add(TextWalk *w, const char *folder, const ManifestEntry *me) {
+    if (w->count >= w->cap) {
+        int nc = w->cap * 2;
+        SearchResult *tmp = realloc(w->results, (size_t)nc * sizeof(SearchResult));
+        if (!tmp) return -1;
+        w->results = tmp; w->cap = nc;
+    }
+    SearchResult *r = &w->results[w->count++];
+    memcpy(r->uid, me->uid, 17);
+    snprintf(r->folder, sizeof(r->folder), "%s", folder);
+    r->flags   = me->flags;
+    r->from    = me->from    ? strdup(me->from)    : strdup("");
+    r->subject = me->subject ? strdup(me->subject) : strdup("");
+    r->date    = me->date    ? strdup(me->date)    : strdup("");
+    return 0;
+}
+
 static int text_search_folder(const char *folder, void *ctx) {
     TextWalk *w = ctx;
     Manifest *m = manifest_load(folder);
     if (!m) return 0;
-
-    for (int i = 0; i < m->count; i++) {
-        ManifestEntry *me = &m->entries[i];
-        int match = 0;
-        if (w->scope == 0) {
-            const char *s = (me->subject && me->subject[0]) ? me->subject : "";
-            match = strcasestr(s, w->query) != NULL;
-        } else if (w->scope == 1) {
-            const char *s = (me->from && me->from[0]) ? me->from : "";
-            match = strcasestr(s, w->query) != NULL;
-        } else if (w->scope == 2) {
-            char *hdr = local_hdr_load(folder, me->uid);
-            if (hdr) {
-                char *to_raw = mime_get_header(hdr, "To");
-                if (to_raw) { match = strcasestr(to_raw, w->query) != NULL; free(to_raw); }
-                free(hdr);
-            }
-        } else {
-            /* Body scope: search the *decoded* text, not the stored file.
-             * Matching the raw .eml only ever finds ASCII inside
-             * unencoded parts: a base64 body is opaque, and in a
-             * non-UTF-8 message the accented words are stored in their
-             * original charset, so a UTF-8 query can never match them.
-             * mime_get_text_body() applies transfer-decoding, charset
-             * conversion and HTML rendering — the same text `show`
-             * displays, which is what the user is searching for. */
-            char *raw = local_msg_load(folder, me->uid);
-            if (raw) {
-                char *text = mime_get_text_body(raw);
-                match = strcasestr(text ? text : raw, w->query) != NULL;
-                free(text);
-                free(raw);
-            }
-        }
-        if (!match) continue;
-
-        if (w->count >= w->cap) {
-            int nc = w->cap * 2;
-            SearchResult *tmp = realloc(w->results, (size_t)nc * sizeof(SearchResult));
-            if (!tmp) { manifest_free(m); return -1; }
-            w->results = tmp; w->cap = nc;
-        }
-        SearchResult *r = &w->results[w->count++];
-        memcpy(r->uid, me->uid, 17);
-        snprintf(r->folder, sizeof(r->folder), "%s", folder);
-        r->flags   = me->flags;
-        r->from    = me->from    ? strdup(me->from)    : strdup("");
-        r->subject = me->subject ? strdup(me->subject) : strdup("");
-        r->date    = me->date    ? strdup(me->date)    : strdup("");
-    }
+    int rc = 0;
+    for (int i = 0; i < m->count && !rc; i++)
+        if (entry_matches(folder, &m->entries[i], w->query, w->scope))
+            rc = text_result_add(w, folder, &m->entries[i]);
     manifest_free(m);
-    return 0;
+    return rc;
 }
 
 int local_search(const char *query, int scope, int gmail_mode,
@@ -1765,33 +1772,34 @@ static int cmp_folder_names(const void *a, const void *b) {
 
 typedef struct { const char *uid; char **list; int n; int cap; } FindWalk;
 
+/* RFC 3501: INBOX is the one mailbox name that is case-insensitive,
+ * so a store holding both "Inbox" and "INBOX" holds one mailbox, not
+ * two.  Reporting both would make every inbox message look ambiguous.
+ * @return 1 when an INBOX spelling is already listed. */
+static int inbox_listed(FindWalk *w, const char *folder) {
+    if (strcasecmp(folder, "INBOX") != 0) return 0;
+    for (int i = 0; i < w->n; i++) {
+        if (strcasecmp(w->list[i], "INBOX") != 0) continue;
+        /* Keep the spelling closest to the canonical "INBOX" so the
+         * reported name does not depend on readdir order. */
+        char *swap = strcmp(folder, w->list[i]) < 0 ? strdup(folder) : NULL;
+        if (swap) { free(w->list[i]); w->list[i] = swap; }
+        return 1;
+    }
+    return 0;
+}
+
+static int folder_holds(const char *folder, const char *uid) {
+    if (local_msg_exists(folder, uid)) return 1;
+    Manifest *m = manifest_load(folder);
+    int here = m && manifest_find(m, uid) != NULL;
+    manifest_free(m);
+    return here;
+}
+
 static int find_folder(const char *folder, void *ctx) {
     FindWalk *w = ctx;
-    /* RFC 3501: INBOX is the one mailbox name that is case-insensitive,
-     * so a store holding both "Inbox" and "INBOX" holds one mailbox, not
-     * two.  Reporting both would make every inbox message look ambiguous. */
-    if (strcasecmp(folder, "INBOX") == 0) {
-        for (int i = 0; i < w->n; i++) {
-            if (strcasecmp(w->list[i], "INBOX") != 0) continue;
-            /* Keep the spelling closest to the canonical "INBOX" so the
-             * reported name does not depend on readdir order. */
-            if (strcmp(folder, w->list[i]) < 0) {
-                char *swap = strdup(folder);
-                if (swap) { free(w->list[i]); w->list[i] = swap; }
-            }
-            return 0;
-        }
-    }
-
-    int here = local_msg_exists(folder, w->uid);
-    if (!here) {
-        Manifest *m = manifest_load(folder);
-        if (m) {
-            here = manifest_find(m, w->uid) != NULL;
-            manifest_free(m);
-        }
-    }
-    if (!here) return 0;
+    if (inbox_listed(w, folder) || !folder_holds(folder, w->uid)) return 0;
 
     if (w->n == w->cap) {
         char **tmp = realloc(w->list, (size_t)w->cap * 2 * sizeof(char *));

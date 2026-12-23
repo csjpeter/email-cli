@@ -172,8 +172,7 @@ typedef struct {
 void  hdr_record_parse(char *text, HdrRecord *rec);
 
 /** @brief The record text `from\tsubject\tdate\tlabels\tflags` (heap; NULL when out of memory). */
-char *hdr_record_format(const char *from, const char *subject, const char *date,
-                        const char *labels, int flags);
+char *hdr_record_format(const HdrRecord *rec);
 
 /** @brief Updates the flags integer (5th tab field) in a stored .hdr file. */
 int   local_hdr_update_flags(const char *folder, const char *uid, int new_flags);

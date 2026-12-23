@@ -258,9 +258,9 @@ static __thread int mime_depth;
  * and is returned.  Nesting deeper than MIME_MAX_DEPTH is not entered. */
 typedef int (*MimePartFn)(const char *part, void *ctx);
 
-static int mime_each_part(const char *msg, const char *ctype,
-                          MimePartFn cb, void *ctx) {
-    if (mime_depth >= MIME_MAX_DEPTH) return 0;
+/* The boundary parameter of a Content-Type value into `delim` as "--boundary";
+ * 0 when there is none. */
+static int mime_delimiter(const char *ctype, char *delim, size_t size) {
     const char *b = strcasestr(ctype, "boundary=");
     if (!b) return 0;
     b += strlen("boundary=");
@@ -279,9 +279,15 @@ static int mime_each_part(const char *msg, const char *ctype,
         boundary[i] = '\0';
     }
     if (!boundary[0]) return 0;
+    snprintf(delim, size, "--%s", boundary);
+    return 1;
+}
 
+static int mime_each_part(const char *msg, const char *ctype,
+                          MimePartFn cb, void *ctx) {
     char delim[520];
-    snprintf(delim, sizeof(delim), "--%s", boundary);
+    if (mime_depth >= MIME_MAX_DEPTH || !mime_delimiter(ctype, delim, sizeof(delim)))
+        return 0;
     size_t dlen = strlen(delim);
 
     int rc = 0;

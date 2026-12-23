@@ -100,8 +100,6 @@ void test_sort_ctx(void);
 void test_when_expr(void);
 void test_tuikit_link(void);
 void test_local_search(void);
-void test_hdr_record_parse_and_format(void);
-void test_manifest_walks_skip_virtual_manifests(void);
 void test_local_search_gmail(void);
 void test_local_contacts_rebuild(void);
 void test_local_pending_append(void);
@@ -200,8 +198,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_manifest_count_after_flag_update);
     RUN_TEST(test_flag_search_folder_isolation);
     RUN_TEST(test_local_contacts_update);
-    RUN_TEST(test_manifest_walks_skip_virtual_manifests);
-    RUN_TEST(test_hdr_record_parse_and_format);
     RUN_TEST(test_local_search);
     RUN_TEST(test_local_search_gmail);
     RUN_TEST(test_local_contacts_rebuild);

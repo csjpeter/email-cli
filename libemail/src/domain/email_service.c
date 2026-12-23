@@ -1989,7 +1989,7 @@ static int labels_cb(const RuleScanMsg *m, void *vctx) {
     if (!copy) return 0;
     for (char *t = strtok_r(copy, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
         int have = 0;
-        for (int i = 0; i < ls->n && !have; i++) have = strcmp(ls->v[i], t) == 0;
+        for (int i = 0; i < ls->n && !have; i++) have = ls->v[i] && strcmp(ls->v[i], t) == 0;
         if (have || ls->n >= 500) continue;
         if (ls->n == ls->cap) {
             int nc = ls->cap ? ls->cap * 2 : 16;

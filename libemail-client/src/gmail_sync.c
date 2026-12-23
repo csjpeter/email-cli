@@ -94,7 +94,8 @@ char *gmail_sync_build_hdr(const char *raw_msg, char **labels, int label_count) 
     else if (dmarc_st == -1) flags |= MSG_FLAG_DMARC_FAIL;
     if (dmarc_st != -2) flags |= MSG_FLAG_DMARC_CHECKED;
 
-    char *hdr = hdr_record_format(from, subj, date, lbl_str, flags);
+    HdrRecord rec = { from, subj, date, lbl_str, flags, 5 };
+    char *hdr = hdr_record_format(&rec);
     free(lbl_str);
     return hdr;
 }
@@ -291,8 +292,8 @@ static void rebuild_label_indexes(const char (*uids)[17], int uid_count) {
          * lbl_start still points into hdr at the labels field.
          * NUL-terminate the prefix at t3_tab then reassemble. */
         if (new_flags != old_flags) {
-            char *updated = hdr_record_format(rec.from, rec.subject, rec.date,
-                                              lbl_start, new_flags);
+            rec.flags = new_flags;
+            char *updated = hdr_record_format(&rec);
             if (updated) {
                 local_hdr_save("", uids[i], updated, strlen(updated));
                 free(updated);

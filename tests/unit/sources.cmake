@@ -40,6 +40,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_client.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mime.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_store.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_local_walks.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_util.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_commands.c

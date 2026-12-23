@@ -79,12 +79,15 @@ static void test_forged_file_not_trusted(void) {
     ASSERT(strcmp(got, "alice@example.org\t\t2\n") == 0, "forged file: only the good line kept");
 }
 
+void test_security_save_attachment_symlink(void);
+
 void test_security_contacts_forging(void) {
     char *home = getenv("HOME");
     char *old = home ? strdup(home) : NULL;
     RUN_TEST(test_tab_in_every_header);
     RUN_TEST(test_bad_address_not_stored);
     RUN_TEST(test_forged_file_not_trusted);
+    test_security_save_attachment_symlink();   /* EMAIL-375, same group */
     if (old) setenv("HOME", old, 1);
     free(old);
 }

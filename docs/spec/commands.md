@@ -889,7 +889,8 @@ Saves a single attachment from a message to disk.
 1. Fetch or load the message from the local store.
 2. Locate the MIME part whose filename matches `<filename>` exactly.
 3. Decode the attachment body (base64 or quoted-printable).
-4. Write to `<dir>/<filename>`.  If the file already exists, it is overwritten.
+4. Write to `<dir>/<filename>`.  An existing regular file is overwritten; a symlink at that path (or any
+   non-regular file) is refused with an error and nothing it points at is touched (EMAIL-375).
 
 ### Exit codes
 

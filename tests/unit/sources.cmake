@@ -66,6 +66,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_request_bounds.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_hdr_forging.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_contacts_forging.c
+    ${CMAKE_SOURCE_DIR}/tests/security/test_save_attachment_symlink.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_label_idx.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mail_client.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_gmail_sync.c

@@ -1464,27 +1464,14 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
                 char *hdr = local_hdr_load("", uid);
                 if (!hdr) continue;
 
-                /* Parse: from\tsubject\tdate\tlabels\tflags */
-                char *fields[5] = {NULL};
-                char *p = hdr;
-                for (int f = 0; f < 5; f++) {
-                    fields[f] = p;
-                    char *tab = strchr(p, '\t');
-                    if (tab) { *tab = '\0'; p = tab + 1; }
-                    else     { p += strlen(p); }
-                }
-                for (int f = 0; f < 5; f++) {
-                    if (fields[f]) {
-                        char *nl = strchr(fields[f], '\n');
-                        if (nl) *nl = '\0';
-                    }
-                }
+                HdrRecord rec;
+                hdr_record_parse(hdr, &rec);
 
                 char **add_out = NULL; int add_count = 0;
                 char **rm_out  = NULL; int rm_count  = 0;
                 MailMsgCtx mctx;
-                apply_ctx_for(&mctx, "", uid, fields[0], fields[1], rules_now);
-                char *lnames = gmail_label_names_csv(fields[3]);
+                apply_ctx_for(&mctx, "", uid, rec.from, rec.subject, rules_now);
+                char *lnames = gmail_label_names_csv(rec.labels);
                 int fired_idx[64];
                 int fired = mail_rules_apply_ctx_trace(rules, &mctx, lnames,
                                                        &add_out, &add_count,
@@ -1494,9 +1481,9 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
                     /* Idempotency: skip if all changes already applied */
                     int has_new = 0;
                     for (int j = 0; j < add_count && !has_new; j++)
-                        if (!csv_has_label(fields[3], add_out[j])) has_new = 1;
+                        if (!csv_has_label(rec.labels, add_out[j])) has_new = 1;
                     for (int j = 0; j < rm_count && !has_new; j++)
-                        if (csv_has_label(fields[3], rm_out[j])) has_new = 1;
+                        if (csv_has_label(rec.labels, rm_out[j])) has_new = 1;
 
                     if (has_new) {
                         if (verbose || dry_run)
@@ -1505,7 +1492,7 @@ int email_service_apply_rules_to(FILE *out, const char *only_account,
                         count_rule_matches(rules, rule_counts, &mctx, lnames);
                         if (!dry_run) {
                             char old_lbl[4096];
-                            snprintf(old_lbl, sizeof(old_lbl), "%s", fields[3] ? fields[3] : "");
+                            snprintf(old_lbl, sizeof(old_lbl), "%s", rec.labels);
                             local_hdr_update_labels("", uid,
                                                      (const char **)add_out, add_count,
                                                      (const char **)rm_out,  rm_count);
@@ -1749,20 +1736,10 @@ int email_service_rules_scan(const char *account, RuleScanFn fn, void *ctx) {
         for (int u = 0; u < uid_count && !stop; u++) {
             char *hdr = local_hdr_load("", uids[u]);
             if (!hdr) continue;
-            char *fields[5] = {NULL};
-            char *p = hdr;
-            for (int f = 0; f < 5; f++) {
-                fields[f] = p;
-                char *tab = strchr(p, '\t');
-                if (tab) { *tab = '\0'; p = tab + 1; }
-                else     { p += strlen(p); }
-            }
-            for (int f = 0; f < 5; f++) {
-                char *nl = fields[f] ? strchr(fields[f], '\n') : NULL;
-                if (nl) *nl = '\0';
-            }
-            char *lnames = gmail_label_names_csv(fields[3]);
-            RuleScanMsg m = { uids[u], "", fields[0] ? fields[0] : "", fields[1] ? fields[1] : "",
+            HdrRecord rec;
+            hdr_record_parse(hdr, &rec);
+            char *lnames = gmail_label_names_csv(rec.labels);
+            RuleScanMsg m = { uids[u], "", rec.from, rec.subject,
                               lnames };
             seen++;
             stop = fn(&m, ctx);

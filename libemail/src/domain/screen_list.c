@@ -362,17 +362,12 @@ EmailListOutcome email_service_list(const Config *cfg, EmailListOpts *opts) {
             e->flags = 0;
             e->epoch = 0;
 
-            /* Split tab-separated fields */
-            char *fields[5] = {0};
-            fields[0] = hdr;
-            int f = 1;
-            for (char *p = hdr; *p && f < 5; p++) {
-                if (*p == '\t') { *p = '\0'; fields[f++] = p + 1; }
-            }
-            const char *from = fields[0] ? fields[0] : "";
-            const char *subj = fields[1] ? fields[1] : "";
-            const char *date = fields[2] ? fields[2] : "";
-            int flags = fields[4] ? atoi(fields[4]) : 0;
+            HdrRecord rec;
+            hdr_record_parse(hdr, &rec);
+            const char *from = rec.from;
+            const char *subj = rec.subject;
+            const char *date = rec.date;
+            int flags = rec.flags;
             e->flags = flags;
             e->epoch = parse_manifest_date(date);
             /* Populate manifest so the renderer can find from/subject/date.

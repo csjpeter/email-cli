@@ -10,6 +10,7 @@ set(UNIT_TEST_INCLUDES
     ${CMAKE_SOURCE_DIR}/libemail/src/domain
     ${CMAKE_SOURCE_DIR}/libemail/src/platform
     ${CMAKE_SOURCE_DIR}/libemail-client/src
+    ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/libemail-client/include
     ${CMAKE_SOURCE_DIR}/tests/common
 )
@@ -104,6 +105,8 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/cli/cli_app.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_opts.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_help_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_refused.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_write.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_account.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_history.c

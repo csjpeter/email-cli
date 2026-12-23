@@ -156,6 +156,25 @@ int   local_hdr_save(const char *folder, const char *uid, const char *content, s
 /** @brief Reads a locally stored header. Caller must free. */
 char *local_hdr_load(const char *folder, const char *uid);
 
+/** @brief The fields of a Gmail .hdr record: from, subject, date, labels, flags (EMAIL-380).
+ *  The strings point into the text given to hdr_record_parse(). */
+typedef struct {
+    const char *from;
+    const char *subject;
+    const char *date;
+    const char *labels;   /**< comma-separated label ids; "" when absent */
+    int         flags;    /**< 0 when absent */
+    int         fields;   /**< how many tab-separated fields the record had (1 to 5) */
+} HdrRecord;
+
+/** @brief Splits @p text in place into @p rec.  A missing field is "" (flags 0), a trailing
+ *  newline is dropped.  The one place that knows the record's layout (with hdr_record_format). */
+void  hdr_record_parse(char *text, HdrRecord *rec);
+
+/** @brief The record text `from\tsubject\tdate\tlabels\tflags` (heap; NULL when out of memory). */
+char *hdr_record_format(const char *from, const char *subject, const char *date,
+                        const char *labels, int flags);
+
 /** @brief Updates the flags integer (5th tab field) in a stored .hdr file. */
 int   local_hdr_update_flags(const char *folder, const char *uid, int new_flags);
 

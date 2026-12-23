@@ -3,6 +3,7 @@
 /* Created: 2026-12-18 */
 /* The command line of email-cli and email-cli-ro: command, account, help, run. */
 #include "cli_app.h"
+#include "cli_help_read.h"
 #include "cli_table.h"
 #include "email_service.h"
 #include "fs_util.h"
@@ -91,10 +92,24 @@ static const CliHelpTopic *find_topic(const CliHelpTopic *t, const char *name) {
     return NULL;
 }
 
-void cli_help(const CliContext *c, const char *name) {
+static const CliSharedTopic *find_shared(const char *name) {
+    for (const CliSharedTopic *t = cli_read_help_topics; t->name; t++)
+        if (strcmp(t->name, name) == 0) return t;
+    return NULL;
+}
+
+/* Show the page of a command: the program's own table, then the shared one.
+ * @return 1 when there is one. */
+static int show_command_page(const CliContext *c, const char *name) {
     const CliHelpTopic *t = find_topic(c->program->topics, name);
-    if (t) t->show();
-    else c->program->general_help();
+    if (t) { t->show(); return 1; }
+    const CliSharedTopic *st = find_shared(name);
+    if (st) { st->show(c->program->name); return 1; }
+    return 0;
+}
+
+void cli_help(const CliContext *c, const char *name) {
+    if (!show_command_page(c, name)) c->program->general_help();
 }
 
 void cli_rules_help(const CliContext *c, const char *name) {
@@ -186,11 +201,11 @@ static int help_command(const CliContext *c) {
     const CliHelpTopic *t = NULL;
     if (second && strcmp(topic, "rules") == 0)
         t = find_topic(c->program->rules_topics, second);
-    if (!t) t = find_topic(c->program->topics, topic);
     if (t) {
         t->show();
         return EXIT_SUCCESS;
     }
+    if (show_command_page(c, topic)) return EXIT_SUCCESS;
     fprintf(stderr, "Unknown command '%s'.\n", topic);
     fprintf(stderr, "Run '%s help' for available commands.\n", c->program->name);
     return EXIT_FAILURE;

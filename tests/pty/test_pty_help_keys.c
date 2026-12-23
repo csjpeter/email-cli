@@ -49,79 +49,17 @@ static char  g_tui_bin[512];
 static char  g_mock_bin[512];
 static int   g_seq = 0;
 
+#include "pty_fixture.h"
+#include "pty_rules_fixture.h"
+
 /* ── Fixture ─────────────────────────────────────────────────────────── */
 
-static void restart_mock(void) {
-    if (g_mock_pid > 0) {
-        kill(g_mock_pid, SIGKILL);
-        waitpid(g_mock_pid, NULL, 0);
-        g_mock_pid = -1;
-    }
-    int port = 0;
-    g_mock_pid = test_spawn_mock(g_mock_bin, "MOCK_IMAP", g_imap_port, &port);
-    if (g_mock_pid > 0) g_imap_port = port;
-}
 
-static void make_home(const char *name) {
-    char dir[400], path[450];
-    snprintf(g_home, sizeof(g_home), "%s", TP("h"));
-    size_t n = strlen(g_home);
-    snprintf(g_home + n, sizeof(g_home) - n, "-%s-%d", name, ++g_seq);
-    snprintf(dir, sizeof(dir), "%s", g_home);                                  mkdir(dir, 0700);
-    snprintf(dir, sizeof(dir), "%s/.config", g_home);                          mkdir(dir, 0700);
-    snprintf(dir, sizeof(dir), "%s/.config/email-cli", g_home);                mkdir(dir, 0700);
-    snprintf(dir, sizeof(dir), "%s/.config/email-cli/accounts", g_home);       mkdir(dir, 0700);
-    snprintf(dir, sizeof(dir), "%s/.config/email-cli/accounts/testuser", g_home); mkdir(dir, 0700);
-    snprintf(path, sizeof(path), "%s/config.ini", dir);
-    FILE *fp = fopen(path, "w");
-    if (!fp) { g_tests_failed++; return; }
-    fprintf(fp,
-        "EMAIL_HOST=imaps://localhost:%d\n"
-        "EMAIL_USER=testuser\n"
-        "EMAIL_PASS=testpass\n"
-        "EMAIL_FOLDER=INBOX\n"
-        "SSL_NO_VERIFY=1\n", g_imap_port);
-    fclose(fp);
-    chmod(path, 0600);
-}
 
-static void rules_path(char *path, size_t sz) {
-    snprintf(path, sz, "%s/.config/email-cli/accounts/testuser/rules.ini", g_home);
-}
 
-/* n rules R01..Rnn; R01 has three conditions, the others one. */
-static void write_rules_n(int n) {
-    char path[512];
-    rules_path(path, sizeof(path));
-    if (n == 0) { unlink(path); return; }
-    FILE *fp = fopen(path, "w");
-    if (!fp) { g_tests_failed++; return; }
-    for (int i = 1; i <= n; i++) {
-        if (i == 1)
-            fprintf(fp, "[rule \"R%02d\"]\nwhen = from:*@one.example.org or "
-                        "subject:\"*two*\" or to:*@three.example.org\n"
-                        "then-add-label = L%02d\n\n", i, i);
-        else
-            fprintf(fp, "[rule \"R%02d\"]\nwhen = from:*@r%02d.example.org\n"
-                        "then-add-label = L%02d\n\n", i, i, i);
-    }
-    fclose(fp);
-}
 
 /* ── Opening a view ──────────────────────────────────────────────────── */
 
-static PtySession *tui_open(void) {
-    const char *args[] = { g_tui_bin, NULL };
-    PtySession *s = pty_open(COLS, ROWS);
-    if (!s) return NULL;
-    pty_setenv(s, "TZ", "UTC");
-    pty_setenv(s, "HOME", g_home);
-    pty_setenv(s, "XDG_CONFIG_HOME", NULL);
-    pty_setenv(s, "XDG_DATA_HOME", NULL);
-    pty_setenv(s, "XDG_CACHE_HOME", NULL);
-    if (pty_run(s, args) != 0) { pty_close(s); return NULL; }
-    return s;
-}
 
 /* The message list of the mock's INBOX, then `l`: the rules list. */
 static PtySession *at_rules(int n) {

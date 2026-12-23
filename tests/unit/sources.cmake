@@ -146,6 +146,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/gmail_login.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/setup_wizard.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_hdr_record.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/contacts_line.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_handle.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_io.c

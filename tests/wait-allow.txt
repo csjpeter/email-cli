@@ -44,3 +44,6 @@ tests/unit/test_main_tui_mail.h test_tui_list_live:steps 96 step boundary in typ
 tests/unit/test_net_clients.c http_mock 1 stand: a server that drips a byte until the client gives up; the interval is what the client time limit is tested against
 tests/unit/test_sync_ports.c test_port_run_limits 1 stand: a program that writes every 0.2 s, so only the ceiling of run() ends it; nothing is waited for
 tests/unit/test_tls_revocation.c test_rev_fetch_has_a_total_time_limit 1 stand: paces a responder that drips bytes until the client hangs up; the reason the client names is asserted
+tests/unit/test_gmail_auth.c test_loopback_trickling_peer_does_not_hold_login 1 the trickling peer must hold the listener first: the stand-in browser starts one second after it
+tests/unit/test_gmail_auth.c trickle_at 1 the behaviour under test is a peer sending a byte a second: the slowness is the input
+tests/unit/test_gmail_auth.c trickle_child 1 poll step of a bounded retry until the listener is up

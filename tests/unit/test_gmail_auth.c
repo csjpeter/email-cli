@@ -3,6 +3,7 @@
 /* Created: 2026-04-17 */
 /* Unit tests of the Gmail OAuth2 authentication. */
 #include "test_helpers.h"
+#include "platform/clock.h"
 #include "gmail_auth.h"
 #include "config.h"
 #include "gmail_login.h"
@@ -709,6 +710,65 @@ static void test_device_flow_with_code(void) {
 }
 
 
+/* One try at the port: on a connection trickle a byte a second; 1 = done. */
+static int trickle_at(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    struct sockaddr_in ca = {0};
+    ca.sin_family      = AF_INET;
+    ca.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ca.sin_port        = htons((uint16_t)port);
+    if (connect(fd, (struct sockaddr *)&ca, sizeof(ca)) != 0) { close(fd); return 0; }
+    for (int i = 0; i < 20 && write(fd, "x", 1) == 1; i++)
+        sleep(1);
+    close(fd);
+    return 1;
+}
+
+/* A peer that connects to the listener and trickles one byte a second, never
+ * ending the head (EMAIL-379).  Runs in a child; never returns. */
+static void trickle_child(void) {
+    for (int tries = 0; tries < 100; tries++) {
+        for (int port = REDIRECT_PORT_FIRST; port <= REDIRECT_PORT_LAST; port++)
+            if (trickle_at(port)) _exit(0);
+        usleep(100000);
+    }
+    _exit(1);
+}
+
+static void test_loopback_trickling_peer_does_not_hold_login(void) {
+    Config cfg = {0};
+    cfg.gmail_oauth_state = TEST_STATE;
+    cfg.gmail_client_id     = strdup("test-client-id.apps.googleusercontent.com");
+    cfg.gmail_client_secret = strdup("test-client-secret");
+
+    pid_t trickler = fork();
+    if (trickler == 0) trickle_child();
+    pid_t pid = fork();
+    if (pid == 0) {
+        sleep(1);                       /* the trickler is in the listener first */
+        redirect_child("GET /callback?code=after_trickle&scope=x&state=" TEST_STATE
+                       " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    }
+
+    long long t0 = clock_mono_ms();
+    int rc = authorize_run(&cfg, 0, NULL);
+    long long took = clock_mono_ms() - t0;
+
+    /* The redirect was accepted (the exchange then fails: no network) rather
+     * than the login timing out behind the trickler. */
+    ASSERT(rc == -1 && strstr(g_auth_ui.error, "Token exchange failed") != NULL,
+           "trickling peer: the later correct redirect is still accepted");
+    ASSERT(took < 15000, "trickling peer: the head limit freed the listener");
+
+    kill(trickler, SIGKILL);
+    wait_child(trickler);
+    wait_child(pid);
+    free(cfg.gmail_client_id);
+    free(cfg.gmail_client_secret);
+    free(cfg.gmail_refresh_token);
+}
+
 /* ── Paste mode and the shape of what is pasted (EMAIL-113) ──────────── */
 
 /**
@@ -1371,6 +1431,7 @@ void test_gmail_auth(void) {
     RUN_TEST(test_device_flow_no_credentials);
     RUN_TEST(test_device_flow_access_denied);
     RUN_TEST(test_device_flow_with_code);
+    RUN_TEST(test_loopback_trickling_peer_does_not_hold_login);
     RUN_TEST(test_refresh_test_token_hook);
     RUN_TEST(test_refresh_via_mock_server_200);
     RUN_TEST(test_refresh_via_mock_server_200_no_token);

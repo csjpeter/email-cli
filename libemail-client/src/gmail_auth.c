@@ -220,6 +220,36 @@ static char *auth_code_from(const char *text, const char *state, int require_sta
 }
 
 /**
+ * @brief Read the request head of one connection (up to the blank line).
+ *
+ * A silent or trickling stray must not hold the login (EMAIL-379): the whole
+ * head has one limit of 5 s, never past @p deadline.  The head is read to its
+ * end because a close() with unread input sends a reset, and the browser
+ * would then lose the answer written just before it (EMAIL-324).
+ *
+ * @return Bytes read; 0 when the peer was silent, too slow or closed.
+ */
+static size_t read_request_head(int conn, time_t deadline, char *req, size_t cap) {
+    long long start = clock_mono_ms();
+    long long limit = 5000;
+    long long left_ms = (long long)(deadline - clock_now()) * 1000;
+    if (left_ms < limit) limit = left_ms;
+    if (limit < 0) limit = 0;
+    size_t got = 0;
+    req[0] = '\0';
+    while (got < cap - 1 && !strstr(req, "\r\n\r\n")) {
+        if (clock_check(start, limit) != CLOCK_BEFORE) return 0;
+        struct pollfd cp = { .fd = conn, .events = POLLIN };
+        if (poll(&cp, 1, (int)(limit - (clock_mono_ms() - start))) <= 0) return 0;
+        ssize_t n = read(conn, req + got, cap - 1 - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+        req[got] = '\0';
+    }
+    return got;
+}
+
+/**
  * @brief Wait for Google's redirect and extract the authorization code.
  *
  * Accepts connections until one carries the @p state of this login (or the
@@ -262,34 +292,8 @@ static char *wait_for_auth_code(int listen_fd, const char *state, GmailAuthUi *u
             ui_error(ui, "Did not receive the authorization code (timed out)");
             return NULL;
         }
-        /* A silent or trickling stray must not hold the login (EMAIL-379):
-         * the whole request head has one limit, never past the login
-         * deadline; a peer that exceeds it is closed and the listener goes on. */
-        long long head_start = clock_mono_ms();
-        long long head_limit = 5000;
-        if ((long long)(deadline - clock_now()) * 1000 < head_limit)
-            head_limit = (long long)(deadline - clock_now()) * 1000;
-        if (head_limit < 0) head_limit = 0;
-
-        /* Read the whole request head (up to the blank line): a close() with
-         * unread input sends a reset, and the browser would then lose the
-         * answer written just before it (EMAIL-324). */
         char req[4096] = {0};
-        size_t got = 0;
-        while (got < sizeof(req) - 1 && !strstr(req, "\r\n\r\n")) {
-            long long spent = clock_mono_ms() - head_start;
-            if (clock_check(head_start, head_limit) != CLOCK_BEFORE) {
-                got = 0;                         /* too slow: treat as a stray */
-                break;
-            }
-            struct pollfd cp = { .fd = conn, .events = POLLIN };
-            int pr = poll(&cp, 1, (int)(head_limit - spent));
-            if (pr <= 0) { got = 0; break; }
-            ssize_t n = read(conn, req + got, sizeof(req) - 1 - got);
-            if (n <= 0) break;
-            got += (size_t)n;
-            req[got] = '\0';
-        }
+        size_t got = read_request_head(conn, deadline, req, sizeof(req));
         if (got == 0) { close(conn); continue; }
         /* Only the request line matters; the rest is headers. */
         char *eol = strpbrk(req, "\r\n");

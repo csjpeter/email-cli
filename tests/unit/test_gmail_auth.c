@@ -710,27 +710,27 @@ static void test_device_flow_with_code(void) {
 }
 
 
+/* One try at the port: on a connection trickle a byte a second; 1 = done. */
+static int trickle_at(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    struct sockaddr_in ca = {0};
+    ca.sin_family      = AF_INET;
+    ca.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ca.sin_port        = htons((uint16_t)port);
+    if (connect(fd, (struct sockaddr *)&ca, sizeof(ca)) != 0) { close(fd); return 0; }
+    for (int i = 0; i < 20 && write(fd, "x", 1) == 1; i++)
+        sleep(1);
+    close(fd);
+    return 1;
+}
+
 /* A peer that connects to the listener and trickles one byte a second, never
  * ending the head (EMAIL-379).  Runs in a child; never returns. */
 static void trickle_child(void) {
     for (int tries = 0; tries < 100; tries++) {
-        for (int port = REDIRECT_PORT_FIRST; port <= REDIRECT_PORT_LAST; port++) {
-            int fd = socket(AF_INET, SOCK_STREAM, 0);
-            if (fd < 0) continue;
-            struct sockaddr_in ca = {0};
-            ca.sin_family      = AF_INET;
-            ca.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            ca.sin_port        = htons((uint16_t)port);
-            if (connect(fd, (struct sockaddr *)&ca, sizeof(ca)) == 0) {
-                for (int i = 0; i < 20; i++) {
-                    if (write(fd, "x", 1) != 1) break;
-                    sleep(1);
-                }
-                close(fd);
-                _exit(0);
-            }
-            close(fd);
-        }
+        for (int port = REDIRECT_PORT_FIRST; port <= REDIRECT_PORT_LAST; port++)
+            if (trickle_at(port)) _exit(0);
         usleep(100000);
     }
     _exit(1);

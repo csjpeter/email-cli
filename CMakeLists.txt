@@ -106,7 +106,8 @@ endfunction()
 
 # The command line of email-cli and email-cli-ro (EMAIL-357): the read-only
 # program links only the commands that read.
-set(CLI_READ_SOURCES src/cli/cli_app.c src/cli/cli_opts.c src/cli/cli_read.c)
+set(CLI_READ_SOURCES src/cli/cli_app.c src/cli/cli_opts.c src/cli/cli_read.c
+    src/cli/cli_help_read.c src/cli/cli_refused.c)
 set(CLI_WRITE_SOURCES src/cli/cli_write.c src/cli/cli_account.c src/cli/cli_history.c
     src/cli/cli_rules.c src/cli/cli_rules_edit.c)
 email_static_program(email-cli src/main.c ${CLI_READ_SOURCES} ${CLI_WRITE_SOURCES})

@@ -253,19 +253,23 @@ static char *charset_to_utf8(const char *s, const char *from_charset) {
 #define MIME_MAX_DEPTH 32
 static __thread int mime_depth;
 
-static char *text_from_part_info(const char *part, MimeTextInfo *info);
+/* One multipart walk (EMAIL-380): parse the boundary of `ctype`, cut `msg` into
+ * its parts and call cb(part, ctx) for each; a non-zero return stops the walk
+ * and is returned.  Nesting deeper than MIME_MAX_DEPTH is not entered. */
+typedef int (*MimePartFn)(const char *part, void *ctx);
 
-static char *text_from_multipart_info(const char *msg, const char *ctype,
-                                      MimeTextInfo *info) {
+/* The boundary parameter of a Content-Type value into `delim` as "--boundary";
+ * 0 when there is none. */
+static int mime_delimiter(const char *ctype, char *delim, size_t size) {
     const char *b = strcasestr(ctype, "boundary=");
-    if (!b) return NULL;
+    if (!b) return 0;
     b += strlen("boundary=");
 
     char boundary[512] = {0};
     if (*b == '"') {
         b++;
         const char *end = strchr(b, '"');
-        if (!end) return NULL;
+        if (!end) return 0;
         snprintf(boundary, sizeof(boundary), "%.*s", (int)(end - b), b);
     } else {
         size_t i = 0;
@@ -274,12 +278,20 @@ static char *text_from_multipart_info(const char *msg, const char *ctype,
             boundary[i++] = *b++;
         boundary[i] = '\0';
     }
-    if (!boundary[0]) return NULL;
+    if (!boundary[0]) return 0;
+    snprintf(delim, size, "--%s", boundary);
+    return 1;
+}
 
+static int mime_each_part(const char *msg, const char *ctype,
+                          MimePartFn cb, void *ctx) {
     char delim[520];
-    snprintf(delim, sizeof(delim), "--%s", boundary);
+    if (mime_depth >= MIME_MAX_DEPTH || !mime_delimiter(ctype, delim, sizeof(delim)))
+        return 0;
     size_t dlen = strlen(delim);
 
+    int rc = 0;
+    mime_depth++;
     const char *p = strstr(msg, delim);
     while (p) {   /* p always points at a delimiter here */
         if (p[dlen] == '-' && p[dlen + 1] == '-') break; /* end boundary */
@@ -290,16 +302,33 @@ static char *text_from_multipart_info(const char *msg, const char *ctype,
         const char *next = strstr(p, delim);
         if (!next) break;
 
-        size_t partlen = (size_t)(next - p);
-        char *part = strndup(p, partlen);
+        char *part = strndup(p, (size_t)(next - p));
         if (!part) break;
-        char *result = text_from_part_info(part, info);
+        rc = cb(part, ctx);
         free(part);
-        if (result) return result;
+        if (rc) break;
 
         p = next;   /* next delimiter: skipped past its line at loop top */
     }
-    return NULL;
+    mime_depth--;
+    return rc;
+}
+
+static char *text_from_part_info(const char *part, MimeTextInfo *info);
+
+typedef struct { MimeTextInfo *info; char *result; } TextWalk;
+
+static int text_part_cb(const char *part, void *ctx) {
+    TextWalk *w = ctx;
+    w->result = text_from_part_info(part, w->info);
+    return w->result != NULL;
+}
+
+static char *text_from_multipart_info(const char *msg, const char *ctype,
+                                      MimeTextInfo *info) {
+    TextWalk w = { info, NULL };
+    mime_each_part(msg, ctype, text_part_cb, &w);
+    return w.result;
 }
 
 static char *text_from_part_info(const char *part, MimeTextInfo *info) {
@@ -318,11 +347,7 @@ static char *text_from_part_info(const char *part, MimeTextInfo *info) {
             }
         }
     } else if (strncasecmp(ctype, "multipart/", 10) == 0) {
-        if (mime_depth < MIME_MAX_DEPTH) {
-            mime_depth++;
-            result = text_from_multipart_info(part, ctype, info);
-            mime_depth--;
-        }
+        result = text_from_multipart_info(part, ctype, info);
     } else if (strncasecmp(ctype, "text/html", 9) == 0) {
         if (body) {
             char *raw = decode_transfer(body, strlen(body), enc);
@@ -540,47 +565,16 @@ char *mime_format_date(const char *date) {
 
 static char *html_from_part(const char *part);
 
+static int html_part_cb(const char *part, void *ctx) {
+    char **result = ctx;
+    *result = html_from_part(part);
+    return *result != NULL;
+}
+
 static char *html_from_multipart(const char *msg, const char *ctype) {
-    const char *b = strcasestr(ctype, "boundary=");
-    if (!b) return NULL;
-    b += strlen("boundary=");
-
-    char boundary[512] = {0};
-    if (*b == '"') {
-        b++;
-        const char *end = strchr(b, '"');
-        if (!end) return NULL;
-        snprintf(boundary, sizeof(boundary), "%.*s", (int)(end - b), b);
-    } else {
-        size_t i = 0;
-        while (*b && *b != ';' && *b != ' ' && *b != '\r' && *b != '\n' &&
-               i < sizeof(boundary) - 1)
-            boundary[i++] = *b++;
-        boundary[i] = '\0';
-    }
-    if (!boundary[0]) return NULL;
-
-    char delim[520];
-    snprintf(delim, sizeof(delim), "--%s", boundary);
-    size_t dlen = strlen(delim);
-
-    const char *p = strstr(msg, delim);
-    while (p) {
-        if (p[dlen] == '-' && p[dlen+1] == '-') break; /* end boundary */
-        p = strchr(p + dlen, '\n');
-        if (!p) break;
-        p++;
-        const char *next = strstr(p, delim);
-        if (!next) break;
-        size_t partlen = (size_t)(next - p);
-        char *part = strndup(p, partlen);
-        if (!part) break;
-        char *result = html_from_part(part);
-        free(part);
-        if (result) return result;
-        p = next; /* keep p pointing at delimiter for next iteration */
-    }
-    return NULL;
+    char *result = NULL;
+    mime_each_part(msg, ctype, html_part_cb, &result);
+    return result;
 }
 
 static char *html_from_part(const char *part) {
@@ -599,11 +593,7 @@ static char *html_from_part(const char *part) {
             }
         }
     } else if (ctype && strncasecmp(ctype, "multipart/", 10) == 0) {
-        if (mime_depth < MIME_MAX_DEPTH) {
-            mime_depth++;
-            result = html_from_multipart(part, ctype);
-            mime_depth--;
-        }
+        result = html_from_multipart(part, ctype);
     }
 
     free(ctype); free(enc); free(charset);
@@ -692,49 +682,18 @@ static int alist_push(AttachList *al, MimeAttachment att) {
 static void collect_parts(const char *msg, AttachList *al, int *unnamed_idx);
 
 /* Walk a multipart body and collect attachments from each sub-part. */
+typedef struct { AttachList *al; int *idx; } AttachWalk;
+
+static int attach_part_cb(const char *part, void *ctx) {
+    AttachWalk *w = ctx;
+    collect_parts(part, w->al, w->idx);
+    return 0;
+}
+
 static void collect_multipart_attachments(const char *msg, const char *ctype,
                                           AttachList *al, int *idx) {
-    const char *b = strcasestr(ctype, "boundary=");
-    if (!b) return;
-    b += strlen("boundary=");
-
-    char boundary[512] = {0};
-    if (*b == '"') {
-        b++;
-        const char *end = strchr(b, '"');
-        if (!end) return;
-        snprintf(boundary, sizeof(boundary), "%.*s", (int)(end - b), b);
-    } else {
-        size_t i = 0;
-        while (*b && *b != ';' && *b != ' ' && *b != '\r' && *b != '\n' &&
-               i < sizeof(boundary) - 1)
-            boundary[i++] = *b++;
-        boundary[i] = '\0';
-    }
-    if (!boundary[0]) return;
-
-    char delim[520];
-    snprintf(delim, sizeof(delim), "--%s", boundary);
-    size_t dlen = strlen(delim);
-
-    const char *p = strstr(msg, delim);
-    while (p) {   /* p always points at a delimiter here */
-        if (p[dlen] == '-' && p[dlen + 1] == '-') break; /* end boundary */
-        p = strchr(p + dlen, '\n');
-        if (!p) break;
-        p++;
-
-        const char *next = strstr(p, delim);
-        if (!next) break;
-
-        size_t partlen = (size_t)(next - p);
-        char *part = strndup(p, partlen);
-        if (!part) break;
-        collect_parts(part, al, idx);
-        free(part);
-
-        p = next;   /* next delimiter: skipped past its line at loop top */
-    }
+    AttachWalk w = { al, idx };
+    mime_each_part(msg, ctype, attach_part_cb, &w);
 }
 
 /* Examine one MIME part (headers + body) and add to al if it is an attachment. */
@@ -745,11 +704,7 @@ static void collect_parts(const char *msg, AttachList *al, int *unnamed_idx) {
 
     /* Recurse into multipart containers */
     if (ctype && strncasecmp(ctype, "multipart/", 10) == 0) {
-        if (mime_depth < MIME_MAX_DEPTH) {
-            mime_depth++;
-            collect_multipart_attachments(msg, ctype, al, unnamed_idx);
-            mime_depth--;
-        }
+        collect_multipart_attachments(msg, ctype, al, unnamed_idx);
         free(ctype); free(disp); free(enc);
         return;
     }

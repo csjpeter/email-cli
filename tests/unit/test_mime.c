@@ -151,6 +151,36 @@ static void test_mime_mime_get_text_body_multipart(void) {
     ASSERT(mime_get_text_body(NULL) == NULL, "NULL msg should return NULL");
 }
 
+/* ── EMAIL-380: the three walks read the same multipart the same way ── */
+static void test_mime_email_380_one_part_walk_for_text_html_attachments(void) {
+    static const char *const quoted =
+        "Content-Type: multipart/mixed; boundary=\"outer\"\r\n\r\n"
+        "--outer\r\n"
+        "Content-Type: multipart/alternative; boundary=inner; charset=x\r\n\r\n"
+        "--inner\r\nContent-Type: text/plain\r\n\r\nplain words\r\n"
+        "--inner\r\nContent-Type: text/html\r\n\r\n<p>html words</p>\r\n"
+        "--inner--\r\n"
+        "--outer\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\n"
+        "Content-Disposition: attachment; filename=\"a.pdf\"\r\n\r\nPDF\r\n"
+        "--outer--\r\n";
+    char *t = mime_get_text_body(quoted);
+    ASSERT(t && strstr(t, "plain words"), "text walk: the nested plain part, unquoted inner boundary");
+    free(t);
+    char *h = mime_get_html_part(quoted);
+    ASSERT(h && strstr(h, "html words"), "html walk: the nested html part");
+    free(h);
+    int cnt = 0;
+    MimeAttachment *al = mime_list_attachments(quoted, &cnt);
+    ASSERT(cnt == 1 && al && strcmp(al[0].filename, "a.pdf") == 0, "attachment walk: the one attachment");
+    mime_free_attachments(al, cnt);
+
+    static const char *const no_boundary =
+        "Content-Type: multipart/mixed\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhi\r\n--x--\r\n";
+    char *n = mime_get_html_part(no_boundary);
+    ASSERT(n == NULL, "a multipart without a boundary has no parts");
+    free(n);
+}
+
 /* ── EMAIL-299: deeply nested multipart must not overflow the stack ── */
 static void test_mime_email_299_deeply_nested_multipart_must_not(void) {
     enum { DEPTH = 8000 };
@@ -1239,6 +1269,7 @@ void test_mime_util(void) {
     RUN_TEST(test_mime_mime_get_text_body_html_fallback);
     RUN_TEST(test_mime_mime_get_text_body_multipart);
     RUN_TEST(test_mime_email_299_deeply_nested_multipart_must_not);
+    RUN_TEST(test_mime_email_380_one_part_walk_for_text_html_attachments);
     RUN_TEST(test_mime_mime_decode_words);
     RUN_TEST(test_mime_mime_extract_imap_literal);
     RUN_TEST(test_mime_mime_format_date);

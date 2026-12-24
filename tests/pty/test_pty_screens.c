@@ -54,6 +54,9 @@ static int   g_dead_port = 0;
 static char  g_home[256];
 static char  g_tui_bin[512];
 static char  g_mock_bin[512];
+
+#define PTY_FIXTURE_OWN_TUI_OPEN   /* its tui_open() sets more of the environment */
+#include "pty_fixture.h"
 static pid_t g_gmail_pid = -1;
 static int   g_gmail_port = 0;
 static char  g_sync_bin[512];
@@ -140,16 +143,6 @@ static void use_home(const char *view) {
     write_account_config();
 }
 
-static void restart_mock(void) {
-    if (g_mock_pid > 0) {
-        kill(g_mock_pid, SIGKILL);
-        waitpid(g_mock_pid, NULL, 0);
-        g_mock_pid = -1;
-    }
-    int port = 0;
-    g_mock_pid = test_spawn_mock(g_mock_bin, "MOCK_IMAP", g_imap_port, &port);
-    if (g_mock_pid > 0) g_imap_port = port;
-}
 
 /* ── The Gmail fixture (EMAIL-88) ────────────────────────────────────── */
 

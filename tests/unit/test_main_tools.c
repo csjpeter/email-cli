@@ -19,6 +19,12 @@
 #include "fs_util.h"
 #include <time.h>
 #include "platform/path.h"
+#include "cli/cli_account.h"
+#include "cli/cli_history.h"
+#include "cli/cli_read.h"
+#include "cli/cli_refused.h"
+#include "cli/cli_rules.h"
+#include "cli/cli_write.h"
 #include "test_helpers.h"
 
 /** The three main() functions, renamed by tests/CMakeLists.txt. */
@@ -30,15 +36,10 @@ typedef int (*MainFn)(int, char **);
 
 static char g_out[65536];
 static char g_err[65536];
+static char g_saved_home[4096];
+#define UID42 "0000000000000042"
+#include "main_fixture.h"
 
-static void slurp(const char *path, char *buf, size_t size) {
-    buf[0] = '\0';
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    size_t n = fread(buf, 1, size - 1, f);
-    buf[n] = '\0';
-    fclose(f);
-}
 
 /** Runs @p fn as program @p name in a child of its own; the output stays in g_out and g_err. */
 static int run_prog(MainFn fn, const char *name, const char *input, ...) {
@@ -106,7 +107,6 @@ static int run_prog(MainFn fn, const char *name, const char *input, ...) {
 
 /* ── Fixtures ────────────────────────────────────────────────────────── */
 
-static char g_saved_home[4096];
 static char g_saved_path[8192];
 
 static void home_begin(const char *name) {
@@ -123,58 +123,13 @@ static void home_begin(const char *name) {
     app_settings_reload();
 }
 
-static void home_end(void) {
-    setenv("HOME", g_saved_home, 1);
-    app_settings_reload();
-}
 
 #define ALICE "alice@example.org"
 #define BOB   "bob@example.org"
 #define GMAIL "carol@example.org"
-#define UID42 "0000000000000042"
 
-static void add_imap(const char *user) {
-    char host[64];
-    snprintf(host, sizeof(host), "imaps://127.0.0.1:%d", test_unused_port());
-    Config c = {0};
-    c.host = host;
-    c.user = (char *)user;
-    c.pass = (char *)"secret-pw";
-    c.folder = (char *)"INBOX";
-    c.smtp_host = (char *)"smtps://127.0.0.1";
-    c.smtp_port = test_unused_port();
-    c.sync_interval = 5;
-    RAII_STRING char *why = NULL;
-    if (config_save_account_why(&c, &why) != 0) printf("  cannot save %s: %s\n", user, config_why(why));
-}
 
-static void add_gmail(const char *user) {
-    Config c = {0};
-    c.user = (char *)user;
-    c.gmail_mode = 1;
-    c.gmail_refresh_token = (char *)"not-a-real-token";
-    RAII_STRING char *why = NULL;
-    if (config_save_account_why(&c, &why) != 0) printf("  cannot save %s: %s\n", user, config_why(why));
-}
 
-static void add_cached_mail(const char *user) {
-    Config *c = config_load_account(user);
-    if (!c) return;
-    local_store_init(c->host, c->user);
-    const char *msg =
-        "From: Dave <dave@example.org>\r\nTo: alice@example.org\r\n"
-        "Subject: Cached greeting\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\n"
-        "Message-ID: <cached-42@example.org>\r\n"
-        "Content-Type: text/plain\r\n\r\nHello from the cache.\r\n";
-    local_msg_save("INBOX", UID42, msg, strlen(msg));
-    local_hdr_save("INBOX", UID42, msg, strlen(msg));
-    Manifest *m = calloc(1, sizeof(*m));
-    manifest_upsert(m, UID42, strdup("Dave <dave@example.org>"), strdup("Cached greeting"),
-                    strdup("2026-12-01 10:00"), MSG_FLAG_UNSEEN);
-    manifest_save("INBOX", m);
-    manifest_free(m);
-    config_free(c);
-}
 
 static void write_file(const char *path, const char *text) {
     char dir[4600];
@@ -218,6 +173,48 @@ static void test_ro_version_and_help(void) {
     home_end();
 }
 
+static int listed(const char *name) {
+    for (size_t i = 0; cli_refused_commands[i]; i++)
+        if (strcmp(cli_refused_commands[i], name) == 0) return 1;
+    return 0;
+}
+
+/* EMAIL-380: the refused list is the rows of email-cli's other tables, no more, no less. */
+static void test_ro_refused_list_is_the_tables(void) {
+    const CliCommand *const tables[] = { cli_write_commands, cli_account_commands,
+                                         cli_history_commands, cli_rules_commands };
+    size_t rows = 0;
+    for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]); t++)
+        for (const CliCommand *r = tables[t]; r->name; r++, rows++)
+            ASSERT(listed(r->name), "a command of a writing table is refused by email-cli-ro");
+    size_t names = 0;
+    while (cli_refused_commands[names]) names++;
+    ASSERT(names == rows, "the refused list holds no name that is not a row");
+    for (const CliCommand *r = cli_read_commands; r->name; r++)
+        ASSERT(!listed(r->name), "a reading command is not refused");
+}
+
+static void test_ro_refuses_send_and_the_other_writers(void) {
+    home_begin("ro-refuse");
+    add_imap(ALICE);
+    static const char *const names[] = { "send", "config", "gmail", "migrate-credentials",
+                                         "history", "revert", "rules" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        ASSERT(RO(ALICE, names[i]) == 1, "the command is refused");
+        ASSERT(HAS(g_err, "is not available in read-only mode"), "and says why");
+    }
+    home_end();
+}
+
+/* EMAIL-380: one page, the program's name in it. */
+static void test_ro_help_page_is_the_shared_one(void) {
+    home_begin("ro-page");
+    OK(RO("help", "list-folders"), "Usage: email-cli-ro");
+    OK(RO("help", "list-folders"), "IMAP accounts only");
+    OK(RO("help", "list-labels"), "email-cli-ro");
+    home_end();
+}
+
 static void test_ro_accounts(void) {
     home_begin("ro-acc");
     FAILS(RO("list"), "No configuration found.");
@@ -234,14 +231,8 @@ static void test_ro_accounts(void) {
     ASSERT(RO("--account", ALICE, "--batch", "list") == 0, "--account selects the account");
     FAILS(RO(ALICE, "frobnicate"), "Unknown command 'frobnicate'.");
     FAILS(RO(ALICE, "frobnicate", "--debug"), "Failed");
-    static const char *const blocked[] = {
-        "mark-read", "mark-unread", "mark-starred", "remove-starred", "add-label",
-        "remove-label", "create-label", "delete-label", "create-folder", "delete-folder",
-        "mark-junk", "mark-notjunk", "trash", "archive", "move", "reply", "forward",
-        "add-account", "remove-account",
-    };
-    for (size_t i = 0; i < sizeof(blocked) / sizeof(blocked[0]); i++) {
-        ASSERT(RO(ALICE, blocked[i]) == 1, "a change is refused in read-only mode");
+    for (size_t i = 0; cli_refused_commands[i]; i++) {
+        ASSERT(RO(ALICE, cli_refused_commands[i]) == 1, "a change is refused in read-only mode");
         ASSERT(HAS(g_err, "is not available in read-only mode"), "and says why");
         ASSERT(HAS(g_err, "Use 'email-cli' for write operations."), "and where to go");
     }
@@ -648,6 +639,9 @@ static void test_import_one_account(void) {
 
 void test_main_tools(void) {
     RUN_TEST(test_ro_version_and_help);
+    RUN_TEST(test_ro_refused_list_is_the_tables);
+    RUN_TEST(test_ro_refuses_send_and_the_other_writers);
+    RUN_TEST(test_ro_help_page_is_the_shared_one);
     RUN_TEST(test_ro_accounts);
     RUN_TEST(test_ro_list_options);
     RUN_TEST(test_ro_read_commands);

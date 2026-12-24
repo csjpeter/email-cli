@@ -224,18 +224,13 @@ int local_hdr_update_flags(const char *folder, const char *uid, int new_flags) {
     char *hdr = local_hdr_load(folder, uid);
     if (!hdr) return -1;
 
-    /* Find the last tab → flags field starts after it */
-    char *last_tab = strrchr(hdr, '\t');
-    if (!last_tab) { free(hdr); return -1; }
-
-    /* Rebuild: keep everything up to and including last tab, replace flags */
-    *last_tab = '\0';
-    char *updated = NULL;
-    if (asprintf(&updated, "%s\t%d", hdr, new_flags) == -1) {
-        free(hdr);
-        return -1;
-    }
+    HdrRecord r;
+    hdr_record_parse(hdr, &r);
+    if (r.fields < 2) { free(hdr); return -1; }   /* not a record */
+    r.flags = new_flags;
+    char *updated = hdr_record_format(&r);
     free(hdr);
+    if (!updated) return -1;
 
     int rc = local_hdr_save(folder, uid, updated, strlen(updated));
     free(updated);
@@ -248,22 +243,10 @@ int local_hdr_update_labels(const char *folder, const char *uid,
     char *hdr = local_hdr_load(folder, uid);
     if (!hdr) return -1;
 
-    /* .hdr format: from\tsubject\tdate\tlabels\tflags
-     * Locate the labels field (4th tab-separated token). */
-    char *t1 = strchr(hdr, '\t');
-    if (!t1) { free(hdr); return -1; }
-    char *t2 = strchr(t1 + 1, '\t');
-    if (!t2) { free(hdr); return -1; }
-    char *t3 = strchr(t2 + 1, '\t');
-    if (!t3) { free(hdr); return -1; }
-    char *t4 = strchr(t3 + 1, '\t');   /* may be NULL if flags field absent */
-
-    /* labels field: [t3+1 .. t4)  (or end of string if no t4) */
-    *t3 = '\0';                /* NUL-terminate prefix (from\tsubject\tdate) */
-    const char *prefix  = hdr;
-    const char *lbl_str = t3 + 1;
-    const char *suffix  = t4 ? t4 + 1 : "";  /* flags value */
-    if (t4) *t4 = '\0';
+    HdrRecord rec;
+    hdr_record_parse(hdr, &rec);
+    if (rec.fields < 4) { free(hdr); return -1; }   /* no labels field */
+    const char *lbl_str = rec.labels;
 
     /* Build new label set: start from existing labels */
     int cap = 64, cnt = 0;
@@ -321,25 +304,22 @@ int local_hdr_update_labels(const char *folder, const char *uid,
     /* Recompute flags integer from the updated label set.
      * Label-derived bits: UNREAD→MSG_FLAG_UNSEEN(1), STARRED→MSG_FLAG_FLAGGED(2).
      * Non-label bits (MSG_FLAG_DONE=4, MSG_FLAG_ATTACH=8) are preserved. */
-    int old_flags = (suffix && suffix[0]) ? atoi(suffix) : 0;
+    int old_flags = rec.flags;
     int new_flags = old_flags & ~(MSG_FLAG_UNSEEN | MSG_FLAG_FLAGGED);
     for (int i = 0; i < cnt; i++) {
         if (strcmp(labels[i], "UNREAD")  == 0) new_flags |= MSG_FLAG_UNSEEN;
         if (strcmp(labels[i], "STARRED") == 0) new_flags |= MSG_FLAG_FLAGGED;
     }
-    char flags_str[16];
-    snprintf(flags_str, sizeof(flags_str), "%d", new_flags);
-
+    rec.labels = new_lbl;
+    rec.flags  = new_flags;
+    char *updated = hdr_record_format(&rec);
     free(lbl_copy);
     free(labels);
-
-    /* Reassemble: prefix already NUL-terminated at t3 */
-    char *updated = NULL;
-    int rc = asprintf(&updated, "%s\t%s\t%s", prefix, new_lbl, flags_str);
     free(new_lbl);
     free(hdr);
-    if (rc == -1) return -1;
+    if (!updated) return -1;
 
+    int rc;
     rc = local_hdr_save(folder, uid, updated, strlen(updated));
     free(updated);
     return rc;
@@ -966,36 +946,57 @@ void manifest_count_folder(const char *folder, int *total_out,
     manifest_free(m);
 }
 
-Manifest *manifest_load_all_with_flag(int flag_mask) {
-    Manifest *result = calloc(1, sizeof(Manifest));
-    if (!result) return NULL;
-    if (!g_account_base[0]) return result;
+/* The one walk over the folder manifests (EMAIL-380): calls cb(folder, ctx) for each
+ * `manifests/<folder>.tsv` of the account, skipping the legacy virtual manifests
+ * (__unread__ ...), whose entries are copies.  A non-zero return of cb stops the walk
+ * and is returned.  *opened is 0 when there is no manifests directory. */
+typedef int (*ManifestFolderFn)(const char *folder, void *ctx);
+
+static int manifest_each_folder(ManifestFolderFn cb, void *ctx, int *opened) {
+    if (opened) *opened = 0;
+    if (!g_account_base[0]) return 0;
     char dir_path[8300];
     snprintf(dir_path, sizeof(dir_path), "%s/manifests", g_account_base);
     RAII_DIR DIR *dp = opendir(dir_path);
-    if (!dp) return result;
+    if (!dp) return 0;
+    if (opened) *opened = 1;
     struct dirent *ent;
     while ((ent = readdir(dp)) != NULL) {
         const char *name = ent->d_name;
         size_t nlen = strlen(name);
         if (nlen <= 4 || strcmp(name + nlen - 4, ".tsv") != 0) continue;
-        /* Skip virtual flag manifests (__unread__, __flagged__, etc.) —
-         * they are legacy artifacts; real data lives in per-folder manifests. */
         if (name[0] == '_' && name[1] == '_') continue;
         RAII_STRING char *folder = strndup(name, nlen - 4);
         if (!folder) continue;
-        Manifest *m = manifest_load(folder);
-        if (!m) continue;
-        for (int i = 0; i < m->count; i++) {
-            if (flag_mask == 0 || (m->entries[i].flags & flag_mask))
-                manifest_upsert(result, m->entries[i].uid,
-                                strdup(m->entries[i].from    ? m->entries[i].from    : ""),
-                                strdup(m->entries[i].subject ? m->entries[i].subject : ""),
-                                strdup(m->entries[i].date    ? m->entries[i].date    : ""),
-                                m->entries[i].flags);
-        }
-        manifest_free(m);
+        int rc = cb(folder, ctx);
+        if (rc) return rc;
     }
+    return 0;
+}
+
+typedef struct { Manifest *result; int flag_mask; } AllFlagWalk;
+
+static int all_flag_folder(const char *folder, void *ctx) {
+    AllFlagWalk *w = ctx;
+    Manifest *m = manifest_load(folder);
+    if (!m) return 0;
+    for (int i = 0; i < m->count; i++) {
+        if (w->flag_mask == 0 || (m->entries[i].flags & w->flag_mask))
+            manifest_upsert(w->result, m->entries[i].uid,
+                            strdup(m->entries[i].from    ? m->entries[i].from    : ""),
+                            strdup(m->entries[i].subject ? m->entries[i].subject : ""),
+                            strdup(m->entries[i].date    ? m->entries[i].date    : ""),
+                            m->entries[i].flags);
+    }
+    manifest_free(m);
+    return 0;
+}
+
+Manifest *manifest_load_all_with_flag(int flag_mask) {
+    Manifest *result = calloc(1, sizeof(Manifest));
+    if (!result) return NULL;
+    AllFlagWalk w = { result, flag_mask };
+    manifest_each_folder(all_flag_folder, &w, NULL);
     return result;
 }
 
@@ -1029,6 +1030,50 @@ void manifest_count_all_flags(int *unread_out, int *flagged_out,
 
 /* ── Cross-folder flag search ────────────────────────────────────────── */
 
+typedef struct { SearchResult *res; int cnt; int cap; int flag_mask; } FlagWalk;
+
+static int flag_search_folder(const char *folder, void *ctx) {
+    FlagWalk *w = ctx;
+    Manifest *m = manifest_load(folder);
+    if (!m) return 0;
+    for (int i = 0; i < m->count; i++) {
+        if (w->flag_mask != 0 && !(m->entries[i].flags & w->flag_mask)) continue;
+        /* Deduplicate by UID.  For Gmail a message appears in multiple label
+         * manifests; prefer the empty-folder entry (where .eml is stored).
+         * If the UID is already present with a non-empty folder, replace it
+         * with the current empty-folder entry.  Otherwise skip duplicates. */
+        int dup_idx = -1;
+        for (int j = 0; j < w->cnt; j++) {
+            if (strcmp(w->res[j].uid, m->entries[i].uid) == 0) {
+                dup_idx = j; break;
+            }
+        }
+        if (dup_idx >= 0) {
+            if (folder[0] == '\0' && w->res[dup_idx].folder[0] != '\0') {
+                /* Upgrade to empty-folder entry (better for file operations) */
+                w->res[dup_idx].folder[0] = '\0';
+                w->res[dup_idx].flags = m->entries[i].flags;
+            }
+            continue;   /* skip duplicate regardless */
+        }
+        if (w->cnt == w->cap) {
+            int nc = w->cap * 2;
+            SearchResult *tmp = realloc(w->res, (size_t)nc * sizeof(SearchResult));
+            if (!tmp) { manifest_free(m); return -1; }
+            w->res = tmp; w->cap = nc;
+        }
+        SearchResult *r = &w->res[w->cnt++];
+        snprintf(r->uid,    sizeof(r->uid),    "%s", m->entries[i].uid);
+        snprintf(r->folder, sizeof(r->folder), "%s", folder);
+        r->flags   = m->entries[i].flags;
+        r->from    = strdup(m->entries[i].from    ? m->entries[i].from    : "");
+        r->subject = strdup(m->entries[i].subject ? m->entries[i].subject : "");
+        r->date    = strdup(m->entries[i].date    ? m->entries[i].date    : "");
+    }
+    manifest_free(m);
+    return 0;
+}
+
 int local_flag_search(int flag_mask,
                       SearchResult **results_out, int *count_out)
 {
@@ -1036,65 +1081,16 @@ int local_flag_search(int flag_mask,
     *count_out   = 0;
     if (!g_account_base[0]) return 0;
 
-    int cap = 64, cnt = 0;
-    SearchResult *res = malloc((size_t)cap * sizeof(SearchResult));
-    if (!res) return -1;
-
-    char dir_path[8300];
-    snprintf(dir_path, sizeof(dir_path), "%s/manifests", g_account_base);
-    RAII_DIR DIR *dp = opendir(dir_path);
-    if (!dp) { free(res); return 0; }
-
-    struct dirent *ent;
-    while ((ent = readdir(dp)) != NULL) {
-        const char *name = ent->d_name;
-        size_t nlen = strlen(name);
-        if (nlen <= 4 || strcmp(name + nlen - 4, ".tsv") != 0) continue;
-        /* Skip virtual flag manifests (__unread__, __flagged__, etc.) —
-         * they are legacy artifacts; real data lives in per-folder manifests. */
-        if (name[0] == '_' && name[1] == '_') continue;
-        RAII_STRING char *folder = strndup(name, nlen - 4);
-        if (!folder) continue;
-        Manifest *m = manifest_load(folder);
-        if (!m) continue;
-        for (int i = 0; i < m->count; i++) {
-            if (flag_mask != 0 && !(m->entries[i].flags & flag_mask)) continue;
-            /* Deduplicate by UID.  For Gmail a message appears in multiple label
-             * manifests; prefer the empty-folder entry (where .eml is stored).
-             * If the UID is already present with a non-empty folder, replace it
-             * with the current empty-folder entry.  Otherwise skip duplicates. */
-            int dup_idx = -1;
-            for (int j = 0; j < cnt; j++) {
-                if (strcmp(res[j].uid, m->entries[i].uid) == 0) {
-                    dup_idx = j; break;
-                }
-            }
-            if (dup_idx >= 0) {
-                if (folder[0] == '\0' && res[dup_idx].folder[0] != '\0') {
-                    /* Upgrade to empty-folder entry (better for file operations) */
-                    res[dup_idx].folder[0] = '\0';
-                    res[dup_idx].flags = m->entries[i].flags;
-                }
-                continue;   /* skip duplicate regardless */
-            }
-            if (cnt == cap) {
-                int nc = cap * 2;
-                SearchResult *tmp = realloc(res, (size_t)nc * sizeof(SearchResult));
-                if (!tmp) { manifest_free(m); free(res); return -1; }
-                res = tmp; cap = nc;
-            }
-            SearchResult *r = &res[cnt++];
-            snprintf(r->uid,    sizeof(r->uid),    "%s", m->entries[i].uid);
-            snprintf(r->folder, sizeof(r->folder), "%s", folder);
-            r->flags   = m->entries[i].flags;
-            r->from    = strdup(m->entries[i].from    ? m->entries[i].from    : "");
-            r->subject = strdup(m->entries[i].subject ? m->entries[i].subject : "");
-            r->date    = strdup(m->entries[i].date    ? m->entries[i].date    : "");
-        }
-        manifest_free(m);
+    FlagWalk w = { malloc(64 * sizeof(SearchResult)), 0, 64, flag_mask };
+    if (!w.res) return -1;
+    int opened = 0;
+    int rc = manifest_each_folder(flag_search_folder, &w, &opened);
+    if (rc || !opened) {
+        free(w.res);   /* as before: no manifests is no result, not an error */
+        return rc ? -1 : 0;
     }
-    *results_out = res;
-    *count_out   = cnt;
+    *results_out = w.res;
+    *count_out   = w.cnt;
     return 0;
 }
 
@@ -1179,6 +1175,70 @@ static int local_search_gmail(const char *query, int scope,
     return 0;
 }
 
+typedef struct { const char *query; int scope; SearchResult *results; int count; int cap; } TextWalk;
+
+/* Does the message match the query in the scope: 0 subject, 1 from, 2 To, else the body. */
+static int entry_matches(const char *folder, const ManifestEntry *me,
+                         const char *query, int scope) {
+    if (scope == 0) return strcasestr(me->subject ? me->subject : "", query) != NULL;
+    if (scope == 1) return strcasestr(me->from ? me->from : "", query) != NULL;
+    int match = 0;
+    if (scope == 2) {
+        char *hdr = local_hdr_load(folder, me->uid);
+        char *to_raw = hdr ? mime_get_header(hdr, "To") : NULL;
+        if (to_raw) match = strcasestr(to_raw, query) != NULL;
+        free(to_raw);
+        free(hdr);
+        return match;
+    }
+    /* Body scope: search the *decoded* text, not the stored file.
+     * Matching the raw .eml only ever finds ASCII inside
+     * unencoded parts: a base64 body is opaque, and in a
+     * non-UTF-8 message the accented words are stored in their
+     * original charset, so a UTF-8 query can never match them.
+     * mime_get_text_body() applies transfer-decoding, charset
+     * conversion and HTML rendering — the same text `show`
+     * displays, which is what the user is searching for. */
+    char *raw = local_msg_load(folder, me->uid);
+    if (raw) {
+        char *text = mime_get_text_body(raw);
+        match = strcasestr(text ? text : raw, query) != NULL;
+        free(text);
+        free(raw);
+    }
+    return match;
+}
+
+/* Appends the result of one matching entry; -1 when out of memory. */
+static int text_result_add(TextWalk *w, const char *folder, const ManifestEntry *me) {
+    if (w->count >= w->cap) {
+        int nc = w->cap * 2;
+        SearchResult *tmp = realloc(w->results, (size_t)nc * sizeof(SearchResult));
+        if (!tmp) return -1;
+        w->results = tmp; w->cap = nc;
+    }
+    SearchResult *r = &w->results[w->count++];
+    memcpy(r->uid, me->uid, 17);
+    snprintf(r->folder, sizeof(r->folder), "%s", folder);
+    r->flags   = me->flags;
+    r->from    = me->from    ? strdup(me->from)    : strdup("");
+    r->subject = me->subject ? strdup(me->subject) : strdup("");
+    r->date    = me->date    ? strdup(me->date)    : strdup("");
+    return 0;
+}
+
+static int text_search_folder(const char *folder, void *ctx) {
+    TextWalk *w = ctx;
+    Manifest *m = manifest_load(folder);
+    if (!m) return 0;
+    int rc = 0;
+    for (int i = 0; i < m->count && !rc; i++)
+        if (entry_matches(folder, &m->entries[i], w->query, w->scope))
+            rc = text_result_add(w, folder, &m->entries[i]);
+    manifest_free(m);
+    return rc;
+}
+
 int local_search(const char *query, int scope, int gmail_mode,
                  SearchResult **results_out, int *count_out)
 {
@@ -1189,82 +1249,16 @@ int local_search(const char *query, int scope, int gmail_mode,
     if (gmail_mode)
         return local_search_gmail(query, scope, results_out, count_out);
 
-    char dir_path[8300];
-    snprintf(dir_path, sizeof(dir_path), "%s/manifests", g_account_base);
-    RAII_DIR DIR *dp = opendir(dir_path);
-    if (!dp) return 0;   /* no manifests — not an error */
-
-    int cap = 64;
-    SearchResult *results = malloc((size_t)cap * sizeof(SearchResult));
-    if (!results) return -1;
-    int count = 0;
-
-    struct dirent *ent;
-    while ((ent = readdir(dp)) != NULL) {
-        const char *name = ent->d_name;
-        size_t nlen = strlen(name);
-        if (nlen <= 4 || strcmp(name + nlen - 4, ".tsv") != 0) continue;
-
-        RAII_STRING char *fold = strndup(name, nlen - 4);
-        if (!fold) continue;
-
-        Manifest *m = manifest_load(fold);
-        if (!m) continue;
-
-        for (int i = 0; i < m->count; i++) {
-            ManifestEntry *me = &m->entries[i];
-            int match = 0;
-            if (scope == 0) {
-                const char *s = (me->subject && me->subject[0]) ? me->subject : "";
-                match = strcasestr(s, query) != NULL;
-            } else if (scope == 1) {
-                const char *s = (me->from && me->from[0]) ? me->from : "";
-                match = strcasestr(s, query) != NULL;
-            } else if (scope == 2) {
-                char *hdr = local_hdr_load(fold, me->uid);
-                if (hdr) {
-                    char *to_raw = mime_get_header(hdr, "To");
-                    if (to_raw) { match = strcasestr(to_raw, query) != NULL; free(to_raw); }
-                    free(hdr);
-                }
-            } else {
-                /* Body scope: search the *decoded* text, not the stored file.
-                 * Matching the raw .eml only ever finds ASCII inside
-                 * unencoded parts: a base64 body is opaque, and in a
-                 * non-UTF-8 message the accented words are stored in their
-                 * original charset, so a UTF-8 query can never match them.
-                 * mime_get_text_body() applies transfer-decoding, charset
-                 * conversion and HTML rendering — the same text `show`
-                 * displays, which is what the user is searching for. */
-                char *raw = local_msg_load(fold, me->uid);
-                if (raw) {
-                    char *text = mime_get_text_body(raw);
-                    match = strcasestr(text ? text : raw, query) != NULL;
-                    free(text);
-                    free(raw);
-                }
-            }
-            if (!match) continue;
-
-            if (count >= cap) {
-                cap *= 2;
-                SearchResult *tmp = realloc(results, (size_t)cap * sizeof(SearchResult));
-                if (!tmp) { manifest_free(m); free(results); return -1; }
-                results = tmp;
-            }
-            SearchResult *r = &results[count++];
-            memcpy(r->uid, me->uid, 17);
-            snprintf(r->folder, sizeof(r->folder), "%s", fold);
-            r->flags   = me->flags;
-            r->from    = me->from    ? strdup(me->from)    : strdup("");
-            r->subject = me->subject ? strdup(me->subject) : strdup("");
-            r->date    = me->date    ? strdup(me->date)    : strdup("");
-        }
-        manifest_free(m);
+    TextWalk w = { query, scope, malloc(64 * sizeof(SearchResult)), 0, 64 };
+    if (!w.results) return -1;
+    int opened = 0;
+    int rc = manifest_each_folder(text_search_folder, &w, &opened);
+    if (rc || !opened) {   /* no manifests is no result, not an error */
+        free(w.results);
+        return rc ? -1 : 0;
     }
-
-    *results_out = results;
-    *count_out   = count;
+    *results_out = w.results;
+    *count_out   = w.count;
     return 0;
 }
 
@@ -1435,17 +1429,9 @@ char *local_hdr_get_labels(const char *folder, const char *uid) {
     char *hdr = local_hdr_load(folder, uid);
     if (!hdr) return NULL;
 
-    /* Parse 4th tab-separated field: from\tsubject\tdate\tLABELS\tflags */
-    const char *p = hdr;
-    for (int t = 0; t < 3; t++) {
-        p = strchr(p, '\t');
-        if (!p) { free(hdr); return NULL; }
-        p++;
-    }
-    /* p now points to the start of the labels field */
-    const char *end = strchr(p, '\t');
-    size_t len = end ? (size_t)(end - p) : strlen(p);
-    char *result = strndup(p, len);
+    HdrRecord rec;
+    hdr_record_parse(hdr, &rec);
+    char *result = rec.fields >= 4 ? strdup(rec.labels) : NULL;
     free(hdr);
     return result;
 }
@@ -1754,68 +1740,59 @@ static int cmp_folder_names(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+typedef struct { const char *uid; char **list; int n; int cap; } FindWalk;
+
+/* RFC 3501: INBOX is the one mailbox name that is case-insensitive,
+ * so a store holding both "Inbox" and "INBOX" holds one mailbox, not
+ * two.  Reporting both would make every inbox message look ambiguous.
+ * @return 1 when an INBOX spelling is already listed. */
+static int inbox_listed(FindWalk *w, const char *folder) {
+    if (strcasecmp(folder, "INBOX") != 0) return 0;
+    for (int i = 0; i < w->n; i++) {
+        if (strcasecmp(w->list[i], "INBOX") != 0) continue;
+        /* Keep the spelling closest to the canonical "INBOX" so the
+         * reported name does not depend on readdir order. */
+        char *swap = strcmp(folder, w->list[i]) < 0 ? strdup(folder) : NULL;
+        if (swap) { free(w->list[i]); w->list[i] = swap; }
+        return 1;
+    }
+    return 0;
+}
+
+static int folder_holds(const char *folder, const char *uid) {
+    if (local_msg_exists(folder, uid)) return 1;
+    Manifest *m = manifest_load(folder);
+    int here = m && manifest_find(m, uid) != NULL;
+    manifest_free(m);
+    return here;
+}
+
+static int find_folder(const char *folder, void *ctx) {
+    FindWalk *w = ctx;
+    if (inbox_listed(w, folder) || !folder_holds(folder, w->uid)) return 0;
+
+    if (w->n == w->cap) {
+        char **tmp = realloc(w->list, (size_t)w->cap * 2 * sizeof(char *));
+        if (!tmp) return 1;   /* stop; what was found stays */
+        w->list = tmp;
+        w->cap *= 2;
+    }
+    w->list[w->n] = strdup(folder);
+    if (w->list[w->n]) w->n++;
+    return 0;
+}
+
 int local_msg_find_folders(const char *uid, char ***folders_out, int *count_out) {
     if (folders_out) *folders_out = NULL;
     if (count_out)   *count_out   = 0;
     if (!uid || !uid[0] || !g_account_base[0]) return 0;
 
-    char dir_path[8300];
-    snprintf(dir_path, sizeof(dir_path), "%s/manifests", g_account_base);
-    RAII_DIR DIR *dp = opendir(dir_path);
-    if (!dp) return 0;
-
-    int cap = 8, n = 0;
-    char **list = malloc((size_t)cap * sizeof(char *));
-    if (!list) return -1;
-
-    struct dirent *ent;
-    while ((ent = readdir(dp)) != NULL) {
-        const char *name = ent->d_name;
-        size_t nlen = strlen(name);
-        if (nlen <= 4 || strcmp(name + nlen - 4, ".tsv") != 0) continue;
-        if (name[0] == '_' && name[1] == '_') continue;
-
-        RAII_STRING char *folder = strndup(name, nlen - 4);
-        if (!folder) continue;
-
-        /* RFC 3501: INBOX is the one mailbox name that is case-insensitive,
-         * so a store holding both "Inbox" and "INBOX" holds one mailbox, not
-         * two.  Reporting both would make every inbox message look ambiguous. */
-        if (strcasecmp(folder, "INBOX") == 0) {
-            int dup = 0;
-            for (int i = 0; i < n; i++) {
-                if (strcasecmp(list[i], "INBOX") != 0) continue;
-                /* Keep the spelling closest to the canonical "INBOX" so the
-                 * reported name does not depend on readdir order. */
-                if (strcmp(folder, list[i]) < 0) {
-                    char *swap = strdup(folder);
-                    if (swap) { free(list[i]); list[i] = swap; }
-                }
-                dup = 1;
-                break;
-            }
-            if (dup) continue;
-        }
-
-        int here = local_msg_exists(folder, uid);
-        if (!here) {
-            Manifest *m = manifest_load(folder);
-            if (m) {
-                here = manifest_find(m, uid) != NULL;
-                manifest_free(m);
-            }
-        }
-        if (!here) continue;
-
-        if (n == cap) {
-            cap *= 2;
-            char **tmp = realloc(list, (size_t)cap * sizeof(char *));
-            if (!tmp) break;
-            list = tmp;
-        }
-        list[n] = strdup(folder);
-        if (list[n]) n++;
-    }
+    FindWalk w = { uid, malloc(8 * sizeof(char *)), 0, 8 };
+    if (!w.list) return -1;
+    int opened = 0;
+    manifest_each_folder(find_folder, &w, &opened);
+    int n = w.n;
+    char **list = w.list;
 
     if (n == 0) { free(list); return 0; }
     /* readdir order is filesystem-defined; sort so callers, error messages and

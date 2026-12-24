@@ -10,6 +10,7 @@ set(UNIT_TEST_INCLUDES
     ${CMAKE_SOURCE_DIR}/libemail/src/domain
     ${CMAKE_SOURCE_DIR}/libemail/src/platform
     ${CMAKE_SOURCE_DIR}/libemail-client/src
+    ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/libemail-client/include
     ${CMAKE_SOURCE_DIR}/tests/common
 )
@@ -39,6 +40,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_client.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mime.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_local_store.c
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_local_walks.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_imap_util.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_email_service_commands.c
@@ -104,6 +106,8 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/cli/cli_app.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_opts.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_help_read.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_refused.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_write.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_account.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_history.c
@@ -142,6 +146,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/gmail_login.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/setup_wizard.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store.c
+    ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_hdr_record.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/contacts_line.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_handle.c
     ${CMAKE_SOURCE_DIR}/libemail/src/infrastructure/local_store_io.c

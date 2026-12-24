@@ -26,14 +26,10 @@ int email_tui_main(int argc, char *argv[]);
 
 static char g_out[262144];   /* what the program drew on the terminal */
 
-static void slurp(const char *path, char *buf, size_t size) {
-    buf[0] = '\0';
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    size_t n = fread(buf, 1, size - 1, f);
-    buf[n] = '\0';
-    fclose(f);
-}
+
+static char g_saved_home[4096];
+#define UID42 "0000000000000042"
+#include "main_fixture.h"
 
 /**
  * Waits until everything the program wrote has reached the master side of the terminal: the
@@ -143,7 +139,6 @@ static int run_rules(const char *user, const char *keys) {
 #define TUI0(keys)     run_tui_sized(24, 100, keys, (const char *)NULL)
 #define HAS(buf, s) (strstr(buf, s) != NULL)
 
-static char g_saved_home[4096];
 
 static void home_begin(const char *name) {
     const char *h = getenv("HOME");
@@ -160,47 +155,10 @@ static void home_begin(const char *name) {
     app_settings_reload();
 }
 
-static void home_end(void) {
-    setenv("HOME", g_saved_home, 1);
-    app_settings_reload();
-}
 
 #define ALICE "alice@example.org"
-#define UID42 "0000000000000042"
 
-static void add_imap(const char *user) {
-    char host[64];
-    snprintf(host, sizeof(host), "imaps://127.0.0.1:%d", test_unused_port());
-    Config c = {0};
-    c.host = host;
-    c.user = (char *)user;
-    c.pass = (char *)"secret-pw";
-    c.folder = (char *)"INBOX";
-    c.smtp_host = (char *)"smtps://127.0.0.1";
-    c.smtp_port = test_unused_port();
-    c.sync_interval = 5;
-    RAII_STRING char *why = NULL;
-    if (config_save_account_why(&c, &why) != 0) printf("  cannot save %s: %s\n", user, config_why(why));
-}
 
-static void add_cached_mail(const char *user) {
-    Config *c = config_load_account(user);
-    if (!c) return;
-    local_store_init(c->host, c->user);
-    const char *msg =
-        "From: Dave <dave@example.org>\r\nTo: alice@example.org\r\n"
-        "Subject: Cached greeting\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\n"
-        "Message-ID: <cached-42@example.org>\r\n"
-        "Content-Type: text/plain\r\n\r\nHello from the cache.\r\n";
-    local_msg_save("INBOX", UID42, msg, strlen(msg));
-    local_hdr_save("INBOX", UID42, msg, strlen(msg));
-    Manifest *m = calloc(1, sizeof(*m));
-    manifest_upsert(m, UID42, strdup("Dave <dave@example.org>"), strdup("Cached greeting"),
-                    strdup("2026-12-01 10:00"), MSG_FLAG_UNSEEN);
-    manifest_save("INBOX", m);
-    manifest_free(m);
-    config_free(c);
-}
 
 #include "ptytest.h"
 

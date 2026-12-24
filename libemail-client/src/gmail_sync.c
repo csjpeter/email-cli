@@ -94,10 +94,8 @@ char *gmail_sync_build_hdr(const char *raw_msg, char **labels, int label_count) 
     else if (dmarc_st == -1) flags |= MSG_FLAG_DMARC_FAIL;
     if (dmarc_st != -2) flags |= MSG_FLAG_DMARC_CHECKED;
 
-    char *hdr = NULL;
-    if (asprintf(&hdr, "%s\t%s\t%s\t%s\t%d",
-                 from, subj, date, lbl_str ? lbl_str : "", flags) == -1)
-        hdr = NULL;
+    HdrRecord rec = { from, subj, date, lbl_str, flags, 5 };
+    char *hdr = hdr_record_format(&rec);
     free(lbl_str);
     return hdr;
 }
@@ -230,27 +228,11 @@ static void rebuild_label_indexes(const char (*uids)[17], int uid_count) {
         char *hdr = local_hdr_load("", uids[i]);
         if (!hdr) continue;
 
-        /* Locate labels field (4th tab-separated token).
-         * Track the tab pointer so we can NUL-terminate the prefix later. */
-        char *t3_tab = hdr;
-        for (int f = 0; f < 3; f++) {
-            t3_tab = strchr(t3_tab, '\t');
-            if (!t3_tab) break;
-            if (f < 2) t3_tab++;
-        }
-        if (!t3_tab || t3_tab == hdr) { free(hdr); continue; }
-        char *lbl_start = t3_tab + 1;   /* start of labels CSV field */
-
-        /* Locate optional flags field (5th token) and read old value */
-        char *t4 = strchr(lbl_start, '\t');
-        int old_flags = 0;
-        if (t4) {
-            old_flags = atoi(t4 + 1);
-            *t4 = '\0';   /* NUL-terminate labels field in-place */
-        } else {
-            char *nl = strchr(lbl_start, '\n');
-            if (nl) *nl = '\0';
-        }
+        HdrRecord rec;
+        hdr_record_parse(hdr, &rec);
+        if (rec.fields < 4) { free(hdr); continue; }   /* no labels field */
+        const char *lbl_start = rec.labels;
+        int old_flags = rec.flags;
 
         /* Derive new flags from labels (preserving non-label bits) */
         int new_flags = old_flags & ~(MSG_FLAG_UNSEEN | MSG_FLAG_FLAGGED);
@@ -310,9 +292,9 @@ static void rebuild_label_indexes(const char (*uids)[17], int uid_count) {
          * lbl_start still points into hdr at the labels field.
          * NUL-terminate the prefix at t3_tab then reassemble. */
         if (new_flags != old_flags) {
-            *t3_tab = '\0';
-            char *updated = NULL;
-            if (asprintf(&updated, "%s\t%s\t%d", hdr, lbl_start, new_flags) != -1) {
+            rec.flags = new_flags;
+            char *updated = hdr_record_format(&rec);
+            if (updated) {
                 local_hdr_save("", uids[i], updated, strlen(updated));
                 free(updated);
             }

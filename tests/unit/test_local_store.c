@@ -974,6 +974,9 @@ void test_local_contacts_update(void) {
 
 /* ── local_search (text/subject/from search) ──────────────────────────── */
 
+void test_hdr_record_parse_and_format(void);        /* test_local_walks.c */
+void test_manifest_walks_skip_virtual_manifests(void);
+
 void test_local_search(void) {
     char *old_home = getenv("HOME");
     setup_test_env(TP("email-cli-search-test"));
@@ -1030,6 +1033,8 @@ void test_local_search(void) {
 
     if (old_home) setenv("HOME", old_home, 1);
     else unsetenv("HOME");
+    test_hdr_record_parse_and_format();                  /* EMAIL-380 */
+    test_manifest_walks_skip_virtual_manifests();
 }
 
 /* ── local_contacts_rebuild ───────────────────────────────────────────── */

@@ -46,6 +46,12 @@ typedef struct {
     void      (*show)(void);
 } CliHelpTopic;
 
+/** A help page both programs show: it is given the program's name (EMAIL-380). */
+typedef struct {
+    const char *name;
+    void      (*show)(const char *prog);
+} CliSharedTopic;
+
 /** What differs between the two programs. */
 typedef struct {
     const char            *name;         /**< "email-cli" or "email-cli-ro" */

@@ -351,8 +351,7 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
         if (code / 100 != 2) { smtp_why(&l, "EHLO", code, text, why, why_len); goto out; }
     }
 
-    SmtpAuth au = { text, user, pass, why, why_len };
-    if (smtp_auth(&l, &au) != 0) goto out;
+    if (smtp_auth(&l, &(SmtpAuth){ text, user, pass, why, why_len }) != 0) goto out;
     if (!from_env) {                 /* sign-in check only (smtp_check): no message */
         link_send(&l, "QUIT");
         rc = 0;

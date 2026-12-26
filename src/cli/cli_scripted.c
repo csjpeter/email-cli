@@ -245,6 +245,12 @@ int cli_add_account_scripted(CliContext *c) {
     return rc;
 }
 
+/* Overwrite and free a password. */
+static void wipe(char *pw) {
+    for (volatile char *p = pw; p && *p; p++) *p = '\0';
+    free(pw);
+}
+
 static int change_password(Config *cfg, Scripted *s) {
     if (cfg->gmail_mode)
         return refuse(s, "options", cfg->user, "this is a Gmail account: it has no password; "
@@ -255,13 +261,12 @@ static int change_password(Config *cfg, Scripted *s) {
     cfg->pass = fresh;
     if (sign_in(cfg, s->why, WHY_SIZE) != 0) {
         cfg->pass = old;
-        explicit_bzero(fresh, strlen(fresh));
-        free(fresh);
+        wipe(fresh);
         return refuse(s, "sign-in", cfg->user, s->why);
     }
     RAII_STRING char *save_why = NULL;
     int saved = config_save_account_why(cfg, &save_why);
-    if (old) { explicit_bzero(old, strlen(old)); free(old); }
+    wipe(old);
     if (saved != 0) {
         snprintf(s->why, WHY_SIZE, "the password works but could not be saved: %.500s", config_why(save_why));
         return refuse(s, "save", cfg->user, s->why);

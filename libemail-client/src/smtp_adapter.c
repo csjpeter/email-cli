@@ -247,6 +247,47 @@ static void envelope_list(const char *list, char *out, size_t cap)
     }
 }
 
+/** Sign in after EHLO (@p text is its reply); a server that offers no AUTH is not signed in to. */
+typedef struct {
+    const char *text, *user, *pass;   /**< the EHLO reply; the credentials */
+    char       *why;
+    size_t      why_len;
+} SmtpAuth;
+
+static int smtp_auth(SmtpLink *l, const SmtpAuth *a)
+{
+    const char *text = a->text, *user = a->user, *pass = a->pass;
+    char *why = a->why;
+    size_t why_len = a->why_len;
+    if (!user || !user[0]) return 0;
+    const char *auth = strcasestr(text, "AUTH");
+    if (!auth) return 0;
+    size_t ul = strlen(user), pl = pass ? strlen(pass) : 0;
+    if (strcasestr(auth, "PLAIN")) {
+        unsigned char *raw = malloc(ul + pl + 3);
+        if (!raw) return -1;
+        raw[0] = 0;
+        memcpy(raw + 1, user, ul);
+        raw[ul + 1] = 0;
+        if (pl) memcpy(raw + ul + 2, pass, pl);
+        char *enc = b64(raw, ul + pl + 2);
+        free(raw);
+        if (!enc) return -1;
+        int ar = link_cmd(l, "AUTH", 235, why, why_len, "AUTH PLAIN %s", enc);
+        free(enc);
+        return ar;
+    }
+    char *eu = b64((const unsigned char *)user, ul);
+    char *ep = b64((const unsigned char *)(pass ? pass : ""), pl);
+    int ar = -1;
+    if (eu && ep && link_cmd(l, "AUTH", 334, why, why_len, "%s", "AUTH LOGIN") == 0 &&
+        link_cmd(l, "AUTH", 334, why, why_len, "%s", eu) == 0 &&
+        link_cmd(l, "AUTH", 235, why, why_len, "%s", ep) == 0) ar = 0;
+    free(eu);
+    free(ep);
+    return ar;
+}
+
 /**
  * Deliver one message.  @p url is smtps://host[:port] (implicit TLS) or
  * smtp://host[:port] (STARTTLS is required, a plain session is never used).
@@ -310,35 +351,11 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
         if (code / 100 != 2) { smtp_why(&l, "EHLO", code, text, why, why_len); goto out; }
     }
 
-    if (user && user[0]) {
-        const char *auth = strcasestr(text, "AUTH");
-        if (auth) {
-            size_t ul = strlen(user), pl = pass ? strlen(pass) : 0;
-            if (strcasestr(auth, "PLAIN")) {
-                unsigned char *raw = malloc(ul + pl + 3);
-                if (!raw) goto out;
-                raw[0] = 0;
-                memcpy(raw + 1, user, ul);
-                raw[ul + 1] = 0;
-                if (pl) memcpy(raw + ul + 2, pass, pl);
-                char *enc = b64(raw, ul + pl + 2);
-                free(raw);
-                if (!enc) goto out;
-                int ar = link_cmd(&l, "AUTH", 235, why, why_len, "AUTH PLAIN %s", enc);
-                free(enc);
-                if (ar != 0) goto out;
-            } else {
-                char *eu = b64((const unsigned char *)user, ul);
-                char *ep = b64((const unsigned char *)(pass ? pass : ""), pl);
-                int ar = -1;
-                if (eu && ep && link_cmd(&l, "AUTH", 334, why, why_len, "%s", "AUTH LOGIN") == 0 &&
-                    link_cmd(&l, "AUTH", 334, why, why_len, "%s", eu) == 0 &&
-                    link_cmd(&l, "AUTH", 235, why, why_len, "%s", ep) == 0) ar = 0;
-                free(eu);
-                free(ep);
-                if (ar != 0) goto out;
-            }
-        }
+    if (smtp_auth(&l, &(SmtpAuth){ text, user, pass, why, why_len }) != 0) goto out;
+    if (!from_env) {                 /* sign-in check only (smtp_check): no message */
+        link_send(&l, "QUIT");
+        rc = 0;
+        goto out;
     }
     if (link_cmd(&l, "MAIL FROM", 2, why, why_len, "MAIL FROM:%s", from_env) != 0) goto out;
     /* to_env is a newline-separated list of "<addr>" (envelope_list) */
@@ -449,6 +466,27 @@ int smtp_send(const Config *cfg,
         logger_error("smtp_send failed: %s", why);
     } else {
     }
+    free(url);
+    return rc;
+}
+
+int smtp_check(const Config *cfg, char *err, size_t err_len) {
+    if (err && err_len) err[0] = '\0';
+    if (!cfg || !err || !err_len) return -1;
+    const char *smtp_user = cfg->smtp_user ? cfg->smtp_user : cfg->user;
+    const char *smtp_pass = cfg->smtp_pass ? cfg->smtp_pass : cfg->pass;
+    char *url = build_smtp_url(cfg);
+    if (!url) {
+        snprintf(err, err_len, "failed to build the SMTP URL");
+        return -1;
+    }
+    if (strncmp(url, "smtps://", 8) != 0 && !cfg->ssl_no_verify) {
+        snprintf(err, err_len, "SMTP at %.200s refused: only smtps:// is allowed (TLS required)", url);
+        free(url);
+        return -1;
+    }
+    int rc = smtp_deliver(url, smtp_user, smtp_pass, cfg->ssl_no_verify,
+                          NULL, NULL, NULL, 0, err, err_len);
     free(url);
     return rc;
 }

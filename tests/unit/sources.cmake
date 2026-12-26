@@ -110,6 +110,7 @@ set(UNIT_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/cli/cli_refused.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_write.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_account.c
+    ${CMAKE_SOURCE_DIR}/src/cli/cli_scripted.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_history.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_rules.c
     ${CMAKE_SOURCE_DIR}/src/cli/cli_rules_edit.c

@@ -111,6 +111,11 @@ the message already names the command (`email-cli config password` for IMAP,
 `--import-token` (read a refresh token from stdin). `config show` is safe:
 passwords are masked.
 
+A program that holds the password itself may use the forms with no prompt (the password on standard input, first
+line, never an argument): `add-account --type imap --email ADDR --imap-host HOST[:PORT] --smtp-host HOST[:PORT]
+[--user NAME] --password-stdin [--json]` and `ADDR config password --password-stdin [--json]`. Both sign in to IMAP
+and SMTP before saving. An agent never types a password of the user's into them.
+
 ## Traps
 
 - A UID is per folder; pass `--folder` when `show` reports several candidates.

@@ -470,6 +470,42 @@ static void test_ec_send_smtp_unreachable(void)
     emc_close(c);
 }
 
+/* EMAIL-382: emc_check_smtp() signs in and sends nothing. */
+static void test_ec_check_smtp(void)
+{
+    int port = 0, rd = -1;
+    pid_t pid = ec_start(SRV_SMTP, &port, &rd);
+    ASSERT(pid > 0, "check smtp: start server");
+    emc_account a;
+    ec_account(&a, 1, port);
+    emc_client *c = NULL;
+    ASSERT(emc_open(&c, &a) == EMC_OK, "check smtp: open");
+    ASSERT(emc_check_smtp(c) == EMC_OK, "check smtp: the sign-in is accepted");
+    emc_close(c);
+    char got[4096];
+    ec_collect(pid, rd, got, sizeof(got));
+    ASSERT(got[0] == '\0', "check smtp: no message and no recipient reached the server");
+
+    pid = ec_start(SRV_SMTP, &port, &rd);   /* take a port, then free it */
+    kill(pid, SIGKILL);
+    ec_collect(pid, rd, got, sizeof(got));
+    ec_account(&a, 1, port);
+    ASSERT(emc_open(&c, &a) == EMC_OK, "check smtp down: open");
+    ASSERT(emc_check_smtp(c) == EMC_ERR_SEND, "check smtp down: EMC_ERR_SEND");
+    ASSERT(strstr(emc_last_error(c), "SMTP") != NULL && strstr(emc_last_error(c), "127.0.0.1") != NULL,
+           "check smtp down: the error names the step and the host");
+    emc_close(c);
+
+    ASSERT(emc_check_smtp(NULL) == EMC_ERR_ARGUMENT, "check smtp: no client");
+    memset(&a, 0, sizeof(a));
+    a.user = "g@example.org";
+    a.gmail = 1;
+    a.gmail_refresh_token = "t";
+    ASSERT(emc_open(&c, &a) == EMC_OK, "check smtp gmail: open");
+    ASSERT(emc_check_smtp(c) == EMC_ERR_ARGUMENT, "check smtp gmail: refused, Gmail has no SMTP");
+    emc_close(c);
+}
+
 static void test_ec_imap_read(void)
 {
     int port = 0, rd = -1;
@@ -1348,6 +1384,7 @@ void test_email_client(void)
     RUN_TEST(test_ec_send_validation);
     RUN_TEST(test_ec_send_smtp);
     RUN_TEST(test_ec_send_smtp_unreachable);
+    RUN_TEST(test_ec_check_smtp);
     RUN_TEST(test_ec_imap_read);
     RUN_TEST(test_ec_imap_survives_signals);
     RUN_TEST(test_ec_imap_unreachable);

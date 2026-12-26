@@ -107,6 +107,7 @@ project_test(functional run_skill_sync SCRIPT functional/run_skill_sync.sh)
 project_test(functional run_sanitize SCRIPT functional/run_sanitize.sh)
 project_test(functional run_result SCRIPT functional/run_result.sh)
 project_test(functional run_sigterm SCRIPT functional/run_sigterm.sh)
+project_test(functional run_scripted_account SCRIPT functional/run_scripted_account.sh)
 project_test(functional run_coverage SCRIPT functional/run_coverage.sh)
 project_test(functional run_code_quality SCRIPT functional/run_code_quality.sh)
 

@@ -4,7 +4,7 @@
 # Top-level CMake build: options, shared flags and the sub-projects of email-cli.
 
 cmake_minimum_required(VERSION 3.20)
-project(email-cli VERSION 0.8.15 LANGUAGES C)
+project(email-cli VERSION 0.8.16 LANGUAGES C)
 
 # Version: project() version plus the total commit count (EMAIL-229).  Tags take
 # no part in it; manage.sh package tags the built commit with this version.
@@ -108,7 +108,7 @@ endfunction()
 # program links only the commands that read.
 set(CLI_READ_SOURCES src/cli/cli_app.c src/cli/cli_opts.c src/cli/cli_read.c
     src/cli/cli_help_read.c src/cli/cli_refused.c)
-set(CLI_WRITE_SOURCES src/cli/cli_write.c src/cli/cli_account.c src/cli/cli_history.c
+set(CLI_WRITE_SOURCES src/cli/cli_write.c src/cli/cli_account.c src/cli/cli_scripted.c src/cli/cli_history.c
     src/cli/cli_rules.c src/cli/cli_rules_edit.c)
 email_static_program(email-cli src/main.c ${CLI_READ_SOURCES} ${CLI_WRITE_SOURCES})
 email_static_program(email-cli-ro src/main_ro.c ${CLI_READ_SOURCES})

@@ -1018,6 +1018,17 @@ email-cli configuration (user@gmail.com):
 token is stored.  `OAuth2 client` says whether the client_id comes from this
 account's config or from the build.
 
+#### `add-account` for a program
+
+`email-cli add-account --type imap --email ADDR --imap-host HOST[:PORT]
+--smtp-host HOST[:PORT] [--user NAME] --password-stdin [--json]` adds an IMAP
+account with no wizard and no prompt.  The login is `--user`, else the address;
+the account is stored under the login name.  The password is read as for
+`config password --password-stdin`; IMAP and SMTP are signed in to before the
+account is saved, and a failure saves nothing.  An existing account, a missing
+or unknown option, `--type gmail`, a Gmail host and a missing password are
+refused with a message.  Without options `add-account` is the wizard.
+
 #### `config password`
 
 Changes nothing but the account's password, then tests it.
@@ -1039,6 +1050,15 @@ Connected: user@example.com accepted by imaps://imap.example.com.
 
 An empty field keeps the stored password and still runs the check, since
 "does the one I have still work?" is the other half of the same question.
+
+**For a program (EMAIL-382):** `email-cli ADDR config password --password-stdin
+[--json]` asks nothing: the new password is the first line of standard input (never
+an argument or the environment; never printed, logged or in the `--debug` trace).
+IMAP and SMTP are both signed in to with it before anything is saved; on a refusal
+the stored password is kept, the exit status is 1 and the message names the step,
+host, port and the server's words.  A missing or empty password is refused.  A
+Gmail account is refused.  `--json` prints `{"status":"ok","account":...}` or
+`{"status":"error","step":...,"error":...}` on standard output.
 
 On a **Gmail account** there is no password to change: access is granted by an
 OAuth2 authorization, and changing the Google account password revokes it.

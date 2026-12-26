@@ -844,6 +844,15 @@ EMC_API emc_status emc_send_wire(emc_client *c, const char *from, const char *to
     return EMC_OK;
 }
 
+EMC_API emc_status emc_check_smtp(emc_client *c)
+{
+    if (!c) return EMC_ERR_ARGUMENT;
+    c->err[0] = '\0';
+    if (c->cfg->gmail_mode) return fail_why(c, EMC_ERR_ARGUMENT, "SMTP check", "a Gmail account has no SMTP");
+    if (smtp_check(c->cfg, c->err, sizeof(c->err)) != 0) return EMC_ERR_SEND;
+    return EMC_OK;
+}
+
 EMC_API emc_status emc_reply_meta(const char *raw, char **reply_to, char **subject,
                                   char **message_id)
 {

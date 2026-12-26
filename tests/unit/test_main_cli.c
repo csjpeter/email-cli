@@ -731,6 +731,8 @@ static void test_main_history_and_revert(void) {
     home_end();
 }
 
+#include "main_scripted.h"
+
 void test_main_cli(void) {
     RUN_TEST(test_main_version_and_general_help);
     RUN_TEST(test_main_help_pages);
@@ -751,4 +753,13 @@ void test_main_cli(void) {
     RUN_TEST(test_main_rules_refusals);
     RUN_TEST(test_main_rules_check_reports);
     RUN_TEST(test_main_history_and_revert);
+    RUN_TEST(test_main_scripted_add_ok);
+    RUN_TEST(test_main_scripted_add_json);
+    RUN_TEST(test_main_scripted_add_refused_sign_in);
+    RUN_TEST(test_main_scripted_add_refused_smtp);
+    RUN_TEST(test_main_scripted_add_unreachable);
+    RUN_TEST(test_main_scripted_no_password);
+    RUN_TEST(test_main_scripted_add_options);
+    RUN_TEST(test_main_scripted_config_password);
+    RUN_TEST(test_main_scripted_help);
 }

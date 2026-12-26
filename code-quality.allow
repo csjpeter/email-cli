@@ -37,7 +37,7 @@ branches	libemail-client/src/json_util.c	json_get_string_array	22	past the check
 branches	libemail-client/src/json_util.c	skip_value	36	past the check when the list was made
 branches	libemail-client/src/net_tls.c	net_conn_read	19	past the check when the list was made
 branches	libemail-client/src/net_tls.c	tcp_connect	18	past the check when the list was made
-branches	libemail-client/src/smtp_adapter.c	smtp_deliver	63	past the check when the list was made
+branches	libemail-client/src/smtp_adapter.c	smtp_deliver	49	past the check when the list was made
 branches	libemail-client/src/smtp_adapter.c	smtp_send	25	past the check when the list was made
 branches	libemail-client/src/tls_revocation.c	crl_check	26	past the check when the list was made
 branches	libemail-client/src/tls_revocation.c	ocsp_check	26	past the check when the list was made
@@ -622,7 +622,7 @@ lines	libemail-client/src/gmail_auth.c	gmail_auth_authorize	157	past the check w
 lines	libemail-client/src/gmail_sync.c	rebuild_label_indexes	129	past the check when the list was made
 lines	libemail-client/src/http_client.c	http_request	128	past the check when the list was made
 lines	libemail-client/src/imap_client.c	imap_connect	235	past the check when the list was made
-lines	libemail-client/src/smtp_adapter.c	smtp_deliver	134	past the check when the list was made
+lines	libemail-client/src/smtp_adapter.c	smtp_deliver	110	past the check when the list was made
 lines	libemail-client/src/tls_revocation.c	ocsp_check	81	past the check when the list was made
 lines	libemail/src/core/html_parser.c	html_parse	201	past the check when the list was made
 lines	libemail/src/core/html_render.c	tag_open	91	past the check when the list was made

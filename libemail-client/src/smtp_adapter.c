@@ -248,10 +248,17 @@ static void envelope_list(const char *list, char *out, size_t cap)
 }
 
 /** Sign in after EHLO (@p text is its reply); a server that offers no AUTH is not signed in to. */
-static int smtp_auth(SmtpLink *lp, const char *text, const char *user, const char *pass,
-                     char *why, size_t why_len)
+typedef struct {
+    const char *text, *user, *pass;   /**< the EHLO reply; the credentials */
+    char       *why;
+    size_t      why_len;
+} SmtpAuth;
+
+static int smtp_auth(SmtpLink *l, const SmtpAuth *a)
 {
-    SmtpLink *l = lp;
+    const char *text = a->text, *user = a->user, *pass = a->pass;
+    char *why = a->why;
+    size_t why_len = a->why_len;
     if (!user || !user[0]) return 0;
     const char *auth = strcasestr(text, "AUTH");
     if (!auth) return 0;
@@ -344,7 +351,8 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
         if (code / 100 != 2) { smtp_why(&l, "EHLO", code, text, why, why_len); goto out; }
     }
 
-    if (smtp_auth(&l, text, user, pass, why, why_len) != 0) goto out;
+    SmtpAuth au = { text, user, pass, why, why_len };
+    if (smtp_auth(&l, &au) != 0) goto out;
     if (!from_env) {                 /* sign-in check only (smtp_check): no message */
         link_send(&l, "QUIT");
         rc = 0;

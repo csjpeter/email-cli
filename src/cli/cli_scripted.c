@@ -11,15 +11,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void config_free_ptr(Config **c) { config_free(*c); }
-#define RAII_CONFIG __attribute__((cleanup(config_free_ptr)))
-
 /* What a scripted command was given. */
 typedef struct {
     const char *type, *email, *imap_host, *smtp_host, *user;
     int         password_stdin;
     int         json;
+    char       *why;            /**< WHY_SIZE bytes: the words of a failure */
+    int         from;           /**< argv index of the first word to parse */
+    const char *command;        /**< named in "Unknown option" */
+    int         with_account;   /**< the account of `config password` precedes */
 } Scripted;
+
+#define WHY_SIZE 900
 
 /* A JSON string, escaped. */
 static void json_text(const char *s) {
@@ -49,26 +52,23 @@ static int refuse(const Scripted *s, const char *step, const char *account, cons
 
 /* The first line of standard input, never an argument or the environment. */
 static int read_password(char **out, char *why, size_t why_len) {
-    char buf[1024];
+    char *line = NULL;
+    size_t cap = 0;
     *out = NULL;
-    if (!fgets(buf, sizeof(buf), stdin)) {
+    ssize_t got = getline(&line, &cap, stdin);
+    if (got < 0) {
         snprintf(why, why_len, "no password on standard input (--password-stdin reads one line)");
+        free(line);
         return -1;
     }
-    size_t len = strcspn(buf, "\r\n");
-    if (buf[len] == '\0' && len == sizeof(buf) - 1) {
-        snprintf(why, why_len, "the password on standard input is longer than %zu bytes", len);
-        explicit_bzero(buf, sizeof(buf));
-        return -1;
-    }
-    if (len == 0) {
-        snprintf(why, why_len, "the first line of standard input is empty: no password");
-        return -1;
-    }
-    *out = strndup(buf, len);
-    explicit_bzero(buf, sizeof(buf));
-    if (!*out) { snprintf(why, why_len, "out of memory"); return -1; }
-    return 0;
+    size_t len = strcspn(line, "\r\n");
+    if (len == 0) snprintf(why, why_len, "the first line of standard input is empty: no password");
+    else if (len > 1000) snprintf(why, why_len, "the password on standard input is longer than 1000 bytes");
+    else *out = strndup(line, len);
+    explicit_bzero(line, cap);
+    free(line);
+    if (!*out && len > 0 && len <= 1000) snprintf(why, why_len, "out of memory");
+    return *out ? 0 : -1;
 }
 
 /* Sign in to IMAP, then to SMTP; the first refusal is the reason. */
@@ -101,19 +101,19 @@ static int is_gmail_host(const char *s) {
  * scheme is another one.  Heap string. */
 static char *with_scheme(const char *in, const char *scheme) {
     char *out = NULL;
-    size_t sl = strlen(scheme);
     if (strstr(in, "://") == NULL) {
         if (asprintf(&out, "%s%s", scheme, in) < 0) out = NULL;
         return out;
     }
-    return strncmp(in, scheme, sl) == 0 ? strdup(in) : NULL;
+    return strncmp(in, scheme, 8) == 0 ? strdup(in) : NULL;   /* both schemes are 8 characters */
 }
 
 /* Take the port out of an smtps URL into @p port: "smtps://h:465" -> "smtps://h". */
 static void split_port(char *url, int *port) {
-    char *colon = strchr(url + strlen("smtps://"), ':');
+    char *colon = strchr(url + 8, ':');
     if (!colon) return;
-    *port = atoi(colon + 1);
+    long v = strtol(colon + 1, NULL, 10);
+    *port = v > 0 && v < 65536 ? (int)v : 0;
     *colon = '\0';
 }
 
@@ -129,8 +129,8 @@ static int password_argument(const CliContext *c, int from) {
 }
 
 /* The options of add-account and of config password. */
-static int parse(CliContext *c, int from, const char *command, int with_account, Scripted *s) {
-    if (password_argument(c, from) != 0) return -1;
+static int parse(CliContext *c, Scripted *s) {
+    if (password_argument(c, s->from) != 0) return -1;
     const CliOpt opts[] = {
         { "--type",           NULL, 0, &s->type,      "imap or gmail", NULL, NULL },
         { "--email",          NULL, 0, &s->email,     "an address", NULL, NULL },
@@ -141,9 +141,9 @@ static int parse(CliContext *c, int from, const char *command, int with_account,
         { "--json",           &s->json, 0, NULL, NULL, NULL, NULL },
         { NULL, NULL, 0, NULL, NULL, NULL, NULL }
     };
-    const CliArgs args = { command, with_account ? opts + 5 : opts, NULL, 0,
-                           CLI_ARGS_NO_DASH | (with_account ? CLI_ARGS_ACCOUNT : 0u) };
-    return cli_args_parse(c, &args, from);
+    const CliArgs args = { s->command, s->with_account ? opts + 5 : opts, NULL, 0,
+                           CLI_ARGS_NO_DASH | (s->with_account ? CLI_ARGS_ACCOUNT : 0u) };
+    return cli_args_parse(c, &args, s->from);
 }
 
 int cli_add_account_scripted_wanted(const CliContext *c) {
@@ -159,13 +159,12 @@ int cli_config_password_scripted_wanted(const CliContext *c) {
 }
 
 static int missing(const Scripted *s, const char *what) {
-    char why[200];
-    snprintf(why, sizeof(why), "'add-account' needs %s (see 'email-cli help add-account')", what);
-    return refuse(s, "options", s->email, why);
+    snprintf(s->why, WHY_SIZE, "'add-account' needs %s (see 'email-cli help add-account')", what);
+    return refuse(s, "options", s->email, s->why);
 }
 
-/* The settings of the options into @p cfg; CLI_REPORTED when one is wrong. */
-static int fill(const Scripted *s, Config *cfg) {
+/* Are the options complete and of the kind this form can set up? */
+static int check_options(const Scripted *s) {
     if (!s->type) return missing(s, "--type imap");
     if (strcmp(s->type, "gmail") == 0)
         return refuse(s, "options", s->email, "--type gmail is not available with --password-stdin: "
@@ -179,6 +178,13 @@ static int fill(const Scripted *s, Config *cfg) {
     if (is_gmail_host(s->imap_host))
         return refuse(s, "options", s->email, "Gmail is not supported via IMAP: use the wizard "
                       "and choose the Gmail account type");
+    return 0;
+}
+
+/* The settings of the options into @p cfg; CLI_REPORTED when one is wrong. */
+static int fill(const Scripted *s, Config *cfg) {
+    int rc = check_options(s);
+    if (rc != 0) return rc;
     cfg->host = with_scheme(s->imap_host, "imaps://");
     cfg->smtp_host = with_scheme(s->smtp_host, "smtps://");
     if (!cfg->host) return refuse(s, "options", s->email, "--imap-host: only imaps:// is supported");
@@ -206,55 +212,69 @@ static void tell_ok(const Scripted *s, const char *account, const char *what) {
     }
 }
 
-int cli_add_account_scripted(CliContext *c) {
-    Scripted s = {0};
-    if (parse(c, c->cmd_idx + 1, "add-account", 0, &s) != 0) return CLI_REPORTED;
-    RAII_CONFIG Config *cfg = calloc(1, sizeof(Config));
-    char why[900] = "";
-    if (!cfg) return refuse(&s, "memory", s.email, "out of memory");
-    int rc = fill(&s, cfg);
-    if (rc != 0) return rc;
-    if (account_taken(cfg->user)) {
-        snprintf(why, sizeof(why), "the account '%.200s' already exists: change its password with "
+static int add_account(const CliContext *c, Scripted *s) {
+    Config *cfg = calloc(1, sizeof(Config));
+    (void)c;
+    if (!cfg) return refuse(s, "memory", s->email, "out of memory");
+    int rc = fill(s, cfg);
+    if (rc == 0 && account_taken(cfg->user)) {
+        snprintf(s->why, WHY_SIZE, "the account '%.200s' already exists: change its password with "
                  "'email-cli %.200s config password --password-stdin'", cfg->user, cfg->user);
-        return refuse(&s, "options", cfg->user, why);
+        rc = refuse(s, "options", cfg->user, s->why);
     }
-    if (read_password(&cfg->pass, why, sizeof(why)) != 0) return refuse(&s, "password", cfg->user, why);
-    if (sign_in(cfg, why, sizeof(why)) != 0) return refuse(&s, "sign-in", cfg->user, why);
+    if (rc == 0 && read_password(&cfg->pass, s->why, WHY_SIZE) != 0) rc = refuse(s, "password", cfg->user, s->why);
+    if (rc == 0 && sign_in(cfg, s->why, WHY_SIZE) != 0) rc = refuse(s, "sign-in", cfg->user, s->why);
+    if (rc == 0) {
+        RAII_STRING char *save_why = NULL;
+        if (config_save_account_why(cfg, &save_why) != 0) {
+            snprintf(s->why, WHY_SIZE, "the account could not be saved: %.500s", config_why(save_why));
+            rc = refuse(s, "save", cfg->user, s->why);
+        } else {
+            tell_ok(s, cfg->user, "Account");
+        }
+    }
+    config_free(cfg);
+    return rc;
+}
+
+int cli_add_account_scripted(CliContext *c) {
+    Scripted s = { .from = c->cmd_idx + 1, .command = "add-account", .why = calloc(1, WHY_SIZE) };
+    int rc = CLI_REPORTED;
+    if (s.why && parse(c, &s) == 0) rc = add_account(c, &s);
+    free(s.why);
+    return rc;
+}
+
+static int change_password(Config *cfg, Scripted *s) {
+    if (cfg->gmail_mode)
+        return refuse(s, "options", cfg->user, "this is a Gmail account: it has no password; "
+                      "'email-cli config reauth' renews its authorization");
+    char *fresh = NULL;
+    if (read_password(&fresh, s->why, WHY_SIZE) != 0) return refuse(s, "password", cfg->user, s->why);
+    char *old = cfg->pass;
+    cfg->pass = fresh;
+    if (sign_in(cfg, s->why, WHY_SIZE) != 0) {
+        cfg->pass = old;
+        explicit_bzero(fresh, strlen(fresh));
+        free(fresh);
+        return refuse(s, "sign-in", cfg->user, s->why);
+    }
     RAII_STRING char *save_why = NULL;
-    if (config_save_account_why(cfg, &save_why) != 0) {
-        snprintf(why, sizeof(why), "the account could not be saved: %.500s", config_why(save_why));
-        return refuse(&s, "save", cfg->user, why);
+    int saved = config_save_account_why(cfg, &save_why);
+    if (old) { explicit_bzero(old, strlen(old)); free(old); }
+    if (saved != 0) {
+        snprintf(s->why, WHY_SIZE, "the password works but could not be saved: %.500s", config_why(save_why));
+        return refuse(s, "save", cfg->user, s->why);
     }
-    tell_ok(&s, cfg->user, "Account");
+    tell_ok(s, cfg->user, "Password of");
     return 0;
 }
 
 int cli_config_password_scripted(CliContext *c) {
-    Scripted s = {0};
-    if (parse(c, c->cmd_idx + 2, "config password", 1, &s) != 0) return CLI_REPORTED;
-    Config *cfg = c->cfg;
-    char why[900] = "";
-    if (cfg->gmail_mode)
-        return refuse(&s, "options", cfg->user, "this is a Gmail account: it has no password; "
-                      "'email-cli config reauth' renews its authorization");
-    char *fresh = NULL;
-    if (read_password(&fresh, why, sizeof(why)) != 0) return refuse(&s, "password", cfg->user, why);
-    char *old = cfg->pass;
-    cfg->pass = fresh;
-    if (sign_in(cfg, why, sizeof(why)) != 0) {
-        cfg->pass = old;
-        explicit_bzero(fresh, strlen(fresh));
-        free(fresh);
-        return refuse(&s, "sign-in", cfg->user, why);
-    }
-    if (old) { explicit_bzero(old, strlen(old)); free(old); }
-    RAII_STRING char *save_why = NULL;
-    if (config_save_account_why(cfg, &save_why) != 0) {
-        snprintf(why, sizeof(why), "the password works but could not be saved: %.500s",
-                 config_why(save_why));
-        return refuse(&s, "save", cfg->user, why);
-    }
-    tell_ok(&s, cfg->user, "Password of");
-    return 0;
+    Scripted s = { .from = c->cmd_idx + 2, .command = "config password", .with_account = 1,
+                   .why = calloc(1, WHY_SIZE) };
+    int rc = CLI_REPORTED;
+    if (s.why && parse(c, &s) == 0) rc = change_password(c->cfg, &s);
+    free(s.why);
+    return rc;
 }

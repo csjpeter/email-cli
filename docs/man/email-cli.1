@@ -88,11 +88,26 @@ IMAP: manage folders.
 .TP
 .B list\-accounts ", " add\-account ", " remove\-account " " \fIemail\fP
 Manage configured accounts.
+.B add\-account
+without options runs the setup wizard.
+.B add\-account \-\-type imap \-\-email \fIaddr\fP \-\-imap\-host \fIhost\fR[:\fIport\fR] \-\-smtp\-host \fIhost\fR[:\fIport\fR] [\-\-user \fIname\fP] \-\-password\-stdin [\-\-json]
+adds an IMAP account with no prompt, for a program: the password is read from
+standard input up to the first newline (never from an argument or the
+environment, and never printed or logged), IMAP and SMTP are signed in to
+before anything is saved, and on a failure nothing is saved and the exit
+status is not 0.
+A Gmail account is not available in this form.
 .TP
 .B config show ", " config password ", " config reauth ", " config imap ", " config smtp
 Show or change configuration.
 .B config password
-changes nothing but the password and then tests it against the server;
+changes nothing but the password and then tests it against the server
+(with
+.BR \-\-password\-stdin
+the new password comes from standard input, IMAP and SMTP are signed in to
+first, and it is saved only when both accept;
+.B \-\-json
+prints the result for a program);
 .B config reauth
 renews a Gmail account's OAuth2 authorization, which a change of the Google
 account password revokes.

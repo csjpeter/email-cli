@@ -4,6 +4,7 @@
 /* The commands of email-cli on the settings and the accounts. */
 #include "cli_account.h"
 #include "cli_opts.h"
+#include "cli_scripted.h"
 #include "config_store.h"
 #include "email_service.h"
 #include "logger.h"
@@ -135,6 +136,7 @@ static int check_credential(const Config *cfg) {
 }
 
 static int config_password(CliContext *c) {
+    if (cli_config_password_scripted_wanted(c)) return cli_config_password_scripted(c);
     Config *cfg = c->cfg;
     if (cfg->gmail_mode) {
         /* A Gmail account has no password here.  Saying so and then doing
@@ -255,7 +257,7 @@ static int run_gmail(CliContext *c) {
 }
 
 static int run_add_account(CliContext *c) {
-    (void)c;
+    if (cli_add_account_scripted_wanted(c)) return cli_add_account_scripted(c);
     Config *new_cfg = setup_wizard_run();
     if (!new_cfg) {
         fprintf(stderr, "Account setup cancelled.\n");

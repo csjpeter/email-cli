@@ -340,6 +340,11 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
             }
         }
     }
+    if (!from_env) {                 /* sign-in check only (smtp_check): no message */
+        link_send(&l, "QUIT");
+        rc = 0;
+        goto out;
+    }
     if (link_cmd(&l, "MAIL FROM", 2, why, why_len, "MAIL FROM:%s", from_env) != 0) goto out;
     /* to_env is a newline-separated list of "<addr>" (envelope_list) */
     for (const char *r = to_env; *r; ) {
@@ -449,6 +454,33 @@ int smtp_send(const Config *cfg,
         logger_error("smtp_send failed: %s", why);
     } else {
     }
+    free(url);
+    return rc;
+}
+
+int smtp_check(const Config *cfg, char *err, size_t err_len) {
+    if (err && err_len) err[0] = '\0';
+    if (!cfg) {
+        if (err && err_len) snprintf(err, err_len, "missing argument");
+        return -1;
+    }
+    const char *smtp_user = cfg->smtp_user ? cfg->smtp_user : cfg->user;
+    const char *smtp_pass = cfg->smtp_pass ? cfg->smtp_pass : cfg->pass;
+    char *url = build_smtp_url(cfg);
+    if (!url) {
+        if (err && err_len) snprintf(err, err_len, "failed to build the SMTP URL");
+        return -1;
+    }
+    if (strncmp(url, "smtps://", 8) != 0 && !cfg->ssl_no_verify) {
+        if (err && err_len)
+            snprintf(err, err_len, "SMTP at %.200s refused: only smtps:// is allowed (TLS required)", url);
+        free(url);
+        return -1;
+    }
+    char why[400] = "";
+    int rc = smtp_deliver(url, smtp_user, smtp_pass, cfg->ssl_no_verify,
+                          NULL, NULL, NULL, 0, why, sizeof(why));
+    if (rc != 0 && err && err_len) snprintf(err, err_len, "%s", why);
     free(url);
     return rc;
 }

@@ -46,6 +46,14 @@ int smtp_send(const Config *cfg,
               size_t err_len);
 
 /**
+ * @brief Connect to the SMTP server of @p cfg, set up TLS and sign in, then
+ *        quit; no message is sent.
+ * @param err  Receives the reason (step, host, port, server's words) on failure.
+ * @return 0 when the server accepted the sign-in, -1 otherwise.
+ */
+int smtp_check(const Config *cfg, char *err, size_t err_len);
+
+/**
  * @brief Set the connect, read and write limit of an SMTP session, in seconds
  *        (default 30; a value below 1 restores it).  Process-wide.
  */

@@ -410,6 +410,14 @@ emc_status emc_gmail_authorize(const emc_account *account, char **refresh_token)
 emc_status emc_compose(const emc_message *message, char **wire, size_t *wire_len);
 
 /**
+ * @brief Sign in to the SMTP server of an IMAP account (TLS, EHLO, AUTH) and
+ *        quit, without sending anything (EMAIL-382).
+ * @return EMC_OK, or EMC_ERR_SEND with the server's words in emc_last_error();
+ *         EMC_ERR_ARGUMENT for a Gmail account.
+ */
+emc_status emc_check_smtp(emc_client *client);
+
+/**
  * @brief Send a message already in wire form.
  *
  * SMTP over TLS for IMAP accounts, the Gmail API for Gmail.  No copy is

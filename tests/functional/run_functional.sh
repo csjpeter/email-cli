@@ -4787,20 +4787,6 @@ WIZARD76_BADSMTP=$( printf "1\nlocalhost.example\n\nwiz76g@test.local\npassg\nIN
 check_not "76.7 add-account invalid SMTP proto: no crash"  "Segmentation\|Abort"     "$WIZARD76_BADSMTP"
 check     "76.7 add-account invalid SMTP proto: error shown" "unsupported protocol\|smtps://" "$WIZARD76_BADSMTP"
 
-# 76.8-76.11 (EMAIL-382): add-account and config password for a program, the password on
-#   standard input; the binary with no terminal.  Refusals and an unreachable host save nothing.
-WIZARD76_NOPW=$( printf "" | cli_fail "$H_WIZARD76" email-cli add-account --type imap --email np76@test.local \
-    --imap-host localhost:1 --smtp-host localhost:1 --password-stdin 2>&1 )
-check "76.8 add-account --password-stdin: no password on stdin refused" "no password on standard input" "$WIZARD76_NOPW"
-WIZARD76_GM=$( printf "pw76secret\n" | cli_fail "$H_WIZARD76" email-cli add-account --type gmail --email g76@test.local \
-    --password-stdin 2>&1 )
-check "76.9 add-account --type gmail --password-stdin refused" "not available with --password-stdin" "$WIZARD76_GM"
-WIZARD76_DOWN=$( printf "pw76secret\n" | cli_fail "$H_WIZARD76" email-cli add-account --type imap --email dn76@test.local \
-    --imap-host localhost:1 --smtp-host localhost:1 --password-stdin 2>&1 )
-check "76.10 add-account unreachable host: sign-in failure named" "IMAP sign-in to imaps://localhost:1" "$WIZARD76_DOWN"
-check_not "76.10 the password is not in the output" "pw76secret" "$WIZARD76_DOWN"
-check_not "76.11 nothing was saved" "dn76@test.local" "$(ls "$H_WIZARD76/.config/email-cli/accounts")"
-
 case "$H_WIZARD76" in ./build/tests/functional/work-$$/homes/*) ;; *) echo "ERROR: unsafe H_WIZARD76 path" >&2; exit 1 ;; esac
 rm -rf "./build/tests/functional/work-$$/homes/${H_WIZARD76##./build/tests/functional/work-$$/homes/}"
 

@@ -849,9 +849,7 @@ EMC_API emc_status emc_check_smtp(emc_client *c)
     if (!c) return EMC_ERR_ARGUMENT;
     c->err[0] = '\0';
     if (c->cfg->gmail_mode) return fail_why(c, EMC_ERR_ARGUMENT, "SMTP check", "a Gmail account has no SMTP");
-    char why[640] = "";
-    if (smtp_check(c->cfg, why, sizeof(why)) != 0)
-        return fail_why(c, EMC_ERR_SEND, "SMTP sign-in", why);
+    if (smtp_check(c->cfg, c->err, sizeof(c->err)) != 0) return EMC_ERR_SEND;
     return EMC_OK;
 }
 

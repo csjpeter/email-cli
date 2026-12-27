@@ -109,6 +109,9 @@ int test_log_count(const char *path, const char *needle);
  */
 extern int g_test_alarm_s;
 
+/** @brief The hang limit @p base made ten times longer when @p ld_preload shows Valgrind (EMAIL-384). */
+int test_alarm_scaled(int base, const char *ld_preload);
+
 /** @brief Starts the hang limit of a test (g_test_alarm_s seconds from now). */
 void test_hang_begin(void);
 

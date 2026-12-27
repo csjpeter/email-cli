@@ -585,6 +585,20 @@ int test_key_log_wait_(const char *path, long size, const char *file, int line)
 
 int g_test_depth;
 int g_test_alarm_s = 300;
+
+int test_alarm_scaled(int base, const char *ld_preload)
+{
+    /* Valgrind preloads vgpreload_*.so into the client; its code runs
+     * twenty to fifty times slower, so a suite that is far inside the limit
+     * natively must not be ended by the ceiling (EMAIL-384). */
+    if (ld_preload && strstr(ld_preload, "vgpreload")) return base * 10;
+    return base;
+}
+
+__attribute__((constructor)) static void test_alarm_init(void)
+{
+    g_test_alarm_s = test_alarm_scaled(g_test_alarm_s, getenv("LD_PRELOAD"));
+}
 int g_sub_selected;
 
 static timer_t g_ceiling;

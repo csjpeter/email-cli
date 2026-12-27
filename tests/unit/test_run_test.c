@@ -93,7 +93,14 @@ static void test_rt_hang_names_the_event(void) {
            strstr(err, "rt_never(NULL)") != NULL, "and names the place and the event");
 }
 
+static void test_rt_alarm_scaled_under_valgrind(void) {
+    ASSERT(test_alarm_scaled(300, NULL) == 300, "no preload: the limit stands");
+    ASSERT(test_alarm_scaled(300, "/usr/libexec/valgrind/vgpreload_core-amd64-linux.so") == 3000,
+           "under Valgrind the limit is ten times longer (EMAIL-384)");
+}
+
 void test_run_test(void) {
+    RUN_TEST(test_rt_alarm_scaled_under_valgrind);
     RUN_TEST(test_rt_pass_fail_lines);
     RUN_TEST(test_rt_suite_test_name);
     RUN_TEST(test_rt_ceiling_survives_own_alarm);

@@ -46,6 +46,7 @@ static void test_attach_name_cannot_inject_header(void) {
     free(path);
 }
 
+/* Run by test_security_contacts_forging (the runner of main() is at its line limit). */
 void test_security_attach_filename_injection(void) {
     RUN_TEST(test_attach_name_cannot_inject_header);
 }

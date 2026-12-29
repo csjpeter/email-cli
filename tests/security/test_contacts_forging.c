@@ -80,6 +80,7 @@ static void test_forged_file_not_trusted(void) {
 }
 
 void test_security_save_attachment_symlink(void);
+void test_security_attach_filename_injection(void);
 
 void test_security_contacts_forging(void) {
     char *home = getenv("HOME");
@@ -88,6 +89,7 @@ void test_security_contacts_forging(void) {
     RUN_TEST(test_bad_address_not_stored);
     RUN_TEST(test_forged_file_not_trusted);
     test_security_save_attachment_symlink();   /* EMAIL-375, same group */
+    test_security_attach_filename_injection(); /* EMAIL-388, same group */
     if (old) setenv("HOME", old, 1);
     free(old);
 }

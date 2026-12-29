@@ -164,6 +164,14 @@ static void neutralize_filename(char *s)
     *w = '\0';
 }
 
+/** Base name of @p path_copy (modified), neutralized; "_" when nothing is left. */
+static const char *attach_name(char *path_copy)
+{
+    char *name = basename(path_copy);
+    neutralize_filename(name);
+    return *name ? name : "_";
+}
+
 /* ── Public API ──────────────────────────────────────────────────────── */
 
 int compose_build_message(const ComposeParams *p, char **out, size_t *outlen) {
@@ -274,9 +282,7 @@ int compose_build_message(const ComposeParams *p, char **out, size_t *outlen) {
             /* basename — work on a copy since basename() may modify */
             char path_copy[4096];
             snprintf(path_copy, sizeof(path_copy), "%s", fpath);
-            char *fname_buf = basename(path_copy);
-            neutralize_filename(fname_buf);
-            const char *fname = *fname_buf ? fname_buf : "_";
+            const char *fname = attach_name(path_copy);
 
             const char *mime_type = infer_mime_type(fname);
 

@@ -80,7 +80,6 @@ void test_store_state(void);
 void test_gmail_client(void);
 void test_security_gmail_request_bounds(void);
 void test_security_gmail_hdr_forging(void);
-void test_security_attach_filename_injection(void);
 void test_security_contacts_forging(void);
 void test_label_idx(void);
 void test_mail_client(void);
@@ -235,7 +234,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_gmail_client);
     RUN_TEST(test_security_gmail_request_bounds);
     RUN_TEST(test_security_gmail_hdr_forging);
-    RUN_TEST(test_security_attach_filename_injection);
     RUN_TEST(test_security_contacts_forging);
     RUN_TEST(test_label_idx);
     RUN_TEST(test_mail_client);

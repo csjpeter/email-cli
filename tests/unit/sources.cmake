@@ -67,6 +67,7 @@ set(UNIT_TEST_SOURCES
     # tests/security/: regression tests of security findings (policies/security-testing-model.md)
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_request_bounds.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_gmail_hdr_forging.c
+    ${CMAKE_SOURCE_DIR}/tests/security/test_attach_filename_injection.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_contacts_forging.c
     ${CMAKE_SOURCE_DIR}/tests/security/test_save_attachment_symlink.c
     ${CMAKE_SOURCE_DIR}/tests/unit/test_label_idx.c

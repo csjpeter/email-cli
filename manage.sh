@@ -197,7 +197,7 @@ code_quality() {  # code_quality [--full|--gate2]
         --full) args=(--full) ;;
         --gate2)
             [ -n "$since" ] || [ ! -s "$mark" ] || since=$(cat "$mark")
-            args=(--gate2 ${since:+--since "$since"}) ;;
+            args=(--deep ${since:+--since "$since"}) ;;
         *) echo "usage: ./manage.sh static [--full|--gate2]" >&2; return 2 ;;
     esac
     if ! command -v devboard-cli > /dev/null; then

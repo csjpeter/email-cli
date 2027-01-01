@@ -769,6 +769,17 @@ static void test_loopback_trickling_peer_does_not_hold_login(void) {
     free(cfg.gmail_refresh_token);
 }
 
+/* A clock that jumps past the limit between the check and the wait must give
+ * a wait of 0, never a negative poll() timeout (EMAIL-391). */
+static void test_head_left_never_negative(void) {
+    ASSERT(gmail_auth_head_left_ms(1000, 5000, 1000) == 5000, "head wait: the whole limit at the start");
+    ASSERT(gmail_auth_head_left_ms(1000, 5000, 5999) == 1, "head wait: one ms left");
+    ASSERT(gmail_auth_head_left_ms(1000, 5000, 6000) == 0, "head wait: met at the limit");
+    ASSERT(gmail_auth_head_left_ms(1000, 5000, 6002) == 0, "head wait: a jump past the limit is 0, not negative");
+    ASSERT(gmail_auth_head_left_ms(1000, 0, 1000) == 0, "head wait: a limit of 0 is 0");
+    ASSERT(gmail_auth_head_left_ms(1000, 1LL << 40, 1000) == 2147483647, "head wait: clamped to int");
+}
+
 /* ── Paste mode and the shape of what is pasted (EMAIL-113) ──────────── */
 
 /**
@@ -1432,6 +1443,7 @@ void test_gmail_auth(void) {
     RUN_TEST(test_device_flow_access_denied);
     RUN_TEST(test_device_flow_with_code);
     RUN_TEST(test_loopback_trickling_peer_does_not_hold_login);
+    RUN_TEST(test_head_left_never_negative);
     RUN_TEST(test_refresh_test_token_hook);
     RUN_TEST(test_refresh_via_mock_server_200);
     RUN_TEST(test_refresh_via_mock_server_200_no_token);

@@ -60,4 +60,10 @@ int gmail_auth_authorize(Config *cfg, GmailAuthUi *ui);
  */
 char *gmail_auth_refresh(const Config *cfg);
 
+/**
+ * @brief Milliseconds left of the loopback request-head limit from one clock
+ *        reading; never negative (a negative poll() timeout waits for ever, EMAIL-391).
+ */
+int gmail_auth_head_left_ms(long long start_ms, long long limit_ms, long long now_ms);
+
 #endif /* GMAIL_AUTH_H */

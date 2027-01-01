@@ -9,15 +9,15 @@
 ./manage.sh memcheck # The same suites with every program under Valgrind
 ./manage.sh coverage    # Unit scope and external scope (functional + pty + integration)
 ./manage.sh integration # Against a per-agent Dovecot process (no container)
-./manage.sh static      # the code quality check against code-quality.allow
-./manage.sh check       # QA 1: headers, names, declared, static, test, functional, pty, integration
+./manage.sh static      # the static checks: code quality, headers, names, declared
+./manage.sh check       # QA 1: test, functional, pty, integration
 ./manage.sh check-deep  # QA 2: valgrind, sanitize, coverage, code-quality; results in build/result/
 ```
 
-`check` is QA 1 and is the developer's gate; it never runs valgrind, a sanitizer
+`check` is QA 1 (the tests; it runs no static check, `static` does, and the devboard's merge gate runs `static` first); it never runs valgrind, a sanitizer
 or the coverage measurement.  When every path changed against the mainline
 matches `NON_CODE_PATHS` (top of `manage.sh`: `*.md`, `docs/*`, `man/*`,
-`LICENSE*`, `.gitignore`), it runs only `headers`, `names` and `declared` and
+`LICENSE*`, `.gitignore`), it runs no suite and
 prints `no code changed: suites skipped: LIST`; any other path, a test file
 included, runs all of QA 1.  `check-deep` is QA 2, run by a checker agent when
 the queue is empty (policies/testing-model.md, "QA levels").
@@ -149,7 +149,7 @@ its own.  The machine that runs it needs the `devboard` package.
 
 | Step | Runs | Fails on |
 |---|---|---|
-| `./manage.sh static` (gate 1) | the ratchet | a new, grown or stale site; a line the mainline's allow file lacks |
+| `./manage.sh static` (before `check`) | headers, names, declared and the ratchet | a new, grown or stale site; a line the mainline's allow file lacks |
 | `./manage.sh static --gate2` (in `check-deep`) | the full analysis | more listed sites than at the last green gate 2 |
 | `./manage.sh static --full` | the report by payoff | nothing (no verdict) |
 

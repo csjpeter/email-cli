@@ -40,7 +40,7 @@ for g in test functional pty integration; do
     echo "$out" | grep -Eq "^  $g +FAIL$"    && ok "2.2 summary shows $g FAIL"               || bad "2.2 no '$g FAIL' line"
 done
 echo "$out" | grep -Eq "^  (test|functional|pty|integration) +PASS$" && bad "2.3 a failing gate is shown as PASS" || ok "2.3 no failing gate shown as PASS"
-echo "$out" | grep -Eq "^  headers +(PASS|FAIL)$" && ok "2.4 summary names the headers gate"   || bad "2.4 no headers gate in the summary"
+echo "$out" | grep -Eq "^  (headers|names|declared|static|code-quality) " && bad "2.4 check runs a static check" || ok "2.4 check runs no static check"
 echo "$out" | grep -Eq "check: (valgrind|sanitize|coverage)" && bad "2.5 check starts a QA 2 gate" || ok "2.5 check never starts valgrind, sanitize or coverage"
 
 # 3. the script itself suppresses nothing.
@@ -105,7 +105,7 @@ echo "$out" | grep -q "^no code changed: suites skipped: test functional pty int
     && ok "7.1 a docs-only diff says which suites are skipped" || bad "7.1 no skip line in: $out"
 echo "$out" | grep -Eq "^=== check: (test|functional|pty|integration) ===$" \
     && bad "7.2 a docs-only diff ran a suite" || ok "7.2 a docs-only diff runs no suite"
-echo "$out" | grep -q "^=== check: headers ===$" && ok "7.3 the cheap gates still run" || bad "7.3 no headers gate"
+echo "$out" | grep -Eq "^=== check: (headers|names|declared|static|code-quality) ===$" && bad "7.3 a static check ran in check" || ok "7.3 check runs no static check"
 printf 'int y;\n' >> "$G7/tests/unit/t.c"
 qa check
 echo "$out" | grep -q "no code changed" && bad "7.4 a test-file change was skipped" || ok "7.4 a test-file change is not skipped"
@@ -125,16 +125,22 @@ echo "$out" | grep -q "Running unit tests with Valgrind" && ok "7.8 check-deep s
 git -C "$G7" checkout -q -- tests/unit/t.c && git -C "$G7" clean -fdq
 printf 'more\n' >> "$G7/docs/a.txt"
 qa check
-echo "$out" | grep -q "^step 1/3: package$" && echo "$out" | grep -q "^step 3/3: package$" \
-    && ok "8.1 a skipped run counts only the steps that run (M=3)" || bad "8.1 step lines: $(echo "$out" | grep '^step')"
+[ "$(echo "$out" | grep -c '^step ')" -eq 0 ] \
+    && ok "8.1 a skipped run has no step line" || bad "8.1 step lines: $(echo "$out" | grep '^step')"
 echo "$out" | grep -Eq "^step [0-9]+/[0-9]+: (unit|component|pty|integration)$" \
     && bad "8.2 a skipped suite is announced" || ok "8.2 skipped suites have no step line"
 printf 'int y;\n' >> "$G7/tests/unit/t.c"
 qa check
-for want in "1/8: package" "2/8: package" "3/8: package" "4/8: static" "5/8: unit" "6/8: component" "7/8: pty" "8/8: integration"; do
+for want in "1/4: unit" "2/4: component" "3/4: pty" "4/4: integration"; do
     echo "$out" | grep -q "^step $want$" && ok "8.3 step $want" || bad "8.3 no 'step $want'"
 done
-[ "$(echo "$out" | grep -c '^step ')" -eq 8 ] && ok "8.4 exactly eight step lines" || bad "8.4 wrong count"
+[ "$(echo "$out" | grep -c '^step ')" -eq 4 ] && ok "8.4 exactly four step lines" || bad "8.4 wrong count"
+qa static
+for g in code-quality headers names declared; do
+    echo "$out" | grep -q "^=== static: $g ===$" && ok "8.6 static runs $g" || bad "8.6 static did not run $g"
+done
+echo "$out" | grep -Eq "^  (code-quality|headers|names|declared) +(PASS|FAIL)$" \
+    && ok "8.7 static lists every check in its summary" || bad "8.7 no summary: $out"
 qa check-deep
 for want in "1/4: valgrind" "2/4: sanitizer" "3/4: coverage" "4/4: code-quality"; do
     echo "$out" | grep -q "^step $want$" && ok "8.5 step $want" || bad "8.5 no 'step $want'"

@@ -47,10 +47,12 @@ show_help() {
     echo "  headers [DIR]  Fail on a source file or script without the source header"
     echo "  names [DIR]    Fail when a tracked file names the owner's private domain"
     echo "  declared       Fail when a declared test is not built or a built test is not declared"
-    echo "  static [--full|--gate2]  The code quality check (devboard-cli code-quality) against"
-    echo "                 code-quality.allow; --full lists every site; --gate2 fails when the list grew"
-    echo "  check          QA 1: headers, names, declared, static, test, functional, pty, integration; summary."
-    echo "                 Only non-code paths changed against the mainline: cheap gates only, says so."
+    echo "  static [--full|--gate2]  The static checks, each to its end: code quality (devboard-cli"
+    echo "                 code-quality against code-quality.allow), headers, names, declared."
+    echo "                 An option runs the code quality check alone: --full lists every site;"
+    echo "                 --gate2 fails when the list grew"
+    echo "  check          QA 1: test, functional, pty, integration; summary; no static check."
+    echo "                 Only non-code paths changed against the mainline: no suite, says so."
     echo "                 Never runs valgrind, sanitizers or coverage"
     echo "  check-deep     QA 2: valgrind, sanitize, coverage and code-quality in turn; results in build/result/"
     echo "  coverage       Run every suite once, keep the raw counters per kind in"
@@ -923,7 +925,7 @@ esac
 # overrides the log path (the tests keep theirs under build/).
 TIMING_LOG="${MANAGE_TIMING_LOG:-$BUILD_DIR/timing.log}"
 case "$1" in
-    build|debug|test|coverage|valgrind|functional|pty|integration|headers|names|declared|static|check|check-deep|package|install)
+    build|debug|test|coverage|valgrind|functional|pty|integration|headers|names|declared|static|code-quality|check|check-deep|package|install)
         if [ -z "${MANAGE_TIMED:-}" ]; then
             timed_start=$(date +%s)
             timed_rc=0
@@ -1279,15 +1281,23 @@ case "$1" in
         check_declared_tests "${2:-tests/CMakeLists.txt}" "${3:-$BUILD_DIR/tests}"
         ;;
     static)
+        # The static checks (manage-sh-model.md): each runs to its end, every
+        # failure is listed.  An option is the code quality check alone.
+        if [ $# -gt 1 ]; then
+            code_quality "${@:2}"
+        else
+            run_gates static code-quality headers names declared || exit 1
+        fi
+        ;;
+    code-quality)
         code_quality "${@:2}"
         ;;
     check)
         # QA 1 (policies/testing-model.md): no valgrind, sanitizer or coverage.
         if non_code_only; then
             echo "no code changed: suites skipped: test functional pty integration"
-            run_gates check headers names declared || exit 1
         else
-            run_gates check headers names declared static test functional pty integration || exit 1
+            run_gates check test functional pty integration || exit 1
         fi
         ;;
     check-deep)

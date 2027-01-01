@@ -31,8 +31,8 @@ git -C "$T" init -q && commit base || exit 1
 TMPDIR="$WORK" devboard-cli code-quality --init-allow "$T" || { bad "0 the tool made no allow file"; exit 1; }
 commit allow || exit 1
 BASE=$(git -C "$T" rev-parse HEAD)
-run() {  # run ARGS...: manage.sh static in the scratch tree
-    out=$(cd "$T" && MANAGE_CHECK_BASE="$BASE" ./manage.sh static "$@" 2>&1); rc=$?
+run() {  # run ARGS...: the code quality check of manage.sh in the scratch tree
+    out=$(cd "$T" && MANAGE_CHECK_BASE="$BASE" ./manage.sh code-quality "$@" 2>&1); rc=$?
 }
 
 run
@@ -71,8 +71,10 @@ run --bogus
 [ "$rc" -eq 2 ] && ok "4.2 an unknown option is a usage error" || bad "4.2 (rc=$rc: $out)"
 
 "$ROOT/manage.sh" help | grep -q '^  static ' && ok "5.1 help lists static" || bad "5.1 help lacks static"
-awk '/^    check\)/,/;;/' "$ROOT/manage.sh" | grep -q 'run_gates check .* static test ' \
-    && ok "5.2 gate 1 runs static" || bad "5.2 check does not run static"
+awk '/^    check\)/,/;;/' "$ROOT/manage.sh" | grep -Eq 'run_gates check .*(static|code-quality|headers|names|declared)' \
+    && bad "5.2 check runs a static check" || ok "5.2 check runs no static check"
+awk '/^    static\)/,/;;/' "$ROOT/manage.sh" | grep -q 'run_gates static code-quality headers names declared' \
+    && ok "5.3 static runs every static check" || bad "5.3 static lacks a check"
 
 echo "Passed: $PASSED / $((PASSED + FAILED))"
 [ "$FAILED" -eq 0 ]

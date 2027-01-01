@@ -220,6 +220,10 @@ TermKey terminal_read_key(void) {
 
     if (g_quit_requested) return TERM_KEY_QUIT;     /* ctrl-c in a modal (EMAIL-219) */
 
+    /* Before the notice is drawn: a resize that follows the notice (a test, a
+     * user) must already find the handler, else SIGWINCH is lost and the wait
+     * below never ends (EMAIL-392). */
+    install_winch_handler();
     if (too_small()) {
         /* The notice stays until the window is large enough; only Esc and
          * Ctrl-C get through (to leave), everything else is swallowed. */

@@ -269,6 +269,12 @@ install_deps() {
     if [ -f /etc/os-release ]; then
         . /etc/os-release
         case "$ID" in
+            debian)
+                echo "Detected Debian $VERSION_ID. Installing dependencies..."
+                sudo apt-get update
+                sudo apt-get install -y build-essential cmake libssl-dev zlib1g-dev libzstd-dev lcov valgrind dpkg-dev lintian dovecot-imapd dovecot-pop3d netcat-openbsd git
+                git submodule update --init
+                ;;
             ubuntu)
                 if [[ "$VERSION_ID" == "24.04" ]]; then
                     echo "Detected Ubuntu 24.04. Installing dependencies..."

@@ -252,6 +252,7 @@ typedef struct {
     const char *text, *user, *pass;   /**< the EHLO reply; the credentials */
     char       *why;
     size_t      why_len;
+    int         required; /**< a sign-in check: a server with no AUTH is a failure, not a success */
 } SmtpAuth;
 
 static int smtp_auth(SmtpLink *l, const SmtpAuth *a)
@@ -261,7 +262,12 @@ static int smtp_auth(SmtpLink *l, const SmtpAuth *a)
     size_t why_len = a->why_len;
     if (!user || !user[0]) return 0;
     const char *auth = strcasestr(text, "AUTH");
-    if (!auth) return 0;
+    if (!auth) {
+        if (a->required)
+            snprintf(why, why_len, "SMTP AUTH as %.60s failed: the server offers no AUTH, "
+                     "so the sign-in was not checked (the password was never sent)", user);
+        return a->required ? -1 : 0;
+    }
     size_t ul = strlen(user), pl = pass ? strlen(pass) : 0;
     if (strcasestr(auth, "PLAIN")) {
         unsigned char *raw = malloc(ul + pl + 3);
@@ -351,7 +357,7 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
         if (code / 100 != 2) { smtp_why(&l, "EHLO", code, text, why, why_len); goto out; }
     }
 
-    if (smtp_auth(&l, &(SmtpAuth){ text, user, pass, why, why_len }) != 0) goto out;
+    if (smtp_auth(&l, &(SmtpAuth){ text, user, pass, why, why_len, from_env == NULL }) != 0) goto out;
     if (!from_env) {                 /* sign-in check only (smtp_check): no message */
         link_send(&l, "QUIT");
         rc = 0;

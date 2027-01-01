@@ -90,6 +90,8 @@ static int ec_readline(SSL *ssl, char *buf, int len)
 
 static void ec_say(SSL *ssl, const char *s) { SSL_write(ssl, s, (int)strlen(s)); }
 
+static int ec_smtp_noauth;   /* EMAIL-392: the mock SMTP server offers no AUTH */
+
 /* One TLS SMTP exchange.  The received message is written to report_fd. */
 static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
 {
@@ -114,7 +116,7 @@ static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
             ssize_t w = write(report_fd, buf, strlen(buf)); (void)w;
             w = write(report_fd, "\n", 1); (void)w;
         } else if (!strncasecmp(buf, "EHLO", 4) || !strncasecmp(buf, "HELO", 4)) {
-            ec_say(ssl, "250-mock\r\n250-AUTH PLAIN LOGIN\r\n250 OK\r\n");
+            ec_say(ssl, ec_smtp_noauth ? "250-mock\r\n250 OK\r\n" : "250-mock\r\n250-AUTH PLAIN LOGIN\r\n250 OK\r\n");
         } else if (!strncasecmp(buf, "AUTH PLAIN", 10)) {
             if (buf[10] == '\0') { ec_say(ssl, "334 \r\n"); ec_readline(ssl, buf, sizeof(buf)); }
             ec_say(ssl, "235 ok\r\n");
@@ -495,6 +497,17 @@ static void test_ec_check_smtp(void)
     ASSERT(strstr(emc_last_error(c), "SMTP") != NULL && strstr(emc_last_error(c), "127.0.0.1") != NULL,
            "check smtp down: the error names the step and the host");
     emc_close(c);
+
+    /* EMAIL-392: a server that offers no AUTH is not a sign-in that was accepted */
+    ec_smtp_noauth = 1;
+    pid = ec_start(SRV_SMTP, &port, &rd);
+    ec_account(&a, 1, port);
+    ASSERT(emc_open(&c, &a) == EMC_OK, "check smtp no AUTH: open");
+    ASSERT(emc_check_smtp(c) == EMC_ERR_SEND, "check smtp no AUTH: EMC_ERR_SEND, not OK");
+    ASSERT(strstr(emc_last_error(c), "offers no AUTH") != NULL, "check smtp no AUTH: the reason is named");
+    emc_close(c);
+    ec_collect(pid, rd, got, sizeof(got));
+    ec_smtp_noauth = 0;
 
     ASSERT(emc_check_smtp(NULL) == EMC_ERR_ARGUMENT, "check smtp: no client");
     memset(&a, 0, sizeof(a));

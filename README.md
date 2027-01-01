@@ -82,7 +82,7 @@ The same build also ships **`libemail-client`** (`libemail-client0.8`,
 ## Installation
 
 ```bash
-./manage.sh deps    # Install system dependencies (Ubuntu 24.04 / Rocky 9)
+./manage.sh deps    # Install system dependencies (Debian / Ubuntu 24.04 / Rocky 9)
 ./manage.sh build   # Build → bin/email-cli  bin/email-tui  bin/email-cli-ro  bin/email-sync
                     #         bin/email-import-rules
 ```

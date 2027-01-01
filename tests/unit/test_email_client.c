@@ -92,6 +92,19 @@ static void ec_say(SSL *ssl, const char *s) { SSL_write(ssl, s, (int)strlen(s));
 
 static int ec_smtp_noauth;   /* EMAIL-392: the mock SMTP server offers no AUTH */
 
+/* The mock's answer to one AUTH line (PLAIN with or without the initial response, or LOGIN). */
+static void ec_smtp_auth(SSL *ssl, char *buf, size_t cap)
+{
+    if (!strncasecmp(buf, "AUTH PLAIN", 10)) {
+        if (buf[10] == '\0') { ec_say(ssl, "334 \r\n"); ec_readline(ssl, buf, cap); }
+        ec_say(ssl, "235 ok\r\n");
+        return;
+    }
+    ec_say(ssl, "334 VXNlcm5hbWU6\r\n"); ec_readline(ssl, buf, cap);
+    ec_say(ssl, "334 UGFzc3dvcmQ6\r\n"); ec_readline(ssl, buf, cap);
+    ec_say(ssl, "235 ok\r\n");
+}
+
 /* One TLS SMTP exchange.  The received message is written to report_fd. */
 static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
 {
@@ -117,13 +130,8 @@ static void ec_smtp_child(int lfd, SSL_CTX *ctx, int report_fd)
             w = write(report_fd, "\n", 1); (void)w;
         } else if (!strncasecmp(buf, "EHLO", 4) || !strncasecmp(buf, "HELO", 4)) {
             ec_say(ssl, ec_smtp_noauth ? "250-mock\r\n250 OK\r\n" : "250-mock\r\n250-AUTH PLAIN LOGIN\r\n250 OK\r\n");
-        } else if (!strncasecmp(buf, "AUTH PLAIN", 10)) {
-            if (buf[10] == '\0') { ec_say(ssl, "334 \r\n"); ec_readline(ssl, buf, sizeof(buf)); }
-            ec_say(ssl, "235 ok\r\n");
-        } else if (!strncasecmp(buf, "AUTH LOGIN", 10)) {
-            ec_say(ssl, "334 VXNlcm5hbWU6\r\n"); ec_readline(ssl, buf, sizeof(buf));
-            ec_say(ssl, "334 UGFzc3dvcmQ6\r\n"); ec_readline(ssl, buf, sizeof(buf));
-            ec_say(ssl, "235 ok\r\n");
+        } else if (!strncasecmp(buf, "AUTH ", 5)) {
+            ec_smtp_auth(ssl, buf, sizeof(buf));
         } else if (!strncasecmp(buf, "MAIL FROM", 9) || !strncasecmp(buf, "RCPT TO", 7)) {
             if (!strncasecmp(buf, "RCPT TO", 7)) {      /* EMAIL-303: the envelope is reported */
                 ssize_t w = write(report_fd, buf, strlen(buf)); (void)w;

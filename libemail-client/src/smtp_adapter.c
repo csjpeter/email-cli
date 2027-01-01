@@ -252,46 +252,57 @@ typedef struct {
     const char *text, *user, *pass;   /**< the EHLO reply; the credentials */
     char       *why;
     size_t      why_len;
+    size_t      ul, pl;   /**< the lengths of user and password (set by smtp_auth) */
     int         required; /**< a sign-in check: a server with no AUTH is a failure, not a success */
 } SmtpAuth;
 
-static int smtp_auth(SmtpLink *l, const SmtpAuth *a)
+/** AUTH PLAIN with the credentials; 0 on success, -1 on error with the reason in @p why. */
+static int smtp_auth_plain(SmtpLink *l, const SmtpAuth *a)
 {
-    const char *text = a->text, *user = a->user, *pass = a->pass;
-    char *why = a->why;
-    size_t why_len = a->why_len;
-    if (!user || !user[0]) return 0;
-    const char *auth = strcasestr(text, "AUTH");
-    if (!auth) {
-        if (a->required)
-            snprintf(why, why_len, "SMTP AUTH as %.60s failed: the server offers no AUTH, "
-                     "so the sign-in was not checked (the password was never sent)", user);
-        return a->required ? -1 : 0;
-    }
-    size_t ul = strlen(user), pl = pass ? strlen(pass) : 0;
-    if (strcasestr(auth, "PLAIN")) {
-        unsigned char *raw = malloc(ul + pl + 3);
-        if (!raw) return -1;
-        raw[0] = 0;
-        memcpy(raw + 1, user, ul);
-        raw[ul + 1] = 0;
-        if (pl) memcpy(raw + ul + 2, pass, pl);
-        char *enc = b64(raw, ul + pl + 2);
-        free(raw);
-        if (!enc) return -1;
-        int ar = link_cmd(l, "AUTH", 235, why, why_len, "AUTH PLAIN %s", enc);
-        free(enc);
-        return ar;
-    }
-    char *eu = b64((const unsigned char *)user, ul);
-    char *ep = b64((const unsigned char *)(pass ? pass : ""), pl);
+    size_t ul = a->ul, pl = a->pl;
+    unsigned char *raw = malloc(ul + pl + 3);
+    if (!raw) return -1;
+    raw[0] = 0;
+    memcpy(raw + 1, a->user, ul);
+    raw[ul + 1] = 0;
+    if (pl) memcpy(raw + ul + 2, a->pass, pl);
+    char *enc = b64(raw, ul + pl + 2);
+    free(raw);
+    if (!enc) return -1;
+    int ar = link_cmd(l, "AUTH", 235, a->why, a->why_len, "AUTH PLAIN %s", enc);
+    free(enc);
+    return ar;
+}
+
+/** AUTH LOGIN with the credentials; 0 on success, -1 on error with the reason in @p why. */
+static int smtp_auth_login(SmtpLink *l, const SmtpAuth *a)
+{
+    char *eu = b64((const unsigned char *)a->user, a->ul);
+    char *ep = b64((const unsigned char *)(a->pass ? a->pass : ""), a->pl);
     int ar = -1;
-    if (eu && ep && link_cmd(l, "AUTH", 334, why, why_len, "%s", "AUTH LOGIN") == 0 &&
-        link_cmd(l, "AUTH", 334, why, why_len, "%s", eu) == 0 &&
-        link_cmd(l, "AUTH", 235, why, why_len, "%s", ep) == 0) ar = 0;
+    if (eu && ep && link_cmd(l, "AUTH", 334, a->why, a->why_len, "%s", "AUTH LOGIN") == 0 &&
+        link_cmd(l, "AUTH", 334, a->why, a->why_len, "%s", eu) == 0 &&
+        link_cmd(l, "AUTH", 235, a->why, a->why_len, "%s", ep) == 0) ar = 0;
     free(eu);
     free(ep);
     return ar;
+}
+
+static int smtp_auth(SmtpLink *l, const SmtpAuth *in)
+{
+    if (!in->user || !in->user[0]) return 0;
+    SmtpAuth sa = *in;
+    const SmtpAuth *a = &sa;
+    sa.ul = strlen(a->user);
+    sa.pl = a->pass ? strlen(a->pass) : 0;
+    const char *auth = strcasestr(a->text, "AUTH");
+    if (!auth) {
+        if (!a->required) return 0;
+        snprintf(a->why, a->why_len, "SMTP AUTH as %.60s failed: the server offers no AUTH, "
+                 "so the sign-in was not checked (the password was never sent)", a->user);
+        return -1;
+    }
+    return strcasestr(auth, "PLAIN") ? smtp_auth_plain(l, a) : smtp_auth_login(l, a);
 }
 
 /**
@@ -357,7 +368,7 @@ static int smtp_deliver(const char *url, const char *user, const char *pass,
         if (code / 100 != 2) { smtp_why(&l, "EHLO", code, text, why, why_len); goto out; }
     }
 
-    if (smtp_auth(&l, &(SmtpAuth){ text, user, pass, why, why_len, from_env == NULL }) != 0) goto out;
+    if (smtp_auth(&l, &(SmtpAuth){ .text = text, .user = user, .pass = pass, .why = why, .why_len = why_len, .required = !from_env }) != 0) goto out;
     if (!from_env) {                 /* sign-in check only (smtp_check): no message */
         link_send(&l, "QUIT");
         rc = 0;

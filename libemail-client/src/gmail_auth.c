@@ -220,6 +220,20 @@ static char *auth_code_from(const char *text, const char *state, int require_sta
 }
 
 /**
+ * @brief The wait left of a head limit, from one reading of the clock (EMAIL-391).
+ *
+ * poll() treats a negative timeout as no limit, so the rest is computed once
+ * from the reading @p now and never negative: 0 means the limit is met.
+ *
+ * @return Milliseconds left, 0 .. @p limit_ms (and at most INT_MAX).
+ */
+int gmail_auth_head_left_ms(long long start_ms, long long limit_ms, long long now_ms) {
+    long long left = limit_ms - (now_ms - start_ms);
+    if (left <= 0) return 0;
+    return left > 2147483647LL ? 2147483647 : (int)left;
+}
+
+/**
  * @brief Read the request head of one connection (up to the blank line).
  *
  * A silent or trickling stray must not hold the login (EMAIL-379): the whole
@@ -238,9 +252,10 @@ static size_t read_request_head(int conn, time_t deadline, char *req, size_t cap
     size_t got = 0;
     req[0] = '\0';
     while (got < cap - 1 && !strstr(req, "\r\n\r\n")) {
-        if (clock_check(start, limit) != CLOCK_BEFORE) return 0;
+        int left = gmail_auth_head_left_ms(start, limit, clock_mono_ms());
+        if (left <= 0) return 0;
         struct pollfd cp = { .fd = conn, .events = POLLIN };
-        if (poll(&cp, 1, (int)(limit - (clock_mono_ms() - start))) <= 0) return 0;
+        if (poll(&cp, 1, left) <= 0) return 0;
         ssize_t n = read(conn, req + got, cap - 1 - got);
         if (n <= 0) break;
         got += (size_t)n;
